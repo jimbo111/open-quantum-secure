@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -120,6 +121,7 @@ func BenchmarkScan_Large(b *testing.B)  { benchScan(b, 1000) }
 func benchTree(tb testing.TB, n int) string {
 	tb.Helper()
 	root := tb.TempDir()
+	old := time.Now().Add(-24 * time.Hour)
 	for i := 0; i < n; i++ {
 		dir := filepath.Join(root, fmt.Sprintf("pkg%03d", i/100))
 		if i%100 == 0 {
@@ -128,7 +130,13 @@ func benchTree(tb testing.TB, n int) string {
 			}
 		}
 		src := fmt.Sprintf("package p%d\n\nconst keySize%d = 2048\n\nfunc f%d() int { return keySize%d }\n", i/100, i, i, i)
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%05d.go", i)), []byte(src), 0o644); err != nil {
+		path := filepath.Join(dir, fmt.Sprintf("f%05d.go", i))
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		// Files in a real checkout were not written a moment ago; the
+		// incremental cache deliberately distrusts just-modified files.
+		if err := os.Chtimes(path, old, old); err != nil {
 			tb.Fatal(err)
 		}
 	}

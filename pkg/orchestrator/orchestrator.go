@@ -87,21 +87,6 @@ func (o *Orchestrator) EffectiveEngines(opts engines.ScanOptions) []engines.Engi
 }
 
 // appendNetworkEnginesIfAbsent adds Tier5Network engines from all to dst if not already present.
-// scanNetworkEngineWithRecover wraps a Tier-5 network engine's Scan call in a
-// defer/recover so a panic inside the engine (hostile TLS peer, malformed
-// log line, crashing DNS probe, etc.) is converted into a returned error
-// instead of propagating up and crashing the entire scanner. Mirrors the
-// recover pattern already in place for file engines.
-func scanNetworkEngineWithRecover(ctx context.Context, eng engines.Engine, opts engines.ScanOptions) (res []findings.UnifiedFinding, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("%s: panic: %v\n%s", eng.Name(), r, debug.Stack())
-			res = nil
-		}
-	}()
-	return eng.Scan(ctx, opts)
-}
-
 func appendNetworkEnginesIfAbsent(dst, all []engines.Engine) []engines.Engine {
 	has := make(map[string]bool, len(dst))
 	for _, e := range dst {
@@ -177,21 +162,34 @@ var skipWalkDirs = map[string]bool{
 	".git":         true,
 }
 
+// walkVisitHook, when set, is called for every directory entry the
+// incremental-scan walk visits. Tests use it to prove that excluded trees
+// are skipped rather than walked and filtered afterwards.
+var walkVisitHook func(path string, isDir bool)
+
 // walkSourceFiles returns absolute paths of all regular files under dir,
-// excluding the directories in skipWalkDirs.
-func walkSourceFiles(dir string) ([]string, error) {
+// excluding the directories in skipWalkDirs and everything the caller's
+// --exclude patterns cover (exclude may be nil). An excluded directory is
+// not descended into, so its files are never stat'ed or hashed.
+func walkSourceFiles(dir string, exclude *engines.ExcludeMatcher) ([]string, error) {
 	var paths []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // skip unreadable entries
 		}
 		if d.IsDir() {
-			if path != dir && skipWalkDirs[d.Name()] {
+			if path != dir && (skipWalkDirs[d.Name()] || exclude.MatchDir(path)) {
 				return filepath.SkipDir
+			}
+			if walkVisitHook != nil {
+				walkVisitHook(path, true)
 			}
 			return nil
 		}
-		if d.Type().IsRegular() {
+		if walkVisitHook != nil {
+			walkVisitHook(path, false)
+		}
+		if d.Type().IsRegular() && !exclude.Match(path) {
 			paths = append(paths, path)
 		}
 		return nil
@@ -293,11 +291,19 @@ type incrPlan struct {
 // If the scanner version or cache format changed, the entire cache is
 // invalidated and all engines do a full scan.
 func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOptions, available []engines.Engine, scannerVersion string) ([]findings.UnifiedFinding, error) {
+	ff, _, err := o.runIncrementalEngines(ctx, opts, available, scannerVersion)
+	return ff, err
+}
+
+// runIncrementalEngines is runIncremental that also returns the metrics of
+// the engines it actually executed (engines served entirely from the cache
+// have none).
+func (o *Orchestrator) runIncrementalEngines(ctx context.Context, opts engines.ScanOptions, available []engines.Engine, scannerVersion string) ([]findings.UnifiedFinding, []EngineMetrics, error) {
 	// Normalize target path to absolute so walkSourceFiles always returns
 	// absolute paths and downstream path comparisons are consistent.
 	targetPath, err := filepath.Abs(opts.TargetPath)
 	if err != nil {
-		return nil, fmt.Errorf("incremental: resolve target path: %w", err)
+		return nil, nil, fmt.Errorf("incremental: resolve target path: %w", err)
 	}
 
 	cachePath := opts.CachePath
@@ -324,6 +330,9 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 	// Collect files to hash. In diff mode, only hash the git-changed files
 	// (scoped incremental). In full mode, walk the entire tree.
 	fullMode := opts.Mode != engines.ModeDiff
+	// Excluded trees are neither walked nor hashed, and findings inside them
+	// are dropped before anything is cached.
+	exclude := engines.NewExcludeMatcher(targetPath, opts.ExcludePatterns)
 	var allPaths []string
 	if !fullMode {
 		// Convert relative changed-file paths to absolute for consistent hashing.
@@ -337,9 +346,9 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 		}
 	} else {
 		var walkErr error
-		allPaths, walkErr = walkSourceFiles(targetPath)
+		allPaths, walkErr = walkSourceFiles(targetPath, exclude)
 		if walkErr != nil {
-			return nil, fmt.Errorf("incremental: walk source files: %w", walkErr)
+			return nil, nil, fmt.Errorf("incremental: walk source files: %w", walkErr)
 		}
 	}
 
@@ -365,7 +374,13 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 		maxFileMB = 16 // conservative default when the caller didn't set one
 	}
 	maxBytes := int64(maxFileMB) << 20
-	walkHashes, oversized, hashErr := cache.HashFilesWithLimit(allPaths, maxBytes)
+	// A file whose size and mtime have not moved since the last run keeps
+	// its recorded hash and is not read again (see cache.HashFilesCached).
+	fileStats := make(map[string]cache.FileStat, len(allPaths))
+	walkHashes, walkStats, oversized, hashErr := cache.HashFilesCached(allPaths, maxBytes, sc.Files)
+	for p, st := range walkStats {
+		fileStats[p] = st
+	}
 	if hashErr != nil {
 		fmt.Fprintf(os.Stderr, "WARNING: incremental cache: hash errors (partial): %v\n", hashErr)
 	}
@@ -385,9 +400,10 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 		if len(paths) == 0 {
 			return
 		}
-		hashes, over, _ := cache.HashFilesWithLimit(paths, maxBytes)
+		hashes, stats, over, _ := cache.HashFilesCached(paths, maxBytes, sc.Files)
 		for p, h := range hashes {
 			extraHashes[p] = h
+			fileStats[p] = stats[p]
 		}
 		for _, p := range over {
 			oversizedSet[p] = true
@@ -496,11 +512,10 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 		ran        bool
 		fresh      []findings.UnifiedFinding
 		scanFailed bool
+		metrics    EngineMetrics
 	}
 	results := make([]engineResult, len(available))
 	var wg sync.WaitGroup
-	var mu sync.Mutex // protects errs
-	var errs []error
 
 	for i, eng := range available {
 		if !plans[i].run {
@@ -510,17 +525,6 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					panicErr := fmt.Errorf("%s: panic: %v\n%s", eng.Name(), r, debug.Stack())
-					mu.Lock()
-					errs = append(errs, panicErr)
-					mu.Unlock()
-					// Mark as failed so neither the entries nor the version
-					// are recorded for this engine.
-					results[i] = engineResult{ran: true, scanFailed: true}
-				}
-			}()
 
 			var relChanged []string
 			for _, p := range plans[i].changed {
@@ -533,27 +537,47 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 			engOpts.Incremental = false     // prevent re-entry
 			engOpts.ChangedFiles = toRelativePaths(relChanged, targetPath)
 
-			res, scanErr := eng.Scan(ctx, engOpts)
-			if scanErr != nil {
-				mu.Lock()
-				errs = append(errs, fmt.Errorf("%s: %w", eng.Name(), scanErr))
-				mu.Unlock()
-				results[i] = engineResult{ran: true, scanFailed: true}
+			// runEngine recovers panics and applies the per-engine budget. A
+			// failed, panicked or timed-out engine is marked scanFailed so
+			// neither its entries nor its version are recorded: it keeps its
+			// previous cache state and is retried next run, while the
+			// engines that succeeded are saved.
+			run := runEngine(ctx, eng, engOpts)
+			res := engineResult{ran: true, metrics: run.metrics(eng.Name())}
+			if run.err != nil {
+				res.scanFailed = true
+				results[i] = res
 				return
 			}
 			// Keep everything except findings in files proven unchanged —
-			// those are served from the cache. Clone so later in-place
-			// pipeline stages never touch engine-owned state.
-			fresh := make([]findings.UnifiedFinding, 0, len(res))
-			for j := range res {
-				if !plans[i].unchanged[res[j].Location.File] {
-					fresh = append(fresh, res[j].Clone())
+			// those are served from the cache — and findings in excluded
+			// files. Clone so later in-place pipeline stages never touch
+			// engine-owned state.
+			fresh := make([]findings.UnifiedFinding, 0, len(run.results))
+			for j := range run.results {
+				file := run.results[j].Location.File
+				if plans[i].unchanged[file] || (!isSyntheticPath(file) && exclude.Match(file)) {
+					continue
 				}
+				fresh = append(fresh, run.results[j].Clone())
 			}
-			results[i] = engineResult{ran: true, fresh: fresh}
+			res.fresh = fresh
+			results[i] = res
 		}()
 	}
 	wg.Wait()
+
+	var errs []error
+	var engineMetrics []EngineMetrics
+	for i := range results {
+		if !results[i].ran {
+			continue
+		}
+		engineMetrics = append(engineMetrics, results[i].metrics)
+		if results[i].scanFailed {
+			errs = append(errs, errors.New(results[i].metrics.Error))
+		}
+	}
 
 	// Always surface per-engine errors to stderr so they aren't masked by a
 	// ctx-cancel return.
@@ -563,9 +587,9 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 
 	if ctx.Err() != nil {
 		if len(errs) > 0 {
-			return nil, fmt.Errorf("incremental scan aborted: %w (with %d engine error(s) above)", ctx.Err(), len(errs))
+			return nil, engineMetrics, fmt.Errorf("incremental scan aborted: %w (with %d engine error(s) above)", ctx.Err(), len(errs))
 		}
-		return nil, fmt.Errorf("incremental scan aborted: %w", ctx.Err())
+		return nil, engineMetrics, fmt.Errorf("incremental scan aborted: %w", ctx.Err())
 	}
 
 	// Hash, on demand, the files engines reported on that nothing has hashed
@@ -591,6 +615,10 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 	// still-valid cached findings are served meanwhile.
 	now := time.Now()
 	var merged []findings.UnifiedFinding
+	// dirty tracks whether this run changed anything worth persisting. A
+	// warm run over an unchanged tree changes nothing, and rewriting a cache
+	// with tens of thousands of entries was most of its cost.
+	dirty := false
 	for i, eng := range available {
 		pl, res := plans[i], results[i]
 		entries := sc.EngineFiles(eng.Name())
@@ -631,21 +659,44 @@ func (o *Orchestrator) runIncremental(ctx context.Context, opts engines.ScanOpti
 		// deleted files drop out. In diff mode only the diff was examined, so
 		// merge — unless the engine version changed, in which case the old
 		// entries are stale and must not survive under the new version.
+		if res.ran || !pl.valid || (fullMode && len(next) != len(entries)) {
+			dirty = true
+		}
 		sc.PutEngineEntries(eng.Name(), next, fullMode || !pl.valid)
 		sc.SetEngineVersion(eng.Name(), eng.Version())
 	}
 
 	if len(errs) > 0 && len(merged) == 0 {
-		return nil, fmt.Errorf("all engines failed during incremental scan: %v", errs)
+		return nil, engineMetrics, fmt.Errorf("all engines failed during incremental scan: %v", errs)
 	}
 
-	// Save updated cache.
+	// Save updated cache. In full mode the stats of this run's hashed files
+	// replace the old set (deleted files drop out); a diff only hashed its
+	// own files, so those are merged.
+	if fullMode && len(fileStats) != len(sc.Files) {
+		dirty = true
+	}
+	for p, st := range fileStats {
+		if sc.Files[p] != st {
+			dirty = true
+			break
+		}
+	}
+	if fullMode || sc.Files == nil {
+		sc.Files = fileStats
+	} else {
+		for p, st := range fileStats {
+			sc.Files[p] = st
+		}
+	}
 	sc.ScannerVersion = scannerVersion
-	if saveErr := sc.Save(cachePath); saveErr != nil {
-		fmt.Fprintf(os.Stderr, "WARNING: failed to save incremental cache: %v\n", saveErr)
+	if dirty || !fileExists(cachePath) {
+		if saveErr := sc.Save(cachePath); saveErr != nil {
+			fmt.Fprintf(os.Stderr, "WARNING: failed to save incremental cache: %v\n", saveErr)
+		}
 	}
 
-	return merged, nil
+	return merged, engineMetrics, nil
 }
 
 // pkgScannerVersion is set by SetScannerVersion, used for incremental cache validation.
@@ -657,6 +708,64 @@ func init() { pkgScannerVersion.Store("unknown") }
 // SetScannerVersion records the binary version for incremental cache validation.
 // Call this once during startup from main.go.
 func SetScannerVersion(v string) { pkgScannerVersion.Store(v) }
+
+// scannerCacheKey is the scanner identity an incremental cache is bound to:
+// the release version plus, when the binary carries VCS stamps, the commit
+// it was built from. A "dev" or "unknown" version alone is shared by every
+// local build, so a rebuilt scanner with changed rules or classification
+// kept serving findings computed by the old code.
+func scannerCacheKey() string {
+	return pkgScannerVersion.Load().(string) + buildFingerprint()
+}
+
+var (
+	buildFingerprintOnce sync.Once
+	buildFingerprintVal  string
+)
+
+func buildFingerprint() string {
+	buildFingerprintOnce.Do(func() {
+		info, ok := debug.ReadBuildInfo()
+		if !ok {
+			return
+		}
+		var exeStamp string
+		if exe, err := os.Executable(); err == nil {
+			if st, err := os.Stat(exe); err == nil {
+				exeStamp = fmt.Sprintf("%d.%d", st.Size(), st.ModTime().UnixNano())
+			}
+		}
+		buildFingerprintVal = fingerprintFromSettings(info.Settings, exeStamp)
+	})
+	return buildFingerprintVal
+}
+
+// fingerprintFromSettings derives the cache-key suffix from build settings.
+// A clean build is identified by its revision. A build from a modified tree
+// has no revision that describes it, so the binary's own size and mtime
+// (exeStamp) stand in: every rebuild gets a new key.
+func fingerprintFromSettings(settings []debug.BuildSetting, exeStamp string) string {
+	var rev string
+	var modified bool
+	for _, s := range settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			modified = s.Value == "true"
+		}
+	}
+	if rev == "" {
+		return ""
+	}
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	if modified {
+		return "+" + rev + ".dirty." + exeStamp
+	}
+	return "+" + rev
+}
 
 // scanPipeline is the internal implementation shared by ScanWithImpact and
 // ScanWithMetrics. It runs all pipeline stages and records timing for each.
@@ -686,36 +795,71 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	}
 	var allFindings []findings.UnifiedFinding
 
+	// -- Network engines (Tier5Network) run outside the file-based pipeline --
+	// They do not participate in incremental caching or file-based filtering,
+	// and they share nothing with the file engines, so they run alongside
+	// them: a scan with TLS targets used to wait for every file engine before
+	// the first probe was sent.
+	netCtx, cancelNet := context.WithCancel(ctx)
+	defer cancelNet()
+	var netWG sync.WaitGroup
+	var netFindings []findings.UnifiedFinding
+	var netMetrics []EngineMetrics
+	var networkErrs []error
+	if len(networkEngines) > 0 {
+		netWG.Add(1)
+		go func() {
+			defer netWG.Done()
+			netFindings, netMetrics, networkErrs = runNetworkEnginesTwoPass(netCtx, networkEngines, opts, nil)
+		}()
+	}
+	// abortNetwork stops the network pass when the file engines have already
+	// failed the scan.
+	abortNetwork := func() {
+		cancelNet()
+		netWG.Wait()
+	}
+
 	// -- File engines: incremental cache path or parallel full-scan path --
 	if len(fileEngines) > 0 && opts.Incremental && !opts.NoCache && (opts.Mode == engines.ModeFull || opts.Mode == engines.ModeDiff) {
-		var err error
-		allFindings, err = o.runIncremental(ctx, opts, fileEngines, pkgScannerVersion.Load().(string))
+		ff, em, err := o.runIncrementalEngines(ctx, opts, fileEngines, scannerCacheKey())
 		if err != nil {
+			abortNetwork()
+			metrics.Engines = em
 			metrics.TotalDuration = time.Since(totalStart)
 			return nil, nil, metrics, err
 		}
-		metrics.Engines = []EngineMetrics{{Name: "incremental-cache", Duration: time.Since(totalStart), Findings: len(allFindings)}}
+		allFindings = ff
+		metrics.Engines = append([]EngineMetrics{{Name: "incremental-cache", Duration: time.Since(totalStart), Findings: len(allFindings)}}, em...)
 	} else if len(fileEngines) > 0 {
 		ff, em, err := runFileEnginesParallel(ctx, fileEngines, opts)
 		metrics.Engines = em
 		if err != nil {
+			abortNetwork()
 			metrics.TotalDuration = time.Since(totalStart)
 			return nil, nil, metrics, err
 		}
 		allFindings = ff
 	}
 
-	// -- Network engines (Tier5Network) run outside the file-based pipeline --
-	// They do not participate in incremental caching or file-based filtering.
-	// ct-lookup runs in a second pass so that when CTLookupFromECH is true,
-	// ECH-enabled findings from tls-probe (etc.) are available for hostname
-	// extraction.
-	var networkErrs []error
-	if len(networkEngines) > 0 {
-		var netMetrics []EngineMetrics
-		allFindings, netMetrics, networkErrs = runNetworkEnginesTwoPass(ctx, networkEngines, opts, allFindings)
-		metrics.Engines = append(metrics.Engines, netMetrics...)
+	netWG.Wait()
+	allFindings = append(allFindings, netFindings...)
+	metrics.Engines = append(metrics.Engines, netMetrics...)
+
+	// An engine that ran out of its own budget leaves the inventory
+	// incomplete. Say so: the remaining findings are real, but "no findings
+	// from engine X" must not be read as "engine X found nothing".
+	for _, em := range metrics.Engines {
+		if em.TimedOut {
+			metrics.TimedOutEngines = append(metrics.TimedOutEngines, em.Name)
+		}
 	}
+	if len(metrics.TimedOutEngines) > 0 {
+		metrics.Partial = true
+		fmt.Fprintf(os.Stderr, "WARNING: scan is partial: engine(s) timed out after %s: %s\n",
+			opts.EngineTimeout, strings.Join(metrics.TimedOutEngines, ", "))
+	}
+
 	// A network pass cut short by the deadline or a cancel is an aborted
 	// scan, not an empty inventory: engines that poll their context return
 	// (nil, nil) and the result would read as "nothing vulnerable found".
@@ -1316,75 +1460,15 @@ func filterByChangedFiles(ff []findings.UnifiedFinding, targetPath string, chang
 }
 
 // filterByExcludePatterns removes findings whose file path matches any of the
-// given glob patterns. Patterns are matched against the path relative to targetPath.
-//
-// Matching strategy:
-//   - "vendor/*" or "vendor/**" → prefix match: excludes all files under vendor/
-//   - "*.min.js" → filename match: excludes files named *.min.js at any depth
-//   - "test/*.go" → filepath.Match against relative path and each path suffix
+// given glob patterns. Patterns are matched against the path relative to
+// targetPath by the shared engines.ExcludeMatcher — the same matcher that
+// keeps excluded trees out of the incremental walk — so "excluded" means one
+// thing everywhere. See ExcludeMatcher for the pattern forms.
 func filterByExcludePatterns(ff []findings.UnifiedFinding, targetPath string, patterns []string) []findings.UnifiedFinding {
+	m := engines.NewExcludeMatcher(targetPath, patterns)
 	var filtered []findings.UnifiedFinding
 	for _, f := range ff {
-		filePath := f.Location.File
-
-		// Make path relative to target for consistent matching
-		if rel, err := filepath.Rel(targetPath, filePath); err == nil {
-			filePath = rel
-		}
-		// Normalize to forward slashes and lowercase for cross-platform matching
-		filePath = strings.ToLower(filepath.ToSlash(filePath))
-
-		excluded := false
-		for _, pattern := range patterns {
-			pattern = strings.ToLower(filepath.ToSlash(pattern))
-
-			// Handle directory-recursive patterns: "dir/*" and "dir/**" mean
-			// "everything under dir/" since filepath.Match doesn't support "**".
-			if strings.HasSuffix(pattern, "/**") || strings.HasSuffix(pattern, "/*") {
-				prefix := pattern[:strings.LastIndex(pattern, "/")]
-				if strings.HasPrefix(filePath, prefix+"/") {
-					excluded = true
-					break
-				}
-				// Also check path suffixes for nested dirs
-				parts := strings.Split(filePath, "/")
-				for i := range parts {
-					suffix := strings.Join(parts[i:], "/")
-					if strings.HasPrefix(suffix, prefix+"/") {
-						excluded = true
-						break
-					}
-				}
-				if excluded {
-					break
-				}
-				continue
-			}
-
-			// Exact glob match against full relative path
-			if matched, err := filepath.Match(pattern, filePath); err == nil && matched {
-				excluded = true
-				break
-			}
-			// Match against just the filename (e.g. "*.min.js")
-			if matched, err := filepath.Match(pattern, filepath.Base(filePath)); err == nil && matched {
-				excluded = true
-				break
-			}
-			// Match against each path suffix (e.g. "test/*.go" matches "src/test/foo.go")
-			parts := strings.Split(filePath, "/")
-			for i := range parts {
-				suffix := strings.Join(parts[i:], "/")
-				if matched, err := filepath.Match(pattern, suffix); err == nil && matched {
-					excluded = true
-					break
-				}
-			}
-			if excluded {
-				break
-			}
-		}
-		if !excluded {
+		if !m.Match(f.Location.File) {
 			filtered = append(filtered, f)
 		}
 	}

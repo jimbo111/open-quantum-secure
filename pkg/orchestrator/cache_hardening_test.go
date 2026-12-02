@@ -125,7 +125,7 @@ func TestWalkSourceFiles_SkipsDependencyDirs(t *testing.T) {
 		}
 	}
 
-	paths, err := walkSourceFiles(dir)
+	paths, err := walkSourceFiles(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

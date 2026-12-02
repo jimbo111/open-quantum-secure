@@ -60,9 +60,15 @@ const (
 
 // ScanOptions configures a scan run.
 type ScanOptions struct {
-	TargetPath      string
-	Languages       []string // empty = all supported
-	Timeout         int      // seconds, 0 = no timeout
+	TargetPath string
+	Languages  []string // empty = all supported
+	Timeout    int      // seconds, 0 = no timeout
+	// EngineTimeout is a time budget applied to each engine separately,
+	// derived from the scan's context (0 = none). An engine that exceeds it
+	// is cancelled and reported as timed out; engines that finished keep
+	// their results and the scan is marked partial. The scan-wide deadline
+	// still applies on top and aborts the whole scan when it fires.
+	EngineTimeout   time.Duration
 	MaxFileMB       int      // max file size in MB, 0 = engine default
 	EngineNames     []string // empty = all available engines
 	ExcludePatterns []string // glob patterns to exclude from scan
