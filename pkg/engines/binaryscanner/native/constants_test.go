@@ -18,10 +18,10 @@ func makeBuffer(prefix int, pattern []byte) []byte {
 
 func TestScanConstants_EachPatternFound(t *testing.T) {
 	tests := []struct {
-		name      string
-		pattern   []byte
-		wantAlg   string
-		wantPrim  string
+		name     string
+		pattern  []byte
+		wantAlg  string
+		wantPrim string
 	}{
 		{
 			name:     "AES S-box",
@@ -234,8 +234,8 @@ func TestScanConstants_PatternAtEnd(t *testing.T) {
 
 func TestScanConstants_AllPatternsPresent(t *testing.T) {
 	// Total number of distinct patterns defined.
-	if len(cryptoConstants) != 14 {
-		t.Errorf("expected 14 crypto constants, got %d", len(cryptoConstants))
+	if len(cryptoConstants) != 27 {
+		t.Errorf("expected 27 crypto constants, got %d", len(cryptoConstants))
 	}
 }
 
