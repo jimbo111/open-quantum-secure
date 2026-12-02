@@ -335,9 +335,9 @@ func TestASD_HashUnapproved(t *testing.T) {
 		{"SHA-3-256", 256, "asd-hash-unapproved"},
 		{"BLAKE2b-512", 512, "asd-hash-unapproved"},
 		{"BLAKE3-384", 384, "asd-hash-unapproved"},
-		{"SHA-256", 256, "asd-hash-output-size"},   // SHA-2 but too small
-		{"SHA-384", 384, ""},                        // SHA-2 approved
-		{"SHA-512", 512, ""},                        // SHA-2 approved
+		{"SHA-256", 256, "asd-hash-output-size"}, // SHA-2 but too small
+		{"SHA-384", 384, ""},                     // SHA-2 approved
+		{"SHA-512", 512, ""},                     // SHA-2 approved
 		{"HMAC-SHA-256", 256, "asd-hash-output-size"},
 		{"HMAC-SHA-384", 384, ""},
 	}

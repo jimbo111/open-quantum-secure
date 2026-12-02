@@ -149,9 +149,9 @@ func TestEvaluate_NoViolations(t *testing.T) {
 
 func TestEvaluate_SLHDSAExcluded(t *testing.T) {
 	tests := []struct {
-		name      string
-		algName   string
-		wantRule  string
+		name     string
+		algName  string
+		wantRule string
 	}{
 		{"SLH-DSA bare", "SLH-DSA", "cnsa2-slh-dsa-excluded"},
 		{"SLH-DSA-128f", "SLH-DSA-128f", "cnsa2-slh-dsa-excluded"},
@@ -469,11 +469,11 @@ func TestEvaluate_EmptyInput(t *testing.T) {
 
 func TestEvaluate_MultipleFindings(t *testing.T) {
 	ff := []findings.UnifiedFinding{
-		algFinding("ML-KEM-1024", "kem", 1024, findings.QRSafe, "immediate"),   // OK
+		algFinding("ML-KEM-1024", "kem", 1024, findings.QRSafe, "immediate"),    // OK
 		algFinding("SLH-DSA-128f", "signature", 0, findings.QRSafe, "deferred"), // violation
-		algFinding("ML-DSA-65", "signature", 0, findings.QRSafe, "deferred"),   // violation
-		algFinding("SHA-256", "hash", 256, findings.QRResistant, ""),           // violation
-		algFinding("AES-256-GCM", "symmetric", 256, findings.QRResistant, ""), // OK
+		algFinding("ML-DSA-65", "signature", 0, findings.QRSafe, "deferred"),    // violation
+		algFinding("SHA-256", "hash", 256, findings.QRResistant, ""),            // violation
+		algFinding("AES-256-GCM", "symmetric", 256, findings.QRResistant, ""),   // OK
 	}
 
 	violations := Evaluate(ff)
