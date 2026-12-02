@@ -1,13 +1,11 @@
 package zeeklog
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -20,23 +18,89 @@ type SSLRecord struct {
 	RespPort   string
 	Version    string
 	Cipher     string
-	Curve      string // from vanilla ssl.log or companion script pqc_key_share
+	Curve      string // server-selected group from vanilla ssl.log "curve", canonicalised
 	ServerName string
-	// PQCKeyShare is the comma-separated hex codepoints from the companion
-	// script. Empty when the companion script is not loaded.
+	// PQCKeyShare is the comma-separated hex codepoints of the groups the
+	// CLIENT sent key shares for (companion script column pqc_key_share).
+	// It describes the client, not the server: browsers offer X25519MLKEM768
+	// to every site. Empty when the companion script is not loaded.
 	PQCKeyShare string
+	// ServerGroup is the hex codepoint of the group the SERVER selected in
+	// its ServerHello / HelloRetryRequest key_share (companion script column
+	// pqc_server_group). Empty when the column is absent.
+	ServerGroup string
 }
 
-// dedupeKey returns a string used to suppress repeated findings for the same
-// (server, cipher, curve) triple. A busy network trace may contain thousands
-// of handshakes to the same server — we emit one finding per unique algorithm.
+// dedupeKey identifies one inventory entry: a server (address and name) with
+// one set of negotiated parameters. A busy trace contains thousands of
+// handshakes to the same server; one record per distinct entry is kept.
+//
+// The server name is part of the key because virtual hosts behind one address
+// are separate services. The client's key-share offer is not: it varies per
+// client, and keying on it would multiply every server by the number of
+// distinct browsers that visited it.
 func (r SSLRecord) dedupeKey() string {
-	return r.RespHost + ":" + r.RespPort + "|" + r.Cipher + "|" + r.Curve + "|" + r.PQCKeyShare
+	return r.RespHost + ":" + r.RespPort + "|" + r.ServerName + "|" + r.Cipher + "|" + r.Curve + "|" + r.ServerGroup
+}
+
+// sslDeduper keeps the first record per dedupeKey and folds later duplicates'
+// client offers into it, so a PQC-capable client is not lost just because a
+// classical-only client reached the same server first.
+type sslDeduper struct {
+	idx  map[string]int
+	recs []SSLRecord
+}
+
+func newSSLDeduper() *sslDeduper { return &sslDeduper{idx: map[string]int{}} }
+
+// add records rec and reports whether the record cap has been reached.
+func (d *sslDeduper) add(rec SSLRecord) (full bool) {
+	dk := rec.dedupeKey()
+	if i, ok := d.idx[dk]; ok {
+		d.recs[i].PQCKeyShare = mergeCSV(d.recs[i].PQCKeyShare, rec.PQCKeyShare)
+		return false
+	}
+	d.idx[dk] = len(d.recs)
+	d.recs = append(d.recs, rec)
+	if len(d.recs) >= maxZeekRecords {
+		warnf("ssl.log: record cap %d reached; inventory is partial", maxZeekRecords)
+		return true
+	}
+	return false
+}
+
+// mergeCSV returns the union of two comma-separated lists, order-preserving,
+// capped so a hostile log cannot grow a record without bound.
+func mergeCSV(a, b string) string {
+	if b == "" || a == b {
+		return a
+	}
+	if a == "" {
+		return b
+	}
+	const maxMerged = 64
+	seen := map[string]bool{}
+	var out []string
+	for _, list := range []string{a, b} {
+		for _, v := range strings.Split(list, ",") {
+			v = strings.TrimSpace(v)
+			k := strings.ToLower(v)
+			if v == "" || seen[k] || len(out) >= maxMerged {
+				continue
+			}
+			seen[k] = true
+			out = append(out, v)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // parseSSLLog reads ssl.log records from r (already gzip-decoded if needed).
 // Handles both TSV and JSON formats. Returns unique records deduplicated by
-// (host, port, cipher, curve).
+// (host, port, server name, cipher, server group).
+//
+// On a read error the records parsed so far are returned together with the
+// error; the caller decides whether a partial result is acceptable.
 func parseSSLLog(ctx context.Context, r io.Reader) ([]SSLRecord, error) {
 	peeked, fmt_, err := sniffFormat(r)
 	if err != nil {
@@ -63,116 +127,27 @@ func parseSSLLog(ctx context.Context, r io.Reader) ([]SSLRecord, error) {
 	return nil, fmt.Errorf("zeek-log ssl.log: unrecognized format")
 }
 
-// zeekTSVHeader holds parsed Zeek TSV directive values.
-type zeekTSVHeader struct {
-	separator  string
-	unsetField string
-	emptyField string
-}
-
-func defaultTSVHeader() zeekTSVHeader {
-	return zeekTSVHeader{separator: "\t", unsetField: "-", emptyField: "(empty)"}
-}
-
 // parseSSLTSV parses the Zeek native TSV format.
 func parseSSLTSV(ctx context.Context, r io.Reader) ([]SSLRecord, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
 	hdr := defaultTSVHeader()
 	var colIdx map[string]int
-	seen := map[string]bool{}
-	var recs []SSLRecord
+	d := newSSLDeduper()
 
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
+	err := forEachLine(ctx, r, "ssl.log", func(raw []byte) bool {
+		if len(raw) == 0 {
+			return true
 		}
-
-		if strings.HasPrefix(line, "#separator") {
-			// #separator \x09 — column separator (almost always tab).
-			// #set_separator is within-set separator (e.g. ",") — NOT the column sep.
-			// HasPrefix("#separator") does NOT match "#set_separator" (different prefix).
-			parts := strings.Fields(line)
-			if len(parts) == 2 {
-				sep := parts[1]
-				if sep == `\x09` || sep == `\t` {
-					hdr.separator = "\t"
-				} else if len(sep) == 1 {
-					hdr.separator = sep
-				}
-			}
-			continue
+		line := string(raw)
+		if tsvDirective(line, &hdr, &colIdx) || colIdx == nil {
+			return true
 		}
-		if strings.HasPrefix(line, "#set_separator") {
-			// Within-set separator — does not affect column splitting; skip.
-			continue
-		}
-		if strings.HasPrefix(line, "#unset_field") {
-			parts := strings.Fields(line)
-			if len(parts) == 2 {
-				hdr.unsetField = parts[1]
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "#empty_field") {
-			parts := strings.Fields(line)
-			if len(parts) == 2 {
-				hdr.emptyField = parts[1]
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "#open") || strings.HasPrefix(line, "#close") ||
-			strings.HasPrefix(line, "#path") || strings.HasPrefix(line, "#types") {
-			continue
-		}
-		if strings.HasPrefix(line, "#fields") {
-			rawFields := strings.SplitN(line, "\t", 2)
-			if len(rawFields) == 2 {
-				cols := strings.Split(rawFields[1], "\t")
-				colIdx = make(map[string]int, len(cols))
-				for i, c := range cols {
-					colIdx[c] = i
-				}
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
-		if colIdx == nil {
-			continue // no header yet
-		}
-
 		rec, ok := extractSSLTSVRow(line, colIdx, hdr)
 		if !ok {
-			continue
+			return true
 		}
-		dk := rec.dedupeKey()
-		if seen[dk] {
-			continue
-		}
-		seen[dk] = true
-		recs = append(recs, rec)
-
-		if len(recs) >= maxZeekRecords {
-			fmt.Fprintf(os.Stderr, "zeeklog: record cap %d reached\n", maxZeekRecords)
-			break
-		}
-		if len(recs)%500 == 0 {
-			if ctx.Err() != nil {
-				return recs, ctx.Err()
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		if err == bufio.ErrTooLong {
-			return recs, nil
-		}
-		return recs, err
-	}
-	return recs, nil
+		return !d.add(rec)
+	})
+	return d.recs, err
 }
 
 func extractSSLTSVRow(line string, colIdx map[string]int, hdr zeekTSVHeader) (SSLRecord, bool) {
@@ -201,85 +176,61 @@ func extractSSLTSVRow(line string, colIdx map[string]int, hdr zeekTSVHeader) (SS
 		Curve:       curveNameToGroup(get("curve")),
 		ServerName:  get("server_name"),
 		PQCKeyShare: get("pqc_key_share"),
+		ServerGroup: get("pqc_server_group"),
 	}, true
 }
 
 // jsonSSLRow is the deserialization target for NDJSON ssl.log lines.
 type jsonSSLRow struct {
-	UID        string `json:"uid"`
-	IDRespH    string `json:"id.resp_h"`
-	IDRespP    any    `json:"id.resp_p"` // Zeek JSON emits as number
-	Version    string `json:"version"`
-	Cipher     string `json:"cipher"`
-	Curve      string `json:"curve"`
-	ServerName string `json:"server_name"`
-	Established any   `json:"established"` // bool or string
+	UID         string `json:"uid"`
+	IDRespH     string `json:"id.resp_h"`
+	IDRespP     any    `json:"id.resp_p"` // Zeek JSON emits as number
+	Version     string `json:"version"`
+	Cipher      string `json:"cipher"`
+	Curve       string `json:"curve"`
+	ServerName  string `json:"server_name"`
+	Established any    `json:"established"` // bool or string
 	PQCKeyShare string `json:"pqc_key_share"`
+	ServerGroup string `json:"pqc_server_group"`
 }
 
 // parseSSLJSON parses NDJSON ssl.log (one JSON object per line).
 func parseSSLJSON(ctx context.Context, r io.Reader) ([]SSLRecord, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	d := newSSLDeduper()
 
-	seen := map[string]bool{}
-	var recs []SSLRecord
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || !strings.HasPrefix(line, "{") {
-			continue
+	err := forEachLine(ctx, r, "ssl.log", func(raw []byte) bool {
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 || line[0] != '{' {
+			return true
 		}
 		var row jsonSSLRow
-		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			continue // skip malformed lines
+		if err := json.Unmarshal(line, &row); err != nil {
+			return true // skip malformed lines
 		}
 		// Skip non-established
 		switch v := row.Established.(type) {
 		case bool:
 			if !v {
-				continue
+				return true
 			}
 		case string:
 			if v == "F" || v == "false" {
-				continue
+				return true
 			}
 		}
-		portStr := sslPortString(row.IDRespP)
-		rec := SSLRecord{
+		return !d.add(SSLRecord{
 			UID:         row.UID,
 			RespHost:    row.IDRespH,
-			RespPort:    portStr,
+			RespPort:    sslPortString(row.IDRespP),
 			Version:     normalizeTLSVersion(row.Version),
 			Cipher:      row.Cipher,
 			Curve:       curveNameToGroup(row.Curve),
 			ServerName:  row.ServerName,
 			PQCKeyShare: row.PQCKeyShare,
-		}
-		dk := rec.dedupeKey()
-		if seen[dk] {
-			continue
-		}
-		seen[dk] = true
-		recs = append(recs, rec)
-
-		if len(recs) >= maxZeekRecords {
-			fmt.Fprintf(os.Stderr, "zeeklog: record cap %d reached\n", maxZeekRecords)
-			break
-		}
-		if len(recs)%500 == 0 {
-			if ctx.Err() != nil {
-				return recs, ctx.Err()
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		if err == bufio.ErrTooLong {
-			return recs, nil
-		}
-		return recs, err
-	}
-	return recs, nil
+			ServerGroup: row.ServerGroup,
+		})
+	})
+	return d.recs, err
 }
 
 // sslPortString converts the IDRespP any-typed field to a port string (B4).

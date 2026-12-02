@@ -93,11 +93,13 @@ func TestBackcompat_Sprint2_ObservabilityFields(t *testing.T) {
 // of algorithms whose classification changed between sprints still classifies
 // correctly. Specifically: Kyber draft codepoints should be QRDeprecated, not QRSafe.
 func TestBackcompat_Sprint3_5_KyberDraftDeprecated(t *testing.T) {
-	// Companion script reports 0x6399 = X25519Kyber768Draft00 (deprecated).
+	// Companion script reports the server selected 0x6399 =
+	// X25519Kyber768Draft00 (deprecated). The server-selected group, not the
+	// client's offer, is what produces a key-exchange finding.
 	rec := SSLRecord{
 		RespHost:    "1.2.3.4",
 		RespPort:    "443",
-		PQCKeyShare: "6399",
+		ServerGroup: "6399",
 	}
 	fs := sslRecordToFindings(rec)
 	var kf *findings.UnifiedFinding

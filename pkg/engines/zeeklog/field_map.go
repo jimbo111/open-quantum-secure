@@ -1,6 +1,11 @@
 package zeeklog
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
+)
 
 // normalizeTLSVersion maps Zeek TLS version strings to canonical form.
 // Zeek emits "TLSv12", "TLSv13", "SSLv3" etc.
@@ -66,41 +71,96 @@ func resolveOIDAlgorithm(raw string) (string, bool) {
 	return "", false
 }
 
-// curveNameToGroup maps Zeek ssl.log curve field values to TLS group names
-// recognizable by ClassifyAlgorithm. Zeek uses lowercase with underscores.
+// curveNameToGroup maps a Zeek ssl.log "curve" value to the canonical TLS
+// group name from pkg/quantum's registry.
+//
+// Zeek prints the group by name when its build knows it ("x25519",
+// "X25519MLKEM768") and as "unknown-<decimal codepoint>" when it does not —
+// which is every PQC hybrid on Zeek releases older than the group. Left as
+// is, "unknown-4588" (X25519MLKEM768) reaches the classifier as an
+// unrecognised key-agreement algorithm and is reported quantum-vulnerable.
+// Accepted forms: a registry name in any case, "unknown-<decimal>", a bare
+// decimal codepoint, or "0x<hex>". Anything else is returned unchanged.
 func curveNameToGroup(curve string) string {
-	switch strings.ToLower(curve) {
-	case "secp256r1", "prime256v1":
-		return "secp256r1"
-	case "secp384r1":
-		return "secp384r1"
-	case "secp521r1":
-		return "secp521r1"
-	case "x25519":
-		return "X25519"
-	case "x448":
-		return "X448"
-	// Companion script emits hybrid KEX names directly.
-	case "x25519mlkem768":
-		return "X25519MLKEM768"
-	case "secp256r1mlkem768":
-		return "SecP256r1MLKEM768"
-	case "secp384r1mlkem1024":
-		return "SecP384r1MLKEM1024"
-	case "curvesm2mlkem768":
-		return "curveSM2MLKEM768"
-	// Pure ML-KEM
-	case "mlkem512":
-		return "MLKEM512"
-	case "mlkem768":
-		return "MLKEM768"
-	case "mlkem1024":
-		return "MLKEM1024"
-	}
+	curve = strings.TrimSpace(curve)
 	if curve == "" || curve == "-" {
 		return ""
 	}
+	if cp, ok := parseGroupCodepoint(curve); ok {
+		if gi, known := quantum.ClassifyTLSGroup(cp); known {
+			return gi.Name
+		}
+		return curve
+	}
+	if cp, ok := groupByLowerName[strings.ToLower(curve)]; ok {
+		if gi, known := quantum.ClassifyTLSGroup(cp); known {
+			return gi.Name
+		}
+	}
 	return curve
+}
+
+// parseGroupCodepoint extracts a TLS SupportedGroup codepoint from
+// "unknown-<decimal>", "<decimal>" or "0x<hex>".
+func parseGroupCodepoint(s string) (uint16, bool) {
+	l := strings.ToLower(strings.TrimSpace(s))
+	base := 10
+	switch {
+	case strings.HasPrefix(l, "0x"):
+		l, base = l[2:], 16
+	case strings.HasPrefix(l, "unknown-"):
+		l = l[len("unknown-"):]
+	case strings.HasPrefix(l, "unknown "):
+		l = strings.TrimSpace(l[len("unknown "):])
+	}
+	if l == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(l, base, 16)
+	if err != nil {
+		return 0, false
+	}
+	return uint16(v), true
+}
+
+// groupByLowerName maps lower-cased group names to codepoints. It is derived
+// from pkg/quantum's registry (by walking the 16-bit codepoint space once at
+// start-up) so the two can never drift apart; only spelling aliases that the
+// registry does not carry are added by hand.
+var groupByLowerName = func() map[string]uint16 {
+	m := make(map[string]uint16, 64)
+	for cp := 0; cp <= 0xFFFF; cp++ {
+		if gi, ok := quantum.ClassifyTLSGroup(uint16(cp)); ok {
+			k := strings.ToLower(gi.Name)
+			// Where the registry lists one name under several codepoints,
+			// the lowest is the IANA-registered one.
+			if _, dup := m[k]; !dup {
+				m[k] = uint16(cp)
+			}
+		}
+	}
+	// X25519Kyber768Draft00 is registered as 0x6399; make that the name's
+	// codepoint regardless of other legacy aliases in the registry.
+	if gi, ok := quantum.ClassifyTLSGroup(0x6399); ok {
+		m[strings.ToLower(gi.Name)] = 0x6399
+	}
+	for alias, canonical := range map[string]string{
+		"prime256v1": "secp256r1", // OpenSSL spelling
+		"p-256":      "secp256r1",
+		"p-384":      "secp384r1",
+		"p-521":      "secp521r1",
+	} {
+		if cp, ok := m[canonical]; ok {
+			m[alias] = cp
+		}
+	}
+	return m
+}()
+
+// tlsGroupCodepointByName returns the codepoint for a TLS group name
+// (case-insensitive), or 0 when the name is not in the registry.
+func tlsGroupCodepointByName(name string) uint16 {
+	return groupByLowerName[strings.ToLower(name)]
 }
 
 // cipherPrimitive returns the crypto primitive for a TLS cipher suite name.

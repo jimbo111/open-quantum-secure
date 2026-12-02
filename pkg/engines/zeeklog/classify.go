@@ -31,54 +31,123 @@ func sslRecordToFindings(rec SSLRecord) []findings.UnifiedFinding {
 		out = append(out, f)
 	}
 
-	// curve / key-share group
-	if curve != "" {
-		c := quantum.ClassifyAlgorithm(curve, "key-agree", 0)
-		f := buildFinding(curve, "key-agree", 0, c, target, rec.RespHost, rec.RespPort, "ssl.log/curve")
-		// Annotate PQC-presence for hybrid/pure-ML-KEM groups.
-		if gi, ok := quantum.ClassifyTLSGroup(tlsGroupCodepointByName(curve)); ok {
+	// Server-selected key-exchange group. The companion script's
+	// pqc_server_group column (the ServerHello / HRR key_share group) is the
+	// most direct evidence; vanilla Zeek's "curve" column carries the same
+	// fact. Nothing else may set PQCPresent for the server.
+	group, groupCP := curve, tlsGroupCodepointByName(curve)
+	if cp, ok := parseHexCodepoint(rec.ServerGroup); ok {
+		if gi, known := quantum.ClassifyTLSGroup(cp); known {
+			group, groupCP = gi.Name, cp
+		} else if group == "" {
+			group, groupCP = fmt.Sprintf("unknown-%d", cp), cp
+		}
+	}
+	if group != "" {
+		c := quantum.ClassifyAlgorithm(group, "key-agree", 0)
+		f := buildFinding(group, "key-agree", 0, c, target, rec.RespHost, rec.RespPort, "ssl.log/curve")
+		f.NegotiatedGroup = groupCP
+		if gi, ok := quantum.ClassifyTLSGroup(groupCP); ok {
 			f.PQCPresent = gi.PQCPresent
 			f.PQCMaturity = gi.Maturity
 			f.NegotiatedGroupName = gi.Name
+			if gi.PQCPresent {
+				// The registry is authoritative for TLS groups: a hybrid or
+				// pure ML-KEM group is post-quantum key exchange whatever the
+				// name-based classifier makes of its spelling. Draft-era
+				// Kyber groups keep the classifier's verdict (deprecated).
+				if gi.Maturity == "final" {
+					f.QuantumRisk = findings.QRSafe
+					f.Severity = findings.SevInfo
+					f.HNDLRisk = ""
+				}
+			}
 		}
 		out = append(out, f)
 	}
 
-	// Companion script key_share codepoints (comma-separated hex).
-	// TODO(S5): wire companion script codepoint extraction from ssl.log pqc_key_share column
-	// once Zeek 5+ supports the hook; for now, surface them as additional findings.
-	for _, hexCP := range strings.Split(rec.PQCKeyShare, ",") {
-		hexCP = strings.TrimSpace(hexCP)
-		if hexCP == "" {
-			continue
-		}
-		// Strip "0x" prefix if present.
-		hexCP = strings.TrimPrefix(hexCP, "0x")
-		cp64, err := strconv.ParseUint(hexCP, 16, 16)
-		if err != nil {
-			continue
-		}
-		cp := uint16(cp64)
-		gi, ok := quantum.ClassifyTLSGroup(cp)
-		if !ok {
-			continue
-		}
-		c := quantum.ClassifyAlgorithm(gi.Name, "key-agree", 0)
-		f := buildFinding(gi.Name, "key-agree", 0, c, target, rec.RespHost, rec.RespPort, "ssl.log/pqc_key_share")
-		f.NegotiatedGroup = cp
-		f.NegotiatedGroupName = gi.Name
-		f.PQCPresent = gi.PQCPresent
-		f.PQCMaturity = gi.Maturity
+	// Client key shares (companion script pqc_key_share column). These are
+	// what the CLIENT offered. Browsers send an X25519MLKEM768 share to every
+	// site, so treating an offer as a server property makes every server look
+	// PQC-capable. They are recorded once, as client capability.
+	if f, ok := clientCapabilityFinding(rec.PQCKeyShare, target); ok {
 		out = append(out, f)
 	}
 
 	return out
 }
 
+// parseHexCodepoint parses one hex TLS group codepoint as the companion
+// script prints it ("11ec"), tolerating a "0x" prefix.
+func parseHexCodepoint(s string) (uint16, bool) {
+	s = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "0x")
+	if s == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(s, 16, 16)
+	if err != nil {
+		return 0, false
+	}
+	return uint16(v), true
+}
+
+// maxClientGroups bounds how many client-offered groups are carried in one
+// finding's metadata.
+const maxClientGroups = 32
+
+// clientCapabilityFinding summarises a ClientHello key_share list as a single
+// informational finding. It never sets PQCPresent or NegotiatedGroup — those
+// describe what the server negotiated.
+func clientCapabilityFinding(keyShares, target string) (findings.UnifiedFinding, bool) {
+	var names []string
+	pqc := false
+	seen := map[uint16]bool{}
+	for _, tok := range strings.Split(keyShares, ",") {
+		cp, ok := parseHexCodepoint(tok)
+		if !ok || seen[cp] || len(names) >= maxClientGroups {
+			continue
+		}
+		gi, known := quantum.ClassifyTLSGroup(cp)
+		if !known {
+			continue // GREASE and unassigned codepoints
+		}
+		seen[cp] = true
+		names = append(names, gi.Name)
+		pqc = pqc || gi.PQCPresent
+	}
+	if len(names) == 0 {
+		return findings.UnifiedFinding{}, false
+	}
+
+	f := findings.UnifiedFinding{
+		Location: findings.Location{File: fmt.Sprintf("(zeek-log)/%s#client-key-shares", sanitizeTarget(target))},
+		// A protocol-level observation, deliberately not named after a group:
+		// the name is what downstream classification keys on, and a client's
+		// offer must not be scored as the server's key exchange.
+		Algorithm:     &findings.Algorithm{Name: "TLS-ClientHello", Primitive: "protocol"},
+		SourceEngine:  engineName,
+		RawIdentifier: fmt.Sprintf("client-capability|key-shares=%s|pqc-kex-offered=%t", strings.Join(names, ","), pqc),
+		Confidence:    findings.ConfidenceLow,
+		Reachable:     findings.ReachableUnknown,
+		QuantumRisk:   findings.QRUnknown,
+	}
+	if pqc {
+		f.Severity = findings.SevInfo
+		f.Recommendation = "Clients connecting to this server offer post-quantum key exchange (" + strings.Join(names, ", ") +
+			"). This is client capability only; whether the server selects a PQC group is shown by its own key-exchange finding."
+	} else {
+		f.Severity = findings.SevLow
+		f.Recommendation = "Clients connecting to this server offered only classical key-exchange groups (" + strings.Join(names, ", ") +
+			"). Enable X25519MLKEM768 on clients as well as on the server."
+	}
+	return f, true
+}
+
 // x509RecordToFindings converts an X509Record into UnifiedFindings.
 func x509RecordToFindings(rec X509Record) []findings.UnifiedFinding {
 	var out []findings.UnifiedFinding
-	// Use first SAN DNS entry as target, fallback to cert fuid. Sanitize (B5).
+	// Use first SAN DNS entry as target, fallback to the certificate
+	// fingerprint / file id. Sanitize (B5).
 	target := sanitizeTarget(rec.ID)
 	if rec.SANDNS != "" {
 		// san.dns may be comma-separated in TSV (set_separator ,)
@@ -132,14 +201,14 @@ func buildFinding(algName, primitive string, keySize int, c quantum.Classificati
 			Primitive: primitive,
 			KeySize:   keySize,
 		},
-		SourceEngine:   engineName,
-		RawIdentifier:  algName,
-		Confidence:     findings.ConfidenceMedium,
-		Reachable:      findings.ReachableUnknown,
-		QuantumRisk:    findings.QuantumRisk(c.Risk),
-		Severity:       findings.Severity(c.Severity),
-		Recommendation: c.Recommendation,
-		HNDLRisk:       c.HNDLRisk,
+		SourceEngine:    engineName,
+		RawIdentifier:   algName,
+		Confidence:      findings.ConfidenceMedium,
+		Reachable:       findings.ReachableUnknown,
+		QuantumRisk:     findings.QuantumRisk(c.Risk),
+		Severity:        findings.Severity(c.Severity),
+		Recommendation:  c.Recommendation,
+		HNDLRisk:        c.HNDLRisk,
 		MigrationEffort: c.MigrationEffort,
 		TargetAlgorithm: c.TargetAlgorithm,
 		TargetStandard:  c.TargetStandard,
@@ -163,41 +232,4 @@ func keyTypeToPrimitive(kt string) string {
 		return "key-encap"
 	}
 	return ""
-}
-
-// tlsGroupCodepointByName does a reverse lookup from group name to codepoint.
-// Returns 0 when no entry is found — callers should check ClassifyTLSGroup(0)
-// returns (GroupInfo{}, false) so they can skip the PQC annotation.
-//
-// TODO(S5): expose a reverse map from pkg/quantum/tls_groups.go to avoid
-// the O(n) scan here.
-var reverseGroupMap = func() map[string]uint16 {
-	m := map[string]uint16{}
-	knownNames := map[string]uint16{
-		"X25519MLKEM768":     0x11EC,
-		"SecP256r1MLKEM768":  0x11EB,
-		"SecP384r1MLKEM1024": 0x11ED,
-		"curveSM2MLKEM768":   0x11EE,
-		"MLKEM512":           0x0200,
-		"MLKEM768":           0x0201,
-		"MLKEM1024":          0x0202,
-		"secp256r1":          0x0017,
-		"secp384r1":          0x0018,
-		"secp521r1":          0x0019,
-		"X25519":             0x001d,
-		"X448":               0x001e,
-		"ffdhe2048":          0x0100,
-		"ffdhe3072":          0x0101,
-		"ffdhe4096":          0x0102,
-		"ffdhe6144":          0x0103,
-		"ffdhe8192":          0x0104,
-	}
-	for k, v := range knownNames {
-		m[k] = v
-	}
-	return m
-}()
-
-func tlsGroupCodepointByName(name string) uint16 {
-	return reverseGroupMap[name]
 }

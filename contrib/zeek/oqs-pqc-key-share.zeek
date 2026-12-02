@@ -1,12 +1,16 @@
 ##! OQS Scanner — PQC Key Share Logger
 ##!
 ##! Hooks the TLS extension event to capture key_share group IDs from the
-##! ClientHello and ServerHello. Vanilla ssl.log only records the cipher suite
-##! and negotiated curve (string) but not the raw IANA SupportedGroup codepoints
-##! used in TLS 1.3 key_share extensions. This script adds a pqc_key_share
-##! column to ssl.log with a comma-separated list of hex codepoints observed
-##! in the ClientHello key_share extension — enabling ML-KEM codepoint detection
-##! without a separate log file.
+##! ClientHello and from the ServerHello / HelloRetryRequest. Vanilla ssl.log
+##! records the negotiated curve as a string, and prints groups its build does
+##! not know as "unknown-<n>". This script adds two columns to ssl.log with
+##! the raw IANA SupportedGroup codepoints:
+##!
+##!   pqc_server_group  — the group the SERVER selected. This is the only
+##!                       column that says whether a server does PQC.
+##!   pqc_key_share     — the groups the CLIENT sent key shares for. Browsers
+##!                       offer X25519MLKEM768 (11ec) to every site, so this
+##!                       describes client capability, never the server.
 ##!
 ##! Install
 ##! -------
@@ -17,11 +21,15 @@
 ##!
 ##! Compatible with Zeek 4.x / 5.x.  Tested against Zeek 5.2.
 ##!
-##! Output field:
-##!   pqc_key_share  — comma-separated hex codepoints (e.g. "11EC,0017")
-##!                    from the ClientHello key_share extension (type 51 / 0x0033).
-##!                    Empty string when no key_share extension is present
-##!                    (TLS 1.2, resumed sessions, etc.).
+##! Output fields:
+##!   pqc_server_group — hex codepoint (e.g. "11ec") of the group in the
+##!                      ServerHello key_share extension, or of the
+##!                      selected_group in a HelloRetryRequest. Unset when the
+##!                      server sent no key_share (TLS 1.2, PSK-only resumption).
+##!   pqc_key_share    — comma-separated hex codepoints (e.g. "11ec,1d")
+##!                      from the ClientHello key_share extension (type 51 / 0x0033).
+##!                      Unset when no key_share extension is present
+##!                      (TLS 1.2, etc.).
 
 module OQS;
 
@@ -33,6 +41,9 @@ export {
 redef record SSL::Info += {
     ## Comma-separated hex codepoints from the ClientHello key_share extension.
     pqc_key_share: string &log &optional;
+    ## Hex codepoint of the group the server selected (ServerHello or
+    ## HelloRetryRequest key_share extension).
+    pqc_server_group: string &log &optional;
 };
 
 ## TLS extension type value for key_share (RFC 8446 §4.2.8).
@@ -50,8 +61,8 @@ const PQC_GROUP_CODEPOINTS: set[count] = {
     0x0200,  # MLKEM512
     0x0201,  # MLKEM768
     0x0202,  # MLKEM1024
-    0x6399,  # X25519Kyber768Draft00 (deprecated; still in the wild)
-    0x636D,  # X25519Kyber768Draft00 alias (deprecated)
+    0x6399,  # X25519Kyber768Draft00 (obsoleted by RFC 10024; still in the wild)
+    0x639A,  # SecP256r1Kyber768Draft00 (obsoleted by RFC 10024)
 };
 
 ## ssl_extension fires once per extension in the ClientHello and ServerHello.
@@ -64,7 +75,9 @@ const PQC_GROUP_CODEPOINTS: set[count] = {
 ##     2 bytes  key_exchange length
 ##     N bytes  key_exchange data
 ##
-## In a ServerHello there is a single KeyShareEntry (no length prefix).
+## In a ServerHello there is a single KeyShareEntry (no length prefix), and in
+## a HelloRetryRequest just the 2-byte selected_group. Either way the first
+## two bytes are the group the server chose.
 ## We parse both forms defensively by walking the byte vector.
 event ssl_extension(c: connection, is_orig: bool, code: count, val: string)
     {
@@ -111,19 +124,19 @@ event ssl_extension(c: connection, is_orig: bool, code: count, val: string)
     else
         {
         # ServerHello: single KeyShareEntry (2-byte group, 2-byte ke_len, ke_data).
+        # HelloRetryRequest: 2-byte selected_group only.
+        # Record the server's choice in its own column. A HelloRetryRequest
+        # is followed by the real ServerHello on the same connection, which
+        # overwrites the value with the group finally negotiated.
         if ( |data| >= 2 )
-            {
-            local sg = bytestring_to_count(data[0:2]);
-            groups[|groups|] = fmt("%x", sg);
-            }
+            c$ssl$pqc_server_group = fmt("%x", bytestring_to_count(data[0:2]));
+        return;
         }
 
-    # Only record the client's advertisement (ClientHello key_share).
-    # ssl_extension fires for both ClientHello (is_orig=T) and ServerHello
-    # (is_orig=F). Without this guard the field gets concatenated twice,
-    # producing duplicates like "11ec,0017,11ec". The server's selected group
-    # adds no new information beyond what the client offered.
-    if ( |groups| > 0 && is_orig )
+    # ClientHello key shares: what the client offered. After a
+    # HelloRetryRequest the client sends a second ClientHello; its share is
+    # appended so the column lists every group the client sent a share for.
+    if ( |groups| > 0 )
         {
         local joined = join_string_vec(groups, ",");
         if ( c$ssl?$pqc_key_share )
