@@ -5,7 +5,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -382,8 +384,20 @@ Examples:
 
 			// Print results.
 			hasErr := false
+			noVerifiedBuild := false
 			for _, r := range results {
-				if r.Err != nil {
+				if errors.Is(r.Err, enginemgr.ErrUnverified) {
+					// No pinned checksum: never install, but tell the user
+					// exactly how to get the engine another way.
+					if printUnverifiedRefusal(os.Stderr, infoByName[r.Name], r) {
+						noVerifiedBuild = true
+					}
+					// Under --all a refusal is a skip, not a failure: the
+					// engines that could be verified were still installed.
+					if !all {
+						hasErr = true
+					}
+				} else if r.Err != nil {
 					fmt.Fprintf(os.Stderr, "\n  ✗ %s: %s\n", r.Name, r.ErrMsg)
 					hasErr = true
 				} else if r.Skipped {
@@ -394,6 +408,10 @@ Examples:
 						fmt.Fprintf(os.Stderr, "    ⚠ %s\n", r.WarnMsg)
 					}
 				}
+			}
+
+			if noVerifiedBuild {
+				printNoVerifiedBuildGuidance(os.Stderr)
 			}
 
 			if len(embedded) > 0 {
@@ -415,6 +433,33 @@ Examples:
 	cmd.Flags().BoolVar(&allowUnverified, "allow-unverified", false, "Install binaries whose manifest entry has no SHA-256 (UNSAFE: integrity cannot be verified)")
 
 	return cmd
+}
+
+// printUnverifiedRefusal explains a refused install (manifest entry without a
+// real SHA-256) and prints the manual install commands for the engine when
+// any exist. It returns true when the engine has no manual route, so the
+// caller can print the shared guidance once.
+func printUnverifiedRefusal(w io.Writer, info enginemgr.EngineInfo, r enginemgr.DownloadResult) bool {
+	hint := enginemgr.ManualInstallHint(info)
+	if hint == "" {
+		fmt.Fprintf(w, "\n  ✗ %s: not installed — no verified build is published for this platform (optional engine).\n", r.Name)
+		return true
+	}
+	fmt.Fprintf(w, "\n  ✗ %s: not installed — the manifest has no verified checksum for this platform.\n", r.Name)
+	fmt.Fprintf(w, "    Install it manually instead:\n")
+	for _, line := range strings.Split(hint, "\n") {
+		fmt.Fprintf(w, "      %s\n", strings.TrimSpace(line))
+	}
+	return false
+}
+
+// printNoVerifiedBuildGuidance follows one or more refusals of engines that
+// have no manual install route.
+func printNoVerifiedBuildGuidance(w io.Writer) {
+	fmt.Fprintf(w, "\nEngines without a verified build are optional. For source-code analysis install:\n")
+	fmt.Fprintf(w, "  oqs-scanner engines install astgrep    # verified upstream release\n")
+	fmt.Fprintf(w, "  pip install semgrep                    # or: pipx install semgrep, brew install semgrep\n")
+	fmt.Fprintf(w, "(--allow-unverified installs without integrity verification; not recommended.)\n")
 }
 
 func enginesUpdateCmd() *cobra.Command {

@@ -306,6 +306,7 @@ func warnIfNoSourceEngine(w io.Writer, selected []engines.Engine, root string, c
 	fmt.Fprintf(w, "  only config files, key/certificate files and dependency manifests are inspected.\n")
 	fmt.Fprintf(w, "  Crypto API calls (RSA/ECDSA key generation, hashing, TLS setup, ...) will be missed.\n")
 	fmt.Fprintf(w, "  Fix: install ast-grep and/or semgrep, then re-run:\n")
+	fmt.Fprintf(w, "    oqs-scanner engines install astgrep    # checksum-verified upstream ast-grep release\n")
 	fmt.Fprintf(w, "    cargo install ast-grep --locked    # or: npm install -g @ast-grep/cli, brew install ast-grep\n")
 	fmt.Fprintf(w, "    pip install semgrep                # or: pipx install semgrep, brew install semgrep\n")
 	fmt.Fprintf(w, "  Check with: oqs-scanner engines doctor. Use --require-source-engine to fail instead of warn.\n\n")

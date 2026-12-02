@@ -9,8 +9,33 @@ permissions:
   packages: write  # push container image to ghcr.io
 
 jobs:
+  manifest:
+    # Release gate: the embedded engine manifest must not ship downloadable
+    # entries without a real SHA-256 — `oqs-scanner engines install` refuses
+    # those, so a release carrying them ships an installer that cannot
+    # install. Run `make manifest-hash` (cmd/manifest-hash) and commit the
+    # result before tagging, or mark an unpublished engine
+    # "downloadSupported": false.
+    name: Verify engine manifest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Manifest has no placeholder checksums
+        run: go run ./cmd/manifest-hash -input pkg/enginemgr/manifest.json -validate
+
+      - name: Embedded manifest release test
+        run: go test -count=1 -tags release -run TestReleaseManifest ./pkg/enginemgr/
+
   build:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: manifest
     runs-on: ubuntu-latest
     strategy:
       matrix:
