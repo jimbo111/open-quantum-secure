@@ -293,6 +293,11 @@ func TestCert_SelfSignedSingleFinding(t *testing.T) {
 
 func TestCert_ValidityAgainstDeadlines(t *testing.T) {
 	day := func(y int) time.Time { return time.Date(y, 6, 1, 0, 0, 0, 0, time.UTC) }
+	// Pin the clock: with the real one the 2032 case turns "expired" once
+	// that date passes.
+	origNow := now
+	now = func() time.Time { return day(2026) }
+	t.Cleanup(func() { now = origNow })
 	tests := []struct {
 		name       string
 		opts       certOpts
