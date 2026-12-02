@@ -58,6 +58,12 @@ type ScanCache struct {
 	// This is the V1 flat cache structure, kept for backward compatibility
 	// during the transition to per-engine entries.
 	Entries map[string]*CacheEntry `json:"entries,omitempty"`
+
+	// Files records the size, modification time and content hash of every
+	// file hashed by the last incremental run, so the next run can reuse the
+	// hash of a file whose size and mtime have not moved instead of reading
+	// it again. See HashFilesCached.
+	Files map[string]FileStat `json:"files,omitempty"`
 }
 
 // CacheEntry holds the cached findings for a single source file.
