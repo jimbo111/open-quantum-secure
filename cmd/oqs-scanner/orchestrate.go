@@ -3,13 +3,17 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/engines/astgrep"
@@ -28,6 +32,7 @@ import (
 	"github.com/jimbo111/open-quantum-secure/pkg/engines/syft"
 	"github.com/jimbo111/open-quantum-secure/pkg/engines/tlsprobe"
 	"github.com/jimbo111/open-quantum-secure/pkg/engines/zeeklog"
+	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 	"github.com/jimbo111/open-quantum-secure/pkg/orchestrator"
 )
 
@@ -44,6 +49,33 @@ func engineDir() string {
 // about to be scanned ("" when nothing is scanned, e.g. `version`); engine
 // directories inside it are never trusted.
 func buildOrchestrator(scanTarget string) (*orchestrator.Orchestrator, error) {
+	return buildOrchestratorWithProgress(scanTarget, nil)
+}
+
+// progressEngine decorates an engine so each Scan reports its completion
+// (name, elapsed time, finding count or failure) on w as soon as it returns.
+// Engines run in parallel and the slow ones (semgrep, cdxgen) can take
+// minutes; without these lines a long scan is indistinguishable from a hang.
+type progressEngine struct {
+	engines.Engine
+	w io.Writer
+}
+
+func (p progressEngine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
+	start := time.Now()
+	res, err := p.Engine.Scan(ctx, opts)
+	elapsed := time.Since(start).Round(time.Millisecond)
+	if err != nil {
+		fmt.Fprintf(p.w, "  ✗ %s failed after %s\n", p.Engine.Name(), elapsed)
+	} else {
+		fmt.Fprintf(p.w, "  ✓ %s done in %s (%d raw finding(s))\n", p.Engine.Name(), elapsed, len(res))
+	}
+	return res, err
+}
+
+// buildOrchestratorWithProgress is buildOrchestrator with per-engine
+// completion lines written to progress (nil disables them).
+func buildOrchestratorWithProgress(scanTarget string, progress io.Writer) (*orchestrator.Orchestrator, error) {
 	dirs, err := enginesSearchDirs(scanTarget)
 	if err != nil {
 		return nil, err
@@ -90,7 +122,13 @@ func buildOrchestrator(scanTarget string) (*orchestrator.Orchestrator, error) {
 	// Tier 5: Suricata eve.json log ingestion engine (pure Go, always available; Sprint 6).
 	suri := suricatalog.New()
 
-	return orchestrator.New(cs, cscan, ag, sg, cdeps, cdx, sy, cbk, bs, cfgs, kf, tlsp, ct, sshp, zeek, suri), nil
+	all := []engines.Engine{cs, cscan, ag, sg, cdeps, cdx, sy, cbk, bs, cfgs, kf, tlsp, ct, sshp, zeek, suri}
+	if progress != nil {
+		for i, e := range all {
+			all[i] = progressEngine{Engine: e, w: progress}
+		}
+	}
+	return orchestrator.New(all...), nil
 }
 
 // applyNoConfigSuppressionPolicy makes --no-config also ignore the scanned

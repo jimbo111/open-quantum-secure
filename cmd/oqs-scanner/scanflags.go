@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -188,17 +191,171 @@ func validateEngineNames(known []string, names []string) error {
 		strings.Join(known, ", "))
 }
 
-// warnIfNoSourceEngine prints a stderr warning when only embedded engines
-// (config-scanner, binary-scanner) are available — without a source-code
-// engine the scan will miss most application-level crypto.
-func warnIfNoSourceEngine(selected []engines.Engine) {
+// sourceEngineNames are the engines that actually read application source
+// code. The always-on embedded engines (config-scanner, keyfile,
+// binary-scanner) and the SCA engines do not: with none of the engines below
+// available, a tree full of RSA calls scans "clean".
+var sourceEngineNames = []string{"astgrep", "semgrep", "cipherscope", "cryptoscan"}
+
+// sourceFileExts are the extensions the source engines have rules for.
+var sourceFileExts = map[string]bool{
+	".py": true, ".go": true, ".java": true, ".kt": true, ".scala": true,
+	".js": true, ".mjs": true, ".cjs": true, ".jsx": true,
+	".ts": true, ".tsx": true, ".mts": true, ".cts": true,
+	".c": true, ".h": true, ".cc": true, ".cpp": true, ".cxx": true, ".hpp": true,
+	".cs": true, ".rs": true, ".rb": true, ".php": true, ".swift": true,
+	".m": true, ".mm": true,
+}
+
+// sourceProbeSkipDirs are never descended into when probing for source files.
+var sourceProbeSkipDirs = map[string]bool{
+	"node_modules": true, "vendor": true, "third_party": true,
+	"dist": true, "build": true, "target": true, "__pycache__": true,
+}
+
+// sourceProbeMaxEntries bounds the directory walk in firstSourceFile so the
+// pre-scan check stays negligible on huge trees.
+const sourceProbeMaxEntries = 50000
+
+// hasSourceEngine reports whether any selected engine analyzes source code.
+func hasSourceEngine(selected []engines.Engine) bool {
 	for _, e := range selected {
-		if e.Name() != "config-scanner" && e.Name() != "binary-scanner" {
-			return
+		for _, n := range sourceEngineNames {
+			if e.Name() == n {
+				return true
+			}
 		}
 	}
-	fmt.Fprintf(os.Stderr, "WARNING: No source code engines available — only config and binary files will be scanned.\n")
-	fmt.Fprintf(os.Stderr, "  Install engines: oqs-scanner engines install --all\n\n")
+	return false
+}
+
+// firstSourceFile returns the path (relative to root) of the first source
+// file found, or "" when there is none. When changedFiles is non-nil (diff
+// mode) only those paths are considered. The walk skips hidden and dependency
+// directories and gives up after sourceProbeMaxEntries entries.
+func firstSourceFile(root string, changedFiles []string) string {
+	if changedFiles != nil {
+		for _, f := range changedFiles {
+			if sourceFileExts[strings.ToLower(filepath.Ext(f))] {
+				return f
+			}
+		}
+		return ""
+	}
+	found := ""
+	seen := 0
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		seen++
+		if seen > sourceProbeMaxEntries {
+			return filepath.SkipAll
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != root && (strings.HasPrefix(name, ".") || sourceProbeSkipDirs[name]) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if sourceFileExts[strings.ToLower(filepath.Ext(name))] {
+			if rel, relErr := filepath.Rel(root, path); relErr == nil {
+				found = rel
+			} else {
+				found = path
+			}
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+// errNoSourceEngine is returned under --require-source-engine when source
+// files are present but no engine that reads source code is available. It
+// maps to exit code 2: the scan cannot answer the question it was asked.
+var errNoSourceEngine = errors.New("no source-code engine available (ast-grep, semgrep, cipherscope or cryptoscan) but source files are present; install one (see 'oqs-scanner engines doctor') or drop --require-source-engine")
+
+// noSourceEngineSummary is the one-line verdict used when a scan found
+// nothing but never looked at the source code.
+const noSourceEngineSummary = "No findings, but source code was NOT analyzed (install ast-grep/semgrep)"
+
+// warnIfNoSourceEngine reports whether the scan has a source-coverage gap:
+// source files exist under root (or among changedFiles in diff mode) while
+// none of the selected engines reads source code. When it does, a prominent
+// warning naming an example file and the fix goes to w.
+//
+// The previous check treated every engine other than config-scanner and
+// binary-scanner as a source engine, so the always-on keyfile engine (and the
+// network engines) silenced it: a bare `go install` scanning Python full of
+// RSA printed "No findings detected" and exited 0 without a word.
+func warnIfNoSourceEngine(w io.Writer, selected []engines.Engine, root string, changedFiles []string) bool {
+	if hasSourceEngine(selected) {
+		return false
+	}
+	example := firstSourceFile(root, changedFiles)
+	if example == "" {
+		return false
+	}
+	fmt.Fprintf(w, "\nWARNING: SOURCE CODE WILL NOT BE ANALYZED.\n")
+	fmt.Fprintf(w, "  Source files are present (e.g. %s) but no source-code engine is available;\n", example)
+	fmt.Fprintf(w, "  only config files, key/certificate files and dependency manifests are inspected.\n")
+	fmt.Fprintf(w, "  Crypto API calls (RSA/ECDSA key generation, hashing, TLS setup, ...) will be missed.\n")
+	fmt.Fprintf(w, "  Fix: install ast-grep and/or semgrep, then re-run:\n")
+	fmt.Fprintf(w, "    cargo install ast-grep --locked    # or: npm install -g @ast-grep/cli, brew install ast-grep\n")
+	fmt.Fprintf(w, "    pip install semgrep                # or: pipx install semgrep, brew install semgrep\n")
+	fmt.Fprintf(w, "  Check with: oqs-scanner engines doctor. Use --require-source-engine to fail instead of warn.\n\n")
+	return true
+}
+
+// scanModeFor maps --quick onto the orchestrator's scan mode. Quick mode runs
+// only Tier 1 engines and never builds the impact graph, whatever
+// --impact-graph says.
+func scanModeFor(quick, impactGraph bool) (engines.ScanMode, bool) {
+	if quick {
+		return engines.ModeQuick, false
+	}
+	return engines.ModeFull, impactGraph
+}
+
+// resolveTargetPath merges the optional positional [path] argument with the
+// --path flag (default "."). Giving both is only accepted when they agree.
+func resolveTargetPath(cmd *cobra.Command, flagValue string, args []string) (string, error) {
+	if len(args) == 0 {
+		if flagValue == "" {
+			return ".", nil
+		}
+		return flagValue, nil
+	}
+	if cmd.Flags().Changed("path") && filepath.Clean(flagValue) != filepath.Clean(args[0]) {
+		return "", fmt.Errorf("path given twice: positional %q and --path %q; use one", args[0], flagValue)
+	}
+	return args[0], nil
+}
+
+// writeNoSourceEngineSummary replaces the table writer's "No findings
+// detected" verdict when nothing was found only because no engine read the
+// source code. Goes to outputFile when set, stdout otherwise.
+func writeNoSourceEngineSummary(outputFile string, target string, engineNames []string) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n", noSourceEngineSummary)
+	fmt.Fprintf(&b, "Target: %s\n", target)
+	if len(engineNames) > 0 {
+		fmt.Fprintf(&b, "Scanned with: %s\n", strings.Join(engineNames, ", "))
+	}
+	fmt.Fprintf(&b, "Tip: run 'oqs-scanner engines doctor' to see which engines are missing and how to install them.\n")
+	if outputFile == "" {
+		_, err := io.WriteString(os.Stdout, b.String())
+		return err
+	}
+	if err := os.WriteFile(outputFile, []byte(b.String()), 0o644); err != nil {
+		return fmt.Errorf("create output file: %w", err)
+	}
+	return nil
 }
 
 // networkProbeFlagVars holds pointers to the variables bound by

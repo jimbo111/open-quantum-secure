@@ -106,6 +106,11 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 			if len(selected) == 0 {
 				return fmt.Errorf("no scanner engines found — run 'oqs-scanner engines install --all' or ensure binaries are in PATH")
 			}
+			if len(engineNames) == 0 {
+				// A compliance report built without reading the source code
+				// must not look like a clean bill of health.
+				warnIfNoSourceEngine(os.Stderr, selected, absPath, nil)
+			}
 			fmt.Fprintf(os.Stderr, "Scanning %s with %d engine(s) for compliance report (%s)...\n",
 				absPath, len(selected), strings.Join(reportStandards, ", "))
 

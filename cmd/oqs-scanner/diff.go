@@ -33,6 +33,7 @@ func diffCmd() *cobra.Command {
 		outputFile        string
 		excludePatterns   []string
 		noConfig          bool
+		requireSourceEng  bool
 		incremental       bool
 		cachePath         string
 		complianceFlags   []string
@@ -65,7 +66,7 @@ func diffCmd() *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "diff",
+		Use:   "diff [path]",
 		Short: "Scan only changed files between a git ref and HEAD (PR mode)",
 		Long: `Scan only files changed between a base git ref and HEAD.
 This is designed for CI/CD pull request checks where only
@@ -74,9 +75,12 @@ engines are used for speed.
 
 Example:
   oqs-scanner diff --path . --base main --format sarif`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if targetPath == "" {
-				return fmt.Errorf("--path is required")
+			var pathErr error
+			targetPath, pathErr = resolveTargetPath(cmd, targetPath, args)
+			if pathErr != nil {
+				return pathErr
 			}
 			if err := validateLifetimeAndProbeFlags(cmd, dataLifetimeYears, tlsDetectPref, tlsEnumGroups, tlsDeepProbe); err != nil {
 				return err
@@ -165,7 +169,7 @@ Example:
 			platformAvailable := isPlatformAvailable(cfg)
 			projInfo, _ := gitutil.InferProject(cmdContext(cmd), absPath)
 
-			orch, err := buildOrchestrator(absPath)
+			orch, err := buildOrchestratorWithProgress(absPath, os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -244,7 +248,11 @@ Example:
 				return fmt.Errorf("no scanner engines found — run 'oqs-scanner engines install --all' or ensure binaries are in PATH")
 			}
 
-			warnIfNoSourceEngine(selected)
+			if len(engineNames) == 0 {
+				if warnIfNoSourceEngine(os.Stderr, selected, absPath, changedFiles) && requireSourceEng {
+					return errNoSourceEngine
+				}
+			}
 
 			fmt.Fprintf(os.Stderr, "Running %d Tier 1 engine(s) on changed files...\n", len(selected))
 			printUnavailableEnginesNote(os.Stderr, orch.Engines())
@@ -347,7 +355,8 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVar(&targetPath, "path", "", "Directory to scan (must be a git repository)")
+	cmd.Flags().StringVar(&targetPath, "path", ".", "Directory to scan (must be a git repository; default: current directory; may also be given as the [path] argument)")
+	cmd.Flags().BoolVar(&requireSourceEng, "require-source-engine", false, "Exit 2 when changed source files are present but no source-code engine (ast-grep, semgrep, cipherscope, cryptoscan) is available")
 	cmd.Flags().StringVar(&diffBase, "base", "", "Git ref to diff against (e.g. main, origin/main, a commit SHA)")
 	cmd.Flags().StringVar(&format, "format", "table", "Output format: json, table, sarif, cbom, html, csv")
 	cmd.Flags().IntVar(&timeout, "timeout", 120, "Scan timeout in seconds")
