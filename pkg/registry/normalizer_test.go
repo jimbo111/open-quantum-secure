@@ -85,14 +85,14 @@ func TestCleanInput(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"AES-256-GCM", "AES-256-GCM"},                  // no change
-		{"aes_256_gcm", "aes-256-gcm"},                   // underscores replaced
-		{"  RSA-2048  ", "RSA-2048"},                     // leading/trailing whitespace
-		{"  ml_kem_768  ", "ml-kem-768"},                 // both whitespace and underscores
-		{"SHA_256", "SHA-256"},                            // single underscore
-		{"", ""},                                          // empty string
-		{"RSASSA-PKCS1-v1_5", "RSASSA-PKCS1-v1-5"},       // underscore becomes hyphen
-		{"   ", ""},                                       // whitespace only
+		{"AES-256-GCM", "AES-256-GCM"},             // no change
+		{"aes_256_gcm", "aes-256-gcm"},             // underscores replaced
+		{"  RSA-2048  ", "RSA-2048"},               // leading/trailing whitespace
+		{"  ml_kem_768  ", "ml-kem-768"},           // both whitespace and underscores
+		{"SHA_256", "SHA-256"},                     // single underscore
+		{"", ""},                                   // empty string
+		{"RSASSA-PKCS1-v1_5", "RSASSA-PKCS1-v1-5"}, // underscore becomes hyphen
+		{"   ", ""},                                // whitespace only
 	}
 
 	for _, tt := range tests {
@@ -150,13 +150,13 @@ func TestExtractFamily(t *testing.T) {
 	}{
 		{"AES-256-GCM", "AES"},
 		{"RSA-2048", "RSA"},
-		{"ML-KEM-768", "ML"},         // splits on first hyphen
-		{"SHA256", "SHA256"},         // no delimiter → entire string
-		{"aes_gcm_256", "aes"},       // underscore delimiter
-		{"", ""},                     // empty
+		{"ML-KEM-768", "ML"},   // splits on first hyphen
+		{"SHA256", "SHA256"},   // no delimiter → entire string
+		{"aes_gcm_256", "aes"}, // underscore delimiter
+		{"", ""},               // empty
 		{"ChaCha20-Poly1305", "ChaCha20"},
 		{"HMAC-SHA256", "HMAC"},
-		{"Ed25519", "Ed25519"},       // no delimiter
+		{"Ed25519", "Ed25519"}, // no delimiter
 		{"SLH-DSA-SHA2-128s", "SLH"},
 	}
 
@@ -270,10 +270,10 @@ func TestResolveCurve_AllResolutionPaths(t *testing.T) {
 	reg := Load()
 
 	tests := []struct {
-		name      string
-		input     string
-		wantOK    bool
-		wantName  string
+		name     string
+		input    string
+		wantOK   bool
+		wantName string
 	}{
 		// Canonical short name.
 		{"canonical_P256", "P-256", true, "P-256"},
@@ -456,5 +456,50 @@ func TestNormalize_KnownFamilies_ExactPatterns(t *testing.T) {
 				t.Errorf("Normalize(%q) Family = %q, want %q", tt.raw, result.Family, tt.family)
 			}
 		})
+	}
+}
+
+// A family-prefix match must not swallow a longer, different algorithm:
+// PQC hybrids start with their classical half and DESede starts with DES.
+func TestNormalize_PrefixDoesNotDestroyHybridsOrTripleDES(t *testing.T) {
+	r := Load()
+	tests := []struct {
+		raw       string
+		canonical string
+	}{
+		{"X25519MLKEM768", "X25519MLKEM768"},
+		{"x25519mlkem768", "X25519MLKEM768"},
+		{"SecP256r1MLKEM768", "SecP256r1MLKEM768"},
+		{"SecP384r1MLKEM1024", "SecP384r1MLKEM1024"},
+		{"X25519Kyber768Draft00", "X25519Kyber768Draft00"},
+		{"mlkem768x25519-sha256", "mlkem768x25519-sha256"},
+		{"x25519-kyber-512-sha256@ietf.org", "x25519-kyber-512-sha256@ietf.org"},
+		{"X448MLKEM1024", "X448MLKEM1024"},
+		{"DESede", "3DES"},
+		{"TripleDES", "3DES"},
+		{"DESede/CBC/PKCS5Padding", "3DES"},
+		{"DESedeWrap", "3DES"},
+		// JCA "<digest>with<sig>" composites keep resolving to their leading
+		// family (as before the boundary rule) so they stay classifiable.
+		{"MD5withRSA", "MD5"},
+		{"PBKDF2WithHmacSHA1", "PBKDF2"},
+		// Unchanged behaviour.
+		{"X25519", "X25519"},
+		{"DES", "DES"},
+		{"AES-256-GCM", "AES-256-GCM"},
+		{"HmacSHA1", "HMAC-SHA1"},
+		{"AES256", "AES"},
+		{"RSA_PKCS1", "RSA"},
+		{"AES/GCM/NoPadding", "AES"},
+		{"ECDH-ES", "ECDH"},
+	}
+	for _, tt := range tests {
+		got := r.Normalize(tt.raw, 0, "")
+		if got.CanonicalName != tt.canonical {
+			t.Errorf("Normalize(%q) = %q (%s), want %q", tt.raw, got.CanonicalName, got.MatchType, tt.canonical)
+		}
+	}
+	if got := r.Normalize("X25519MLKEM768", 0, ""); got.Primitive != "kem" || got.MatchType != MatchExact {
+		t.Errorf("hybrid: primitive=%q match=%s, want kem/exact", got.Primitive, got.MatchType)
 	}
 }

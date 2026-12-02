@@ -108,12 +108,24 @@ func ExtensionsForEngines(engs []Engine) map[string]bool {
 	return union
 }
 
+// serverConfigBasenames are config files the config scanner ingests by exact
+// basename that no extension in LanguageExtensions covers. (*.conf is matched
+// by suffix; openssl.cnf is covered by the "ini" extensions.)
+var serverConfigBasenames = map[string]bool{
+	"sshd_config":   true,
+	"ssh_config":    true,
+	"java.security": true,
+}
+
 // IsRelevantFile reports whether path is relevant given the extension filter
 // set exts.
 //
 // Special cases handled:
 //   - nil exts means "match all" — always returns true.
 //   - Files whose basename starts with ".env" are matched regardless of extension.
+//   - Server configs the config scanner ingests by basename (sshd_config,
+//     ssh_config, java.security) and any *.conf file are matched regardless
+//     of the extension set.
 //   - The comparison uses filepath.Ext, which returns the last dot-prefixed suffix.
 func IsRelevantFile(path string, exts map[string]bool) bool {
 	if exts == nil {
@@ -125,6 +137,13 @@ func IsRelevantFile(path string, exts map[string]bool) bool {
 	// .env and .env.* files are config-scanner targets — they have no extension
 	// (the whole basename is ".env") or a non-standard suffix (.env.local).
 	if base == ".env" || strings.HasPrefix(base, ".env.") {
+		return true
+	}
+
+	// Server configs. The config scanner picks these by basename, so they
+	// are deliberately absent from LanguageExtensions (which must mirror its
+	// extension table); they are matched here instead, like .env files.
+	if serverConfigBasenames[base] || strings.HasSuffix(base, ".conf") {
 		return true
 	}
 

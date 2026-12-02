@@ -669,7 +669,7 @@ func TestCacheLifecycle_FirstScanThenIncremental(t *testing.T) {
 
 func TestNew_V2Format(t *testing.T) {
 	sc := New()
-	if sc.Version != "2" {
+	if sc.Version != FormatVersion {
 		t.Errorf("expected version 2, got %q", sc.Version)
 	}
 	if sc.EngineEntries == nil {
@@ -728,7 +728,7 @@ func TestLoad_V2Cache_PreservesEngineEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Version != "2" {
+	if loaded.Version != FormatVersion {
 		t.Errorf("version: want 2, got %q", loaded.Version)
 	}
 	agEntries := loaded.EngineEntries["ast-grep"]

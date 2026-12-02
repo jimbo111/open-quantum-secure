@@ -188,9 +188,19 @@ func IsGeneratedFile(path string) bool {
 // MarkTestAndGenerated marks findings from test/generated files with the
 // appropriate flags. Findings are marked but not dropped — consumers can
 // filter based on these flags.
-func MarkTestAndGenerated(ff []UnifiedFinding) {
+//
+// Paths are judged relative to targetPath (the scan root): a checkout under
+// /home/ci/test/proj is not a test fixture, and matching the absolute path
+// demoted every finding in it to P4. An empty targetPath, or a finding that
+// lies outside it, falls back to the path as reported. Engine-made locations
+// such as "(tls-probe)/host:443#kex" are never test or generated files.
+func MarkTestAndGenerated(ff []UnifiedFinding, targetPath string) {
 	for i := range ff {
 		path := ff[i].Location.File
+		if strings.HasPrefix(path, "(") {
+			continue
+		}
+		path = scanRelative(path, targetPath)
 		if IsTestFile(path) {
 			ff[i].TestFile = true
 		}
@@ -198,4 +208,21 @@ func MarkTestAndGenerated(ff []UnifiedFinding) {
 			ff[i].GeneratedFile = true
 		}
 	}
+}
+
+// scanRelative returns path as "/<path relative to targetPath>" so directory
+// patterns like "/test/" match a leading component but nothing above the scan
+// root. When targetPath is itself the file, only its base name is kept.
+func scanRelative(path, targetPath string) string {
+	if targetPath == "" {
+		return path
+	}
+	rel, err := filepath.Rel(targetPath, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	if rel == "." {
+		rel = filepath.Base(path)
+	}
+	return "/" + filepath.ToSlash(rel)
 }

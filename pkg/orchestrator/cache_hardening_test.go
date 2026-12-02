@@ -105,13 +105,17 @@ func TestRunIncremental_RepoLocalCacheIgnoredByDefault(t *testing.T) {
 	}
 }
 
-// TestWalkSourceFiles_SkipsDependencyDirs verifies node_modules and other
-// dependency/build trees are never walked (and therefore never hashed).
+// TestWalkSourceFiles_SkipsDependencyDirs verifies node_modules, vendor and
+// .git are never walked (and therefore never hashed), and that nothing else
+// is skipped: the walk must cover every directory the engines scan, or a
+// change in build/ or a dot-directory would be invisible to the cache.
 func TestWalkSourceFiles_SkipsDependencyDirs(t *testing.T) {
 	dir := t.TempDir()
 	writeIncrFile(t, dir, "main.go", "package main")
 
-	for _, sub := range []string{"node_modules/pkg", "vendor/lib", "target/debug", "build", "dist", "__pycache__", "venv/lib", ".venv/lib"} {
+	skipped := []string{"node_modules/pkg", "vendor/lib", ".git/objects"}
+	walked := []string{"target/debug", "build", "dist", "__pycache__", "venv/lib", ".venv/lib", ".github/workflows"}
+	for _, sub := range append(append([]string{}, skipped...), walked...) {
 		full := filepath.Join(dir, filepath.FromSlash(sub))
 		if err := os.MkdirAll(full, 0755); err != nil {
 			t.Fatal(err)
@@ -121,15 +125,27 @@ func TestWalkSourceFiles_SkipsDependencyDirs(t *testing.T) {
 		}
 	}
 
-	paths, err := walkSourceFiles(dir)
+	paths, err := walkSourceFiles(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 1 {
-		t.Fatalf("expected only main.go to be walked, got %d paths: %v", len(paths), paths)
+	got := map[string]bool{}
+	for _, p := range paths {
+		rel, _ := filepath.Rel(dir, p)
+		got[filepath.ToSlash(rel)] = true
 	}
-	if filepath.Base(paths[0]) != "main.go" {
-		t.Errorf("expected main.go, got %s", paths[0])
+	if len(paths) != 1+len(walked) {
+		t.Errorf("walked %d files, want %d: %v", len(paths), 1+len(walked), paths)
+	}
+	for _, sub := range skipped {
+		if got[sub+"/dep.go"] {
+			t.Errorf("%s must not be walked", sub)
+		}
+	}
+	for _, sub := range walked {
+		if !got[sub+"/dep.go"] {
+			t.Errorf("%s must be walked", sub)
+		}
 	}
 }
 

@@ -60,9 +60,15 @@ const (
 
 // ScanOptions configures a scan run.
 type ScanOptions struct {
-	TargetPath      string
-	Languages       []string // empty = all supported
-	Timeout         int      // seconds, 0 = no timeout
+	TargetPath string
+	Languages  []string // empty = all supported
+	Timeout    int      // seconds, 0 = no timeout
+	// EngineTimeout is a time budget applied to each engine separately,
+	// derived from the scan's context (0 = none). An engine that exceeds it
+	// is cancelled and reported as timed out; engines that finished keep
+	// their results and the scan is marked partial. The scan-wide deadline
+	// still applies on top and aborts the whole scan when it fires.
+	EngineTimeout   time.Duration
 	MaxFileMB       int      // max file size in MB, 0 = engine default
 	EngineNames     []string // empty = all available engines
 	ExcludePatterns []string // glob patterns to exclude from scan
@@ -80,6 +86,11 @@ type ScanOptions struct {
 
 	// Suppression options (Phase 13).
 	NoSuppress bool // disable oqs:ignore and .oqs-ignore filtering (for audits)
+	// IgnoreRepoSuppressions skips <TargetPath>/.oqs-ignore. That file is
+	// supplied by the scanned repository and can hide every finding; a caller
+	// that does not trust repository-supplied configuration sets this. Inline
+	// oqs:ignore directives still apply unless NoSuppress is also set.
+	IgnoreRepoSuppressions bool
 
 	// TLS probe options (Phase: TLS Network Scan).
 	TLSTargets     []string // host:port targets to probe (empty = skip tls-probe engine)

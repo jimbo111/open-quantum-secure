@@ -609,9 +609,17 @@ func TestRunIncrementalV2_EmptyDirectory_NoFindings(t *testing.T) {
 	if len(results) != 0 {
 		t.Errorf("expected 0 findings for empty dir, got %d", len(results))
 	}
-	// Engine should not be called since there are no relevant files.
-	if eng.scanCount() != 0 {
-		t.Errorf("engine should not be called for empty dir, got count=%d", eng.scanCount())
+	// An engine with no cached state runs once even when no file matches its
+	// declared languages — the orchestrator does not second-guess what an
+	// engine reads. After that the (empty) result is served from the cache.
+	if eng.scanCount() != 1 {
+		t.Errorf("cold run: engine should run exactly once, got count=%d", eng.scanCount())
+	}
+	if _, err := orch.runIncremental(context.Background(), opts, []engines.Engine{eng}, "1.0.0"); err != nil {
+		t.Fatalf("warm empty dir scan: %v", err)
+	}
+	if eng.scanCount() != 1 {
+		t.Errorf("warm run: engine should not be called again, got count=%d", eng.scanCount())
 	}
 }
 
@@ -974,11 +982,11 @@ func TestRunIncrementalDiff_FirstScan_OnlyHashesChangedFiles(t *testing.T) {
 
 	orch := New(eng)
 	opts := engines.ScanOptions{
-		TargetPath:  dir,
-		Mode:        engines.ModeDiff,
+		TargetPath:   dir,
+		Mode:         engines.ModeDiff,
 		ChangedFiles: []string{"changed1.go", "changed2.go"},
-		Incremental: true,
-		CachePath:   cacheFile,
+		Incremental:  true,
+		CachePath:    cacheFile,
 	}
 
 	results, err := orch.runIncremental(context.Background(), opts, []engines.Engine{eng}, "1.0.0")
@@ -1029,11 +1037,11 @@ func TestRunIncrementalDiff_SecondScan_SkipsCachedFiles(t *testing.T) {
 
 	// First scan: both files are changed.
 	opts := engines.ScanOptions{
-		TargetPath:  dir,
-		Mode:        engines.ModeDiff,
+		TargetPath:   dir,
+		Mode:         engines.ModeDiff,
 		ChangedFiles: []string{"file1.go", "file2.go"},
-		Incremental: true,
-		CachePath:   cacheFile,
+		Incremental:  true,
+		CachePath:    cacheFile,
 	}
 
 	results1, err := orch.runIncremental(context.Background(), opts, []engines.Engine{eng}, "1.0.0")
@@ -1095,11 +1103,11 @@ func TestRunIncrementalDiff_FileModified_RescansOnly(t *testing.T) {
 
 	// First scan: both files changed.
 	opts := engines.ScanOptions{
-		TargetPath:  dir,
-		Mode:        engines.ModeDiff,
+		TargetPath:   dir,
+		Mode:         engines.ModeDiff,
 		ChangedFiles: []string{"stable.go", "changing.go"},
-		Incremental: true,
-		CachePath:   cacheFile,
+		Incremental:  true,
+		CachePath:    cacheFile,
 	}
 
 	_, err := orch.runIncremental(context.Background(), opts, []engines.Engine{eng}, "1.0.0")
@@ -1160,11 +1168,11 @@ func TestRunIncrementalDiff_DeletedFileInChangedList(t *testing.T) {
 
 	orch := New(eng)
 	opts := engines.ScanOptions{
-		TargetPath:  dir,
-		Mode:        engines.ModeDiff,
+		TargetPath:   dir,
+		Mode:         engines.ModeDiff,
 		ChangedFiles: []string{"exists.go", "deleted.go"},
-		Incremental: true,
-		CachePath:   cacheFile,
+		Incremental:  true,
+		CachePath:    cacheFile,
 	}
 
 	results, err := orch.runIncremental(context.Background(), opts, []engines.Engine{eng}, "1.0.0")
@@ -1191,11 +1199,11 @@ func TestRunIncrementalDiff_EmptyChangedFiles(t *testing.T) {
 
 	orch := New(eng)
 	opts := engines.ScanOptions{
-		TargetPath:  dir,
-		Mode:        engines.ModeDiff,
+		TargetPath:   dir,
+		Mode:         engines.ModeDiff,
 		ChangedFiles: []string{},
-		Incremental: true,
-		CachePath:   cacheFile,
+		Incremental:  true,
+		CachePath:    cacheFile,
 	}
 
 	results, err := orch.runIncremental(context.Background(), opts, []engines.Engine{eng}, "1.0.0")
@@ -1240,11 +1248,11 @@ func TestRunIncrementalDiff_CacheNotCorruptedByDiffScope(t *testing.T) {
 
 	// Scan 1: diff with file_a and file_b.
 	opts1 := engines.ScanOptions{
-		TargetPath:  dir,
-		Mode:        engines.ModeDiff,
+		TargetPath:   dir,
+		Mode:         engines.ModeDiff,
 		ChangedFiles: []string{"file_a.go", "file_b.go"},
-		Incremental: true,
-		CachePath:   cacheFile,
+		Incremental:  true,
+		CachePath:    cacheFile,
 	}
 	_, err := orch.runIncremental(context.Background(), opts1, []engines.Engine{eng}, "1.0.0")
 	if err != nil {
@@ -1268,11 +1276,11 @@ func TestRunIncrementalDiff_CacheNotCorruptedByDiffScope(t *testing.T) {
 	}
 
 	opts2 := engines.ScanOptions{
-		TargetPath:  dir,
-		Mode:        engines.ModeDiff,
+		TargetPath:   dir,
+		Mode:         engines.ModeDiff,
 		ChangedFiles: []string{"file_b.go", "file_c.go"},
-		Incremental: true,
-		CachePath:   cacheFile,
+		Incremental:  true,
+		CachePath:    cacheFile,
 	}
 	results2, err := orch.runIncremental(context.Background(), opts2, []engines.Engine{eng2}, "1.0.0")
 	if err != nil {
@@ -1556,9 +1564,9 @@ func TestScanPipeline_ExcludePatterns_RelativeTargetPath(t *testing.T) {
 	}
 
 	opts := engines.ScanOptions{
-		TargetPath:      "src",  // relative path — this is the key point of the test
+		TargetPath:      "src", // relative path — this is the key point of the test
 		Mode:            engines.ModeFull,
-		Incremental:     false,  // non-incremental isolates filterByExcludePatterns
+		Incremental:     false, // non-incremental isolates filterByExcludePatterns
 		ExcludePatterns: []string{"*_test.go"},
 	}
 
