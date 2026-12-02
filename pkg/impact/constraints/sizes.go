@@ -334,6 +334,13 @@ func resolveKey(upper string) (string, bool) {
 		}
 		return "RSA-OAEP-2048", true
 	}
+	// Family qualified by a Montgomery or Edwards curve, as engines report
+	// it: ECDH-X25519, DH-CURVE25519, ED-ED25519, EdDSA-Ed448.
+	if fam, curve, ok := strings.Cut(upper, "-"); ok && curveQualifiedFamilies[fam] {
+		if k, ok := namedCurveProfiles[curve]; ok {
+			return k, true
+		}
+	}
 	// NIST curve spelled with a hyphen: ECDSA-P-256 → ECDSA-P256.
 	if strings.Contains(upper, "-P-") {
 		if k, ok := upperAlgoIndex[strings.Replace(upper, "-P-", "-P", 1)]; ok {
@@ -380,6 +387,23 @@ var curveBits = map[string]int{
 	"P-521": 521, "P521": 521, "SECP521R1": 521, "NISTP521": 521,
 }
 
+// namedCurveProfiles maps upper-cased Montgomery and Edwards curve names to
+// the profile of the algorithm that uses them. Unlike the NIST prime curves
+// these are not keyed by bit length, so a key size alone cannot select them.
+var namedCurveProfiles = map[string]string{
+	"X25519": "X25519", "CURVE25519": "X25519",
+	"X448": "X448", "CURVE448": "X448",
+	"ED25519": "Ed25519", "ED448": "Ed448",
+}
+
+// curveQualifiedFamilies lists the upper-cased family names that engines
+// qualify with a named curve ("ECDH-X25519", "ED-ED25519") or report next
+// to a separate Curve field.
+var curveQualifiedFamilies = map[string]bool{
+	"ECDH": true, "ECDHE": true, "ECC": true, "DH": true, "DHE": true,
+	"ED": true, "EDDSA": true,
+}
+
 // LookupSized is Lookup for a finding that reports its parameters separately
 // from the algorithm name: Algorithm{Name: "RSA", KeySize: 4096} resolves to
 // the RSA-4096 profile and {Name: "ECDSA", Curve: "secp384r1"} to ECDSA-P384.
@@ -387,6 +411,11 @@ var curveBits = map[string]int{
 // Lookup(name).
 func LookupSized(name string, keySize int, curve string) (AlgorithmSizeProfile, bool) {
 	upper := strings.ToUpper(strings.TrimSpace(name))
+	if curveQualifiedFamilies[upper] {
+		if k, ok := namedCurveProfiles[strings.ToUpper(strings.TrimSpace(curve))]; ok {
+			return algorithmSizes[k], true
+		}
+	}
 	if fam, ok := sizedFamilies[upper]; ok {
 		bits := keySize
 		if fam.curve {
