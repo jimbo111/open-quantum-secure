@@ -169,7 +169,7 @@ func flattenJSONValueRec(v interface{}, prefix string, out *[]KeyValue, depth in
 			}
 			*out = append(*out, KeyValue{Key: prefix, Value: s, Line: 0})
 		}
-	// nil / other types: skip
+		// nil / other types: skip
 	}
 }
 
@@ -356,7 +356,7 @@ func flattenTOMLValue(v interface{}, prefix string, out *[]KeyValue, depth int) 
 			}
 			*out = append(*out, KeyValue{Key: prefix, Value: s, Line: 0})
 		}
-	// nil, toml.LocalDate, toml.LocalTime, toml.LocalDatetime, time.Time: skip
+		// nil, toml.LocalDate, toml.LocalTime, toml.LocalDatetime, time.Time: skip
 	}
 }
 
@@ -462,7 +462,7 @@ func parseXML(data []byte) ([]KeyValue, error) {
 				Line:  0,
 			})
 
-		// xml.Comment, xml.ProcInst, xml.Directive: intentionally skipped.
+			// xml.Comment, xml.ProcInst, xml.Directive: intentionally skipped.
 		}
 	}
 
@@ -934,36 +934,75 @@ func stripQuotes(s string) string {
 }
 
 // parseDirectives parses nginx / Apache / OpenSSH directive-style configs.
-// Line syntax is:
+// Statement syntax is:
 //
-//	directive value1 value2;   (nginx — semicolon-terminated)
-//	Directive value1 value2    (Apache httpd / sshd_config / ssh_config)
+//	directive value1 value2;   (nginx — semicolon-terminated, may span lines)
+//	Directive value1 value2    (Apache httpd / sshd_config / ssh_config —
+//	                            one per line, '\' continues onto the next)
 //
-// The first whitespace-delimited token is the key; the remainder of the line
-// (arguments joined by single spaces) is the value. Block openers/closers
-// ("server {", "}", "<VirtualHost ...>", "</VirtualHost>") and comments are
-// skipped. Nesting is intentionally flattened: crypto directives
-// (ssl_protocols, SSLCipherSuite, KexAlgorithms, ...) are globally unique
-// enough that block context adds nothing to vocabulary matching.
+// The first whitespace-delimited token is the key; the remainder of the
+// statement (arguments joined by single spaces) is the value, attributed to
+// the line the statement STARTS on. Block openers/closers ("server {", "}",
+// "<VirtualHost ...>", "</VirtualHost>") and comments are skipped. Nesting is
+// intentionally flattened: crypto directives (ssl_protocols, SSLCipherSuite,
+// KexAlgorithms, ...) are globally unique enough that block context adds
+// nothing to vocabulary matching.
+//
+// Multi-line statements matter because long cipher lists are routinely
+// wrapped; reading only the first line silently dropped every suite after
+// the wrap.
 func parseDirectives(data []byte) ([]KeyValue, error) {
 	var kvs []KeyValue
 	lines := splitLines(data)
-	for lineNum, raw := range lines {
+
+	// nginx terminates statements with ';'; Apache and OpenSSH never end a
+	// line with one. The syntax is decided per file so that an unterminated
+	// Apache line is not joined with everything after it.
+	nginxStyle := false
+	for _, raw := range lines {
+		if strings.HasSuffix(stripDirectiveComment(raw), ";") {
+			nginxStyle = true
+			break
+		}
+	}
+
+	// maxJoin bounds how many physical lines one statement may span, so a
+	// missing ';' cannot swallow the rest of the file.
+	const maxJoin = 64
+
+	for i := 0; i < len(lines); i++ {
 		if len(kvs) >= maxHCLEntries {
 			break
 		}
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		startLine := i + 1
+		line := stripDirectiveComment(lines[i])
+		if line == "" {
 			continue
 		}
 		// Apache section tags: <VirtualHost *:443> / </VirtualHost>.
 		if strings.HasPrefix(line, "<") {
 			continue
 		}
-		// Strip trailing inline comment (nginx/apache/sshd all use #).
-		if ci := strings.Index(line, " #"); ci >= 0 {
-			line = strings.TrimSpace(line[:ci])
+
+		if nginxStyle {
+			for n := 1; n < maxJoin && i+1 < len(lines) && !directiveStatementEnds(line); n++ {
+				next := stripDirectiveComment(lines[i+1])
+				if strings.HasPrefix(next, "}") {
+					break // unterminated statement at end of block
+				}
+				i++
+				if next != "" {
+					line += " " + next
+				}
+			}
+		} else {
+			for n := 1; n < maxJoin && i+1 < len(lines) && strings.HasSuffix(line, "\\"); n++ {
+				i++
+				line = strings.TrimSpace(strings.TrimSuffix(line, "\\")) + " " + stripDirectiveComment(lines[i])
+			}
+			line = strings.TrimSpace(strings.TrimSuffix(line, "\\"))
 		}
+
 		// Strip nginx block opener and statement terminator.
 		line = strings.TrimSpace(strings.TrimSuffix(line, "{"))
 		line = strings.TrimSpace(strings.TrimSuffix(line, ";"))
@@ -972,6 +1011,18 @@ func parseDirectives(data []byte) ([]KeyValue, error) {
 		}
 
 		fields := strings.Fields(line)
+		// OpenSSH also accepts "Keyword=value" and "Keyword = value".
+		if eq := strings.IndexByte(fields[0], '='); eq > 0 {
+			rest := fields[0][eq+1:]
+			fields[0] = fields[0][:eq]
+			if rest != "" {
+				fields = append([]string{fields[0], rest}, fields[1:]...)
+			}
+		} else if len(fields) > 2 && fields[1] == "=" {
+			fields = append(fields[:1], fields[2:]...)
+		} else if len(fields) > 1 && strings.HasPrefix(fields[1], "=") && len(fields[1]) > 1 {
+			fields[1] = fields[1][1:]
+		}
 		if len(fields) < 2 {
 			// Bare block name ("server", "http") or argument-less directive.
 			continue
@@ -984,8 +1035,40 @@ func parseDirectives(data []byte) ([]KeyValue, error) {
 		kvs = append(kvs, KeyValue{
 			Key:   key,
 			Value: value,
-			Line:  lineNum + 1,
+			Line:  startLine,
 		})
 	}
 	return kvs, nil
+}
+
+// stripDirectiveComment trims a directive line and removes its comment. A
+// '#' starts a comment at the beginning of the line, after whitespace, or
+// directly after a ';' ("ssl_protocols TLSv1.3;# note"), unless it is inside
+// quotes.
+func stripDirectiveComment(raw string) string {
+	var quote byte
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch {
+		case quote != 0:
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '#':
+			if i == 0 || raw[i-1] == ' ' || raw[i-1] == '\t' || raw[i-1] == ';' {
+				return strings.TrimSpace(raw[:i])
+			}
+		}
+	}
+	return strings.TrimSpace(raw)
+}
+
+// directiveStatementEnds reports whether an nginx statement is complete: it
+// ends with ';', or opens or closes a block.
+func directiveStatementEnds(line string) bool {
+	return strings.HasSuffix(line, ";") || strings.HasSuffix(line, "{") || strings.HasSuffix(line, "}")
 }

@@ -43,16 +43,114 @@ var listValueKeyPatterns = []string{
 	"permitted_enctypes", "default_tgs_enctypes", "default_tkt_enctypes",
 	// ipsec.conf conn proposals
 	"ike", "esp",
+	// Generic TLS settings shared by Spring Boot (server.ssl.enabled-protocols),
+	// Tomcat (sslEnabledProtocols), Envoy (tls_params.cipher_suites,
+	// ecdh_curves, tls_minimum_protocol_version), Istio (minProtocolVersion),
+	// openssl.cnf (CipherString, Ciphersuites, Groups, Curves, MinProtocol,
+	// SignatureAlgorithms) and Go/Node style configs (curves, sigalgs).
+	// "protocols" also covers enabled-protocols / enabled_protocols.
+	"sslenabledprotocols", "protocols",
+	"ciphersuites", "cipherstring", "cipher_suites",
+	"ecdh_curves", "curves", "groups",
+	"signaturealgorithms", "sigalgs",
+	"tls_minimum_protocol_version", "tls_maximum_protocol_version",
+	"minprotocolversion", "maxprotocolversion", "minprotocol", "maxprotocol",
+	// nginx pass-through to SSL_CONF_cmd: "ssl_conf_command Groups X25519MLKEM768".
+	"ssl_conf_command",
+}
+
+// listKind restricts which atoms a list key may produce. Directive names
+// such as ssl_ciphers are unambiguous, but "groups", "curves" and
+// "protocols" are ordinary words: "ldap.groups: idea, des" must not report
+// two block ciphers. Those keys only yield the primitives they can carry.
+type listKind int
+
+const (
+	listAny       listKind = iota // every atom
+	listGroups                    // key-exchange groups / KEMs only
+	listProtocols                 // protocol versions only
+	listConfCmd                   // "<Command> <value>": kind chosen by the command word
+)
+
+// listKeyKinds gives the kind of every restricted list key pattern; patterns
+// not listed are listAny.
+var listKeyKinds = map[string]listKind{
+	"groups":                       listGroups,
+	"curves":                       listGroups,
+	"ecdh_curves":                  listGroups,
+	"ssl_ecdh_curve":               listGroups,
+	"protocols":                    listProtocols,
+	"sslenabledprotocols":          listProtocols,
+	"ssl_protocols":                listProtocols,
+	"tls_minimum_protocol_version": listProtocols,
+	"tls_maximum_protocol_version": listProtocols,
+	"minprotocolversion":           listProtocols,
+	"maxprotocolversion":           listProtocols,
+	"minprotocol":                  listProtocols,
+	"maxprotocol":                  listProtocols,
+	"ssl_conf_command":             listConfCmd,
+	"opensslconfcmd":               listConfCmd,
+}
+
+// confCmdKinds maps an SSL_CONF command word (lower case) to the kind of
+// its value. Other commands (CipherString, Ciphersuites, SignatureAlgorithms,
+// Options, ...) are unrestricted.
+var confCmdKinds = map[string]listKind{
+	"groups":         listGroups,
+	"curves":         listGroups,
+	"ecdhparameters": listGroups,
+	"protocol":       listProtocols,
+	"minprotocol":    listProtocols,
+	"maxprotocol":    listProtocols,
 }
 
 // isListValueKey reports whether key names an algorithm-list directive.
 func isListValueKey(key string) bool {
-	for _, p := range listValueKeyPatterns {
-		if keyMatchesPattern(key, p) {
-			return true
+	_, ok := newKeyProbe(key).listValueKind()
+	return ok
+}
+
+// listValueKind returns the kind of the first list pattern the key matches.
+func (p *keyProbe) listValueKind() (listKind, bool) {
+	for _, pattern := range listValueKeyPatterns {
+		if p.matches(pattern) {
+			return listKeyKinds[pattern], true
 		}
 	}
-	return false
+	return listAny, false
+}
+
+// decomposeListKeyValue decomposes the value of a list key of the given
+// kind into the atoms that kind may carry.
+func decomposeListKeyValue(kind listKind, value string) []cryptoAtom {
+	if kind == listConfCmd {
+		// "Groups X25519MLKEM768" / "Protocol -ALL +TLSv1.2": the leading
+		// word is the SSL_CONF command, not an algorithm.
+		kind = listAny
+		trimmed := strings.TrimLeft(value, " \t\"'")
+		if i := strings.IndexAny(trimmed, " \t"); i > 0 {
+			kind = confCmdKinds[strings.ToLower(trimmed[:i])]
+			value = trimmed[i+1:]
+		}
+	}
+	atoms := decomposeListValue(value)
+	if kind == listAny {
+		return atoms
+	}
+	out := atoms[:0]
+	for _, a := range atoms {
+		switch kind {
+		case listGroups:
+			if a.Primitive == "key-exchange" || a.Primitive == "kem" {
+				out = append(out, a)
+			}
+		case listProtocols:
+			if a.Primitive == "protocol" {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
 }
 
 // splitListValue splits a compound algorithm-list value into tokens.
@@ -95,6 +193,25 @@ var protocolTokens = map[string]cryptoAtom{
 	"tls1.2":  {Name: "TLSv1.2", Primitive: "protocol"},
 	"tlsv1.3": {Name: "TLSv1.3", Primitive: "protocol"},
 	"tls1.3":  {Name: "TLSv1.3", Primitive: "protocol"},
+	// "TLS_1_2" (GCP SSL policies) after '_' → '.' normalization.
+	"tls.1.0": {Name: "TLSv1.0", Primitive: "protocol"},
+	"tls.1.1": {Name: "TLSv1.1", Primitive: "protocol"},
+	"tls.1.2": {Name: "TLSv1.2", Primitive: "protocol"},
+	"tls.1.3": {Name: "TLSv1.3", Primitive: "protocol"},
+}
+
+// lookupProtocolToken resolves a lower-case protocol-version token. Enum
+// spellings use '_' where the canonical form has '.': Envoy "TLSv1_2",
+// Istio "TLSV1_2", Azure "TLS1_2", GCP "TLS_1_2".
+func lookupProtocolToken(t string) (cryptoAtom, bool) {
+	if a, ok := protocolTokens[t]; ok {
+		return a, true
+	}
+	if strings.IndexByte(t, '_') >= 0 {
+		a, ok := protocolTokens[strings.ReplaceAll(t, "_", ".")]
+		return a, ok
+	}
+	return cryptoAtom{}, false
 }
 
 // dhGroupBits maps RFC 4253 / RFC 8268 diffie-hellman-groupN numbers to
@@ -169,7 +286,7 @@ func decomposeAlgorithmToken(token string) []cryptoAtom {
 		}
 		return []cryptoAtom{{Name: name, Primitive: "kem"}}
 	}
-	if a, ok := protocolTokens[t]; ok {
+	if a, ok := lookupProtocolToken(t); ok {
 		return []cryptoAtom{a}
 	}
 
@@ -188,7 +305,8 @@ func decomposeAlgorithmToken(token string) []cryptoAtom {
 		s := segs[i]
 		switch {
 		case s == "" || s == "tls" || s == "ssl" || s == "ssh" || s == "with" ||
-			s == "openssh" || s == "com" || s == "cert" || s == "v01" || s == "etm":
+			s == "openssh" || s == "com" || s == "cert" || s == "v01" || s == "etm" ||
+			s == "rsae":
 			// structural noise
 		case s == "ecdhe" || s == "eecdh" || s == "kecdhe":
 			atoms = append(atoms, cryptoAtom{Name: "ECDHE", Primitive: "key-exchange"})
@@ -216,6 +334,14 @@ func decomposeAlgorithmToken(token string) []cryptoAtom {
 				break
 			}
 			atoms = append(atoms, cryptoAtom{Name: "DH", Primitive: "key-exchange", KeySize: keySize})
+		case s == "rsa" && i+1 < len(segs) && segs[i+1] == "pss":
+			// TLS 1.3 signature schemes rsa_pss_rsae_sha256 / rsa_pss_pss_sha256
+			// and OpenSSL "RSA-PSS+SHA256".
+			atoms = append(atoms, cryptoAtom{Name: "RSASSA-PSS", Primitive: "signature"})
+			i++
+			if i+1 < len(segs) && segs[i+1] == "pss" {
+				i++
+			}
 		case s == "rsa" || s == "krsa" || s == "arsa":
 			atoms = append(atoms, cryptoAtom{Name: "RSA", Primitive: "asymmetric"})
 		case s == "rsassa":
@@ -250,7 +376,22 @@ func decomposeAlgorithmToken(token string) []cryptoAtom {
 				}
 			}
 			n, _ := leadingInt(rest)
+			if lastCurve >= 0 && atoms[lastCurve].Name == "ECDSA" && atoms[lastCurve].KeySize == 0 {
+				// ecdsa_secp256r1_sha256: the curve of the signature key,
+				// not a separate key exchange.
+				atoms[lastCurve].KeySize = n
+			} else {
+				atoms = append(atoms, cryptoAtom{Name: "ECDH", Primitive: "key-exchange", KeySize: n})
+			}
+		case s == "p256" || s == "p384" || s == "p521":
+			// Envoy / Go / BoringSSL curve names.
+			n, _ := leadingInt(s[1:])
 			atoms = append(atoms, cryptoAtom{Name: "ECDH", Primitive: "key-exchange", KeySize: n})
+		case s == "p" && i+1 < len(segs) && (segs[i+1] == "256" || segs[i+1] == "384" || segs[i+1] == "521"):
+			// "P-256" splits into "p" + "256".
+			n, _ := leadingInt(segs[i+1])
+			atoms = append(atoms, cryptoAtom{Name: "ECDH", Primitive: "key-exchange", KeySize: n})
+			i++
 		case strings.HasPrefix(s, "modp"):
 			n, _ := leadingInt(s[len("modp"):])
 			atoms = append(atoms, cryptoAtom{Name: "DH", Primitive: "key-exchange", KeySize: n})
@@ -263,6 +404,15 @@ func decomposeAlgorithmToken(token string) []cryptoAtom {
 			atoms = append(atoms, cryptoAtom{Name: "ML-KEM-768", Primitive: "kem"})
 		case s == "mlkem1024":
 			atoms = append(atoms, cryptoAtom{Name: "ML-KEM-1024", Primitive: "kem"})
+		case s == "mldsa44":
+			atoms = append(atoms, cryptoAtom{Name: "ML-DSA-44", Primitive: "signature"})
+		case s == "mldsa65":
+			atoms = append(atoms, cryptoAtom{Name: "ML-DSA-65", Primitive: "signature"})
+		case s == "mldsa87":
+			atoms = append(atoms, cryptoAtom{Name: "ML-DSA-87", Primitive: "signature"})
+		case strings.HasPrefix(s, "kyber"):
+			// Pre-standard Kyber groups (kyber768, ...).
+			atoms = append(atoms, cryptoAtom{Name: "Kyber", Primitive: "kem"})
 		case s == "chacha20":
 			atoms = append(atoms, cryptoAtom{Name: "ChaCha20-Poly1305", Primitive: "ae"})
 			if i+1 < len(segs) && segs[i+1] == "poly1305" {
