@@ -280,3 +280,51 @@ func TestWriteCBOM_ProtocolAndCertificateAssets(t *testing.T) {
 		t.Errorf("public key = %+v, want public-key size 2048 with resolving algorithmRef", *rp)
 	}
 }
+
+// Engines often report SLH-DSA without the hash family ("SLH-DSA-128f",
+// "SLH-DSA-256s"). The FIPS 205 category depends only on the security
+// parameter, so the level and parameter set must still be emitted; the OID
+// needs the hash family and stays empty.
+func TestSLHDSAWithoutHashFamily(t *testing.T) {
+	cases := []struct {
+		name  string
+		level int
+		ps    string
+	}{
+		{"SLH-DSA-128f", 1, "128f"},
+		{"SLH-DSA-192s", 3, "192s"},
+		{"SLH-DSA-256s", 5, "256s"},
+	}
+	for _, c := range cases {
+		a := findings.Algorithm{Name: c.name}
+		n, _ := securityLevels(&a)
+		if n == nil || *n != c.level {
+			t.Errorf("securityLevels(%q) nist = %v, want %d", c.name, n, c.level)
+		}
+		if got := pqcParameterSet(c.name); got != c.ps {
+			t.Errorf("pqcParameterSet(%q) = %q, want %q", c.name, got, c.ps)
+		}
+		if oid := algorithmOID(&a); oid != "" {
+			t.Errorf("algorithmOID(%q) = %q, want empty (hash family unknown)", c.name, oid)
+		}
+	}
+	a := findings.Algorithm{Name: "SLH-DSA-SHAKE-256f"}
+	if oid := algorithmOID(&a); oid != "2.16.840.1.101.3.4.3.31" {
+		t.Errorf("algorithmOID(SLH-DSA-SHAKE-256f) = %q", oid)
+	}
+}
+
+// Hybrids and PQC names outside ML-KEM/ML-DSA/SLH-DSA must not be labelled
+// nistQuantumSecurityLevel 0 (quantum-vulnerable) just because they contain
+// a classical component name such as X25519.
+func TestNonFIPSPQCNotLevelZero(t *testing.T) {
+	for _, name := range []string{
+		"X25519Kyber768Draft00", "x25519-kyber-768-sha256@ietf.org",
+		"sntrup761x25519-sha512@openssh.com", "Falcon-512", "FN-DSA-512", "HQC-128",
+	} {
+		a := findings.Algorithm{Name: name}
+		if n, _ := securityLevels(&a); n != nil && *n == 0 {
+			t.Errorf("securityLevels(%q) nist = 0, want unset (PQC or hybrid)", name)
+		}
+	}
+}

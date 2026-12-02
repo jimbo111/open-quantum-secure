@@ -18,8 +18,10 @@ var (
 	// SecP256r1MLKEM768 and the SSH name mlkem768x25519-sha256.
 	mlkemRe = regexp.MustCompile(`(?i)ML-?KEM-?(512|768|1024)`)
 	mldsaRe = regexp.MustCompile(`(?i)ML-?DSA-?(44|65|87)`)
-	// SLH-DSA-{SHA2,SHAKE}-{128,192,256}{s,f} (FIPS 205).
-	slhdsaRe = regexp.MustCompile(`(?i)SLH-?DSA-?(SHA2|SHAKE)-?(128|192|256)([sf])`)
+	// SLH-DSA-{SHA2,SHAKE}-{128,192,256}{s,f} (FIPS 205). Engines also
+	// report the short form "SLH-DSA-128f" without the hash family, so the
+	// family group is optional (and m[1] is then empty).
+	slhdsaRe = regexp.MustCompile(`(?i)SLH-?DSA-?(?:(SHA2|SHAKE)-?)?(128|192|256)([sf])`)
 	digitsRe = regexp.MustCompile(`\d+`)
 
 	// Pure (non-hybrid) names, matched against compactName output.
@@ -87,10 +89,24 @@ var classicalAsymmetricPrefixes = []string{
 // (certificate signature algorithms) or "ECDHE-ECDSA".
 var classicalAsymmetricInfixes = []string{"RSA", "ECDSA", "ECDH", "EDDSA", "ED25519", "ED448"}
 
+// otherPQCTokens are post-quantum families (pre-standard, non-NIST or not
+// yet final) that appear alone or inside hybrid names such as
+// X25519Kyber768Draft00 or sntrup761x25519-sha512. Without a FIPS category
+// table for them the level is left unset, but they must never be reported
+// as level 0 because of their classical component.
+var otherPQCTokens = []string{"KYBER", "SNTRUP", "NTRUPRIME", "FALCON", "FNDSA", "HQC", "FRODO", "MCELIECE", "BIKE", "XMSS"}
+
 func isPQCName(name string) bool {
-	return mlkemRe.MatchString(name) || mldsaRe.MatchString(name) || slhdsaRe.MatchString(name) ||
-		strings.Contains(compactName(name), "MLKEM") || strings.Contains(compactName(name), "MLDSA") ||
-		strings.Contains(compactName(name), "SLHDSA")
+	if mlkemRe.MatchString(name) || mldsaRe.MatchString(name) || slhdsaRe.MatchString(name) {
+		return true
+	}
+	c := compactName(name)
+	for _, tok := range append([]string{"MLKEM", "MLDSA", "SLHDSA"}, otherPQCTokens...) {
+		if strings.Contains(c, tok) {
+			return true
+		}
+	}
+	return false
 }
 
 func isClassicalAsymmetric(name string) bool {
@@ -262,6 +278,9 @@ func algorithmOID(alg *findings.Algorithm) string {
 	name := alg.Name
 	c := compactName(name)
 	if m := slhdsaRe.FindStringSubmatch(name); m != nil {
+		if m[1] == "" {
+			return "" // the OID depends on the hash family, which is unknown
+		}
 		key := strings.ToUpper(m[1] + m[2] + m[3])
 		for i, k := range slhdsaOIDOrder {
 			if k == key {
