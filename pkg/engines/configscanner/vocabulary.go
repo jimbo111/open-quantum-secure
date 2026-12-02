@@ -28,38 +28,11 @@ type CryptoParam struct {
 // Entries are evaluated in order; the first matching entry for a key-value
 // pair wins.
 var cryptoParams = []CryptoParam{
-	// --- algorithm name keys ---
-	{KeyPattern: "algorithm", ValueHints: []string{"aes-256-gcm", "aes256gcm"}, Algorithm: "AES", Primitive: "symmetric", KeySize: 256, Mode: "GCM"},
-	{KeyPattern: "algorithm", ValueHints: []string{"aes-128-gcm", "aes128gcm"}, Algorithm: "AES", Primitive: "symmetric", KeySize: 128, Mode: "GCM"},
-	{KeyPattern: "algorithm", ValueHints: []string{"aes-256-cbc", "aes256cbc"}, Algorithm: "AES", Primitive: "symmetric", KeySize: 256, Mode: "CBC"},
-	{KeyPattern: "algorithm", ValueHints: []string{"aes-128-cbc", "aes128cbc"}, Algorithm: "AES", Primitive: "symmetric", KeySize: 128, Mode: "CBC"},
-	{KeyPattern: "algorithm", ValueHints: []string{"chacha20-poly1305"}, Algorithm: "ChaCha20-Poly1305", Primitive: "ae"},
-	{KeyPattern: "algorithm", ValueHints: []string{"chacha20"}, Algorithm: "ChaCha20", Primitive: "symmetric"},
-	{KeyPattern: "algorithm", ValueHints: []string{"3des", "desede", "tripledes"}, Algorithm: "3DES", Primitive: "symmetric"},
-	{KeyPattern: "algorithm", ValueHints: []string{"aes"}, Algorithm: "AES", Primitive: "symmetric"},
-	{KeyPattern: "algorithm", ValueHints: []string{"rsa"}, Algorithm: "RSA", Primitive: "asymmetric"},
-	{KeyPattern: "algorithm", ValueHints: []string{"des"}, Algorithm: "DES", Primitive: "symmetric"},
-	{KeyPattern: "algorithm", ValueHints: []string{"blowfish"}, Algorithm: "Blowfish", Primitive: "symmetric"},
-	{KeyPattern: "algorithm", ValueHints: []string{"sha-256", "sha256"}, Algorithm: "SHA-256", Primitive: "hash"},
-	{KeyPattern: "algorithm", ValueHints: []string{"sha-512", "sha512"}, Algorithm: "SHA-512", Primitive: "hash"},
-	{KeyPattern: "algorithm", ValueHints: []string{"sha-1", "sha1"}, Algorithm: "SHA-1", Primitive: "hash"},
-	{KeyPattern: "algorithm", ValueHints: []string{"md5"}, Algorithm: "MD5", Primitive: "hash"},
-	{KeyPattern: "algorithm", ValueHints: []string{"hmac"}, Algorithm: "HMAC", Primitive: "mac"},
-	{KeyPattern: "algorithm", ValueHints: []string{"ecdsa"}, Algorithm: "ECDSA", Primitive: "signature"},
-	{KeyPattern: "algorithm", ValueHints: []string{"ecdh"}, Algorithm: "ECDH", Primitive: "key-exchange"},
-	{KeyPattern: "algorithm", ValueHints: []string{"ed25519"}, Algorithm: "Ed25519", Primitive: "signature"},
-	{KeyPattern: "algorithm", ValueHints: []string{"ed448"}, Algorithm: "Ed448", Primitive: "signature"},
-	{KeyPattern: "algorithm", ValueHints: []string{"x25519"}, Algorithm: "X25519", Primitive: "key-exchange"},
-	{KeyPattern: "algorithm", ValueHints: []string{"x448"}, Algorithm: "X448", Primitive: "key-exchange"},
-	// AWS KMS SigningAlgorithm values (RSASSA_PSS_SHA_256, RSASSA_PKCS1_V1_5_SHA_384, ...).
-	// The bare "rsa" hint cannot see them: "rsa" inside "rsassa" is not
-	// word-bounded. ECDSA_SHA_256 is already covered by the "ecdsa" hint above.
-	{KeyPattern: "algorithm", ValueHints: []string{"rsassa"}, Algorithm: "RSA", Primitive: "signature"},
-	// "dsa" is word-bounded, so it cannot fire on "ecdsa"/"kcdsa" values
-	// (those are matched by their own earlier entries anyway).
-	{KeyPattern: "algorithm", ValueHints: []string{"dsa"}, Algorithm: "DSA", Primitive: "signature"},
-	{KeyPattern: "algorithm", ValueHints: []string{"elgamal"}, Algorithm: "ElGamal", Primitive: "asymmetric"},
 	// --- PQC under 'algorithm' (NIST FIPS 203/204/205 + IETF hybrid KEMs) ---
+	// These come BEFORE the classical names: values are normalized ('_' →
+	// '-') before matching, so "X25519_MLKEM_768" would otherwise stop at the
+	// classical "x25519" hint and "ML_DSA_65" / "SLH-DSA-..." at the word-bounded
+	// "dsa" hint, reporting a PQC algorithm as its quantum-vulnerable namesake.
 	// More-specific hints first so first-match-wins picks the canonical name.
 	{KeyPattern: "algorithm", ValueHints: []string{"x25519mlkem768", "x25519-mlkem-768"}, Algorithm: "X25519MLKEM768", Primitive: "kem"},
 	{KeyPattern: "algorithm", ValueHints: []string{"secp256r1mlkem768", "secp256r1-mlkem-768"}, Algorithm: "SecP256r1MLKEM768", Primitive: "kem"},
@@ -88,6 +61,38 @@ var cryptoParams = []CryptoParam{
 	{KeyPattern: "algorithm", ValueHints: []string{"kyber"}, Algorithm: "Kyber", Primitive: "kem"},
 	{KeyPattern: "algorithm", ValueHints: []string{"dilithium"}, Algorithm: "Dilithium", Primitive: "signature"},
 
+	// --- algorithm name keys ---
+	{KeyPattern: "algorithm", ValueHints: []string{"aes-256-gcm", "aes256gcm"}, Algorithm: "AES", Primitive: "symmetric", KeySize: 256, Mode: "GCM"},
+	{KeyPattern: "algorithm", ValueHints: []string{"aes-128-gcm", "aes128gcm"}, Algorithm: "AES", Primitive: "symmetric", KeySize: 128, Mode: "GCM"},
+	{KeyPattern: "algorithm", ValueHints: []string{"aes-256-cbc", "aes256cbc"}, Algorithm: "AES", Primitive: "symmetric", KeySize: 256, Mode: "CBC"},
+	{KeyPattern: "algorithm", ValueHints: []string{"aes-128-cbc", "aes128cbc"}, Algorithm: "AES", Primitive: "symmetric", KeySize: 128, Mode: "CBC"},
+	{KeyPattern: "algorithm", ValueHints: []string{"chacha20-poly1305"}, Algorithm: "ChaCha20-Poly1305", Primitive: "ae"},
+	{KeyPattern: "algorithm", ValueHints: []string{"chacha20"}, Algorithm: "ChaCha20", Primitive: "symmetric"},
+	{KeyPattern: "algorithm", ValueHints: []string{"3des", "desede", "tripledes"}, Algorithm: "3DES", Primitive: "symmetric"},
+	{KeyPattern: "algorithm", ValueHints: []string{"aes"}, Algorithm: "AES", Primitive: "symmetric"},
+	{KeyPattern: "algorithm", ValueHints: []string{"rsa"}, Algorithm: "RSA", Primitive: "asymmetric"},
+	{KeyPattern: "algorithm", ValueHints: []string{"des"}, Algorithm: "DES", Primitive: "symmetric"},
+	{KeyPattern: "algorithm", ValueHints: []string{"blowfish"}, Algorithm: "Blowfish", Primitive: "symmetric"},
+	{KeyPattern: "algorithm", ValueHints: []string{"sha-256", "sha256"}, Algorithm: "SHA-256", Primitive: "hash"},
+	{KeyPattern: "algorithm", ValueHints: []string{"sha-512", "sha512"}, Algorithm: "SHA-512", Primitive: "hash"},
+	{KeyPattern: "algorithm", ValueHints: []string{"sha-1", "sha1"}, Algorithm: "SHA-1", Primitive: "hash"},
+	{KeyPattern: "algorithm", ValueHints: []string{"md5"}, Algorithm: "MD5", Primitive: "hash"},
+	{KeyPattern: "algorithm", ValueHints: []string{"hmac"}, Algorithm: "HMAC", Primitive: "mac"},
+	{KeyPattern: "algorithm", ValueHints: []string{"ecdsa"}, Algorithm: "ECDSA", Primitive: "signature"},
+	{KeyPattern: "algorithm", ValueHints: []string{"ecdh"}, Algorithm: "ECDH", Primitive: "key-exchange"},
+	{KeyPattern: "algorithm", ValueHints: []string{"ed25519"}, Algorithm: "Ed25519", Primitive: "signature"},
+	{KeyPattern: "algorithm", ValueHints: []string{"ed448"}, Algorithm: "Ed448", Primitive: "signature"},
+	{KeyPattern: "algorithm", ValueHints: []string{"x25519"}, Algorithm: "X25519", Primitive: "key-exchange"},
+	{KeyPattern: "algorithm", ValueHints: []string{"x448"}, Algorithm: "X448", Primitive: "key-exchange"},
+	// AWS KMS SigningAlgorithm values (RSASSA_PSS_SHA_256, RSASSA_PKCS1_V1_5_SHA_384, ...).
+	// The bare "rsa" hint cannot see them: "rsa" inside "rsassa" is not
+	// word-bounded. ECDSA_SHA_256 is already covered by the "ecdsa" hint above.
+	{KeyPattern: "algorithm", ValueHints: []string{"rsassa"}, Algorithm: "RSA", Primitive: "signature"},
+	// "dsa" is word-bounded, so it cannot fire on "ecdsa"/"kcdsa" values, and
+	// every PQC "*-dsa" name (ml-dsa, slh-dsa, fn-dsa) is matched by the PQC
+	// block above before this entry is reached.
+	{KeyPattern: "algorithm", ValueHints: []string{"dsa"}, Algorithm: "DSA", Primitive: "signature"},
+	{KeyPattern: "algorithm", ValueHints: []string{"elgamal"}, Algorithm: "ElGamal", Primitive: "asymmetric"},
 	// --- Korean KCMVP algorithms ---
 	{KeyPattern: "algorithm", ValueHints: []string{"aria-256-gcm", "aria256gcm"}, Algorithm: "ARIA", Primitive: "symmetric", KeySize: 256, Mode: "GCM"},
 	{KeyPattern: "algorithm", ValueHints: []string{"aria-128-gcm", "aria128gcm"}, Algorithm: "ARIA", Primitive: "symmetric", KeySize: 128, Mode: "GCM"},
@@ -208,14 +213,8 @@ var cryptoParams = []CryptoParam{
 	{KeyPattern: "protocol", ValueHints: []string{"tlsv1.2", "tls1.2", "tls 1.2"}, Algorithm: "TLSv1.2", Primitive: "protocol"},
 	{KeyPattern: "protocol", ValueHints: []string{"tlsv1.3", "tls1.3", "tls 1.3"}, Algorithm: "TLSv1.3", Primitive: "protocol"},
 
-	// --- key size keys (value parsed as integer) ---
-	{KeyPattern: "key.size", Algorithm: "AES", Primitive: "symmetric"},
-	{KeyPattern: "keysize", Algorithm: "AES", Primitive: "symmetric"},
-	{KeyPattern: "key-size", Algorithm: "AES", Primitive: "symmetric"},
-	{KeyPattern: "key_size", Algorithm: "AES", Primitive: "symmetric"},
-	{KeyPattern: "keylength", Algorithm: "AES", Primitive: "symmetric"},
-	{KeyPattern: "key-length", Algorithm: "AES", Primitive: "symmetric"},
-	{KeyPattern: "key_length", Algorithm: "AES", Primitive: "symmetric"},
+	// Key-size keys (key-size, keyLength, rsa_bits, ...) are not vocabulary
+	// entries: the algorithm is inferred from context, see keySizeFinding.
 
 	// --- encryption keys ---
 	{KeyPattern: "encryption", ValueHints: []string{"aes"}, Algorithm: "AES", Primitive: "symmetric"},
@@ -234,6 +233,15 @@ var cryptoParams = []CryptoParam{
 	{KeyPattern: "digest", ValueHints: []string{"md5"}, Algorithm: "MD5", Primitive: "hash"},
 
 	// --- signature keys ---
+	// PQC first, for the same reason as under 'algorithm'.
+	{KeyPattern: "signature", ValueHints: []string{"ml-dsa-44", "mldsa44"}, Algorithm: "ML-DSA-44", Primitive: "signature"},
+	{KeyPattern: "signature", ValueHints: []string{"ml-dsa-65", "mldsa65"}, Algorithm: "ML-DSA-65", Primitive: "signature"},
+	{KeyPattern: "signature", ValueHints: []string{"ml-dsa-87", "mldsa87"}, Algorithm: "ML-DSA-87", Primitive: "signature"},
+	{KeyPattern: "signature", ValueHints: []string{"ml-dsa", "mldsa"}, Algorithm: "ML-DSA", Primitive: "signature"},
+	{KeyPattern: "signature", ValueHints: []string{"slh-dsa", "slhdsa"}, Algorithm: "SLH-DSA", Primitive: "signature"},
+	{KeyPattern: "signature", ValueHints: []string{"fn-dsa-512", "falcon-512"}, Algorithm: "Falcon-512", Primitive: "signature"},
+	{KeyPattern: "signature", ValueHints: []string{"fn-dsa-1024", "falcon-1024"}, Algorithm: "Falcon-1024", Primitive: "signature"},
+	{KeyPattern: "signature", ValueHints: []string{"falcon", "fn-dsa"}, Algorithm: "Falcon", Primitive: "signature"},
 	{KeyPattern: "signature", ValueHints: []string{"rsa"}, Algorithm: "RSA", Primitive: "signature"},
 	{KeyPattern: "signature", ValueHints: []string{"ecdsa"}, Algorithm: "ECDSA", Primitive: "signature"},
 	{KeyPattern: "signature", ValueHints: []string{"ed25519"}, Algorithm: "Ed25519", Primitive: "signature"},
@@ -258,37 +266,213 @@ var cryptoParams = []CryptoParam{
 	{KeyPattern: "alg", ValueHints: []string{"hs384"}, Algorithm: "HMAC-SHA384", Primitive: "mac"},
 	{KeyPattern: "alg", ValueHints: []string{"hs512"}, Algorithm: "HMAC-SHA512", Primitive: "mac"},
 
-	// --- AWS KMS key specs (Terraform aws_kms_key / KMS API) ---
-	// The "key_spec" pattern is word-bounded inside "customer_master_key_spec"
-	// too, so one pattern covers both the modern and the legacy attribute name.
-	// KMS SigningAlgorithm values (RSASSA_*, ECDSA_SHA_*) are handled by the
-	// "algorithm" entries above ("rsassa" / "ecdsa" hints) since "algorithm"
-	// segment-matches the key "signing_algorithm".
-	{KeyPattern: "key_spec", ValueHints: []string{"rsa_2048"}, Algorithm: "RSA", Primitive: "asymmetric", KeySize: 2048},
-	{KeyPattern: "key_spec", ValueHints: []string{"rsa_3072"}, Algorithm: "RSA", Primitive: "asymmetric", KeySize: 3072},
-	{KeyPattern: "key_spec", ValueHints: []string{"rsa_4096"}, Algorithm: "RSA", Primitive: "asymmetric", KeySize: 4096},
-	{KeyPattern: "key_spec", ValueHints: []string{"ecc_nist_p256"}, Algorithm: "ECDSA", Primitive: "signature", KeySize: 256},
-	{KeyPattern: "key_spec", ValueHints: []string{"ecc_nist_p384"}, Algorithm: "ECDSA", Primitive: "signature", KeySize: 384},
-	{KeyPattern: "key_spec", ValueHints: []string{"ecc_nist_p521"}, Algorithm: "ECDSA", Primitive: "signature", KeySize: 521},
-	{KeyPattern: "key_spec", ValueHints: []string{"ecc_secg_p256k1"}, Algorithm: "ECDSA", Primitive: "signature", KeySize: 256},
+	// Cloud KMS enum identifiers (AWS key_spec / signing_algorithm, GCP
+	// version_template.algorithm) are resolved by exact match in
+	// kms_enums.go before these hints run.
 }
 
-// keySizePatterns lists KeyPattern values for which the value is parsed as an
-// integer key size rather than being matched against ValueHints.
-var keySizePatterns = map[string]bool{
-	"key.size":   true,
-	"keysize":    true,
-	"key-size":   true,
-	"key_size":   true,
-	"keylength":  true,
-	"key-length": true,
-	"key_length": true,
+// keySizeKeyPatterns are key patterns whose value is a key size in bits.
+// They are not vocabulary entries because a size alone does not name an
+// algorithm — see keySizeFinding.
+var keySizeKeyPatterns = []string{
+	"key.size", "keysize", "key-size", "key_size",
+	"keylength", "key-length", "key_length",
 }
 
-// isKeySizePattern reports whether the given key pattern expects the value to
-// be parsed as a key size integer.
-func isKeySizePattern(pattern string) bool {
-	return keySizePatterns[pattern]
+// rsaBitsKeyPatterns name an RSA modulus size outright (Terraform
+// tls_private_key.rsa_bits).
+var rsaBitsKeyPatterns = []string{"rsa_bits", "rsabits"}
+
+// ecdsaCurveKeyPattern is Terraform tls_private_key.ecdsa_curve.
+const ecdsaCurveKeyPattern = "ecdsa_curve"
+
+func (p *keyProbe) matchesAny(patterns []string) bool {
+	for _, pattern := range patterns {
+		if p.matches(pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyFamily is an algorithm family a key size can belong to.
+type keyFamily struct {
+	name      string
+	primitive string
+}
+
+var (
+	familyRSA   = keyFamily{"RSA", "asymmetric"}
+	familyECDSA = keyFamily{"ECDSA", "signature"}
+	familyECDH  = keyFamily{"ECDH", "key-exchange"}
+	familyDSA   = keyFamily{"DSA", "signature"}
+	familyDH    = keyFamily{"DH", "key-exchange"}
+	familyAES   = keyFamily{"AES", "symmetric"}
+)
+
+// plausible reports whether bits is a key size the family can have. It keeps
+// a stray sibling ("algorithm: AES" next to "key_size: 2048") from producing
+// an impossible algorithm.
+func (f keyFamily) plausible(bits int) bool {
+	switch f {
+	case familyAES:
+		return bits == 128 || bits == 192 || bits == 256
+	case familyECDSA, familyECDH:
+		return bits >= 160 && bits <= 521
+	default: // RSA, DSA, DH
+		return bits >= 512 && bits <= 16384
+	}
+}
+
+// familyFromKeySegment maps one key segment to the family it names.
+func familyFromKeySegment(seg string) (keyFamily, bool) {
+	switch seg {
+	case "rsa":
+		return familyRSA, true
+	case "ec", "ecc", "ecdsa":
+		return familyECDSA, true
+	case "ecdh", "ecdhe":
+		return familyECDH, true
+	case "dsa":
+		return familyDSA, true
+	case "dh", "dhe":
+		return familyDH, true
+	case "aes":
+		return familyAES, true
+	}
+	return keyFamily{}, false
+}
+
+// familyFromSiblingValue maps the value of a key-type / algorithm sibling
+// (azurerm key_type "RSA-HSM", tls_private_key algorithm "ECDSA", JWK kty
+// "oct", JCA "RSA/ECB/OAEPPadding") to a family, using its leading word.
+func familyFromSiblingValue(value string) (keyFamily, bool) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	end := 0
+	for end < len(v) && isAlphaNumeric(v[end]) {
+		end++
+	}
+	switch v[:end] {
+	case "rsa", "rsassa", "rsaes":
+		return familyRSA, true
+	case "ec", "ecc", "ecdsa":
+		return familyECDSA, true
+	case "ecdh", "ecdhe":
+		return familyECDH, true
+	case "dsa":
+		return familyDSA, true
+	case "dh", "dhe":
+		return familyDH, true
+	case "aes", "aes128", "aes192", "aes256", "oct":
+		return familyAES, true
+	}
+	return keyFamily{}, false
+}
+
+// siblingAlgorithmKeys are the last key segments (glued, lower case) that
+// name the algorithm of the key whose size is given next to them.
+var siblingAlgorithmKeys = map[string]bool{
+	"keytype": true, "kty": true, "algorithm": true, "keyalgorithm": true,
+	"keyalg": true, "alg": true,
+}
+
+// keyParent returns the block a flattened key lives in: everything before
+// the last '.' (empty for a top-level key).
+func keyParent(key string) string {
+	if i := strings.LastIndexByte(key, '.'); i >= 0 {
+		return key[:i]
+	}
+	return ""
+}
+
+// siblingFamily looks for a key-type / algorithm key in the same block as
+// the key-size pair kvPairs[idx] and returns the family it names.
+func siblingFamily(kvPairs []KeyValue, idx int, bits int) (keyFamily, bool) {
+	parent := keyParent(kvPairs[idx].Key)
+	// Siblings are adjacent in every parser's output; a bounded window keeps
+	// this linear on files with many key-size keys.
+	const window = 32
+	lo, hi := idx-window, idx+window
+	if lo < 0 {
+		lo = 0
+	}
+	if hi >= len(kvPairs) {
+		hi = len(kvPairs) - 1
+	}
+	for i := lo; i <= hi; i++ {
+		if i == idx || keyParent(kvPairs[i].Key) != parent {
+			continue
+		}
+		last := kvPairs[i].Key[len(parent):]
+		if !siblingAlgorithmKeys[glueKey(strings.ToLower(last))] {
+			continue
+		}
+		if f, ok := familyFromSiblingValue(kvPairs[i].Value); ok && f.plausible(bits) {
+			return f, true
+		}
+	}
+	return keyFamily{}, false
+}
+
+// keySizeFinding turns a "key size" pair into a finding. The key says how
+// big the key is but not what it is a key FOR; every such pair used to be
+// reported as AES, so "jwt.rsa.key-size=1024" and an Azure Key Vault
+// "key_size = 2048" came out as quantum-resistant symmetric keys. The
+// algorithm is inferred, in order, from:
+//
+//  1. a family named in the key itself (jwt.rsa.key-size, tls.ec.key_size);
+//  2. a key-type / algorithm sibling in the same block (azurerm key_type,
+//     tls_private_key algorithm);
+//  3. the size alone: 128/192/256 are AES sizes, 1024–16384 can only be a
+//     finite-field or RSA key and are reported as RSA at low confidence.
+//
+// Any other size is ambiguous (384 and 521 are curve sizes, 512 is as likely
+// an HMAC key as a broken RSA modulus) and yields nothing rather than a
+// guess. AES is never reported above 256 bits.
+func keySizeFinding(filePath string, kvPairs []KeyValue, idx int, probe *keyProbe, part string) (findings.UnifiedFinding, bool) {
+	bits := parseIntValue(part)
+	if bits == 0 {
+		return findings.UnifiedFinding{}, false
+	}
+	kv := kvPairs[idx]
+	emit := func(f keyFamily, conf findings.Confidence) (findings.UnifiedFinding, bool) {
+		out := newConfigFinding(filePath, kv, findings.Algorithm{
+			Name: f.name, Primitive: f.primitive, KeySize: bits,
+		})
+		out.Confidence = conf
+		return out, true
+	}
+	for _, seg := range probe.segments() {
+		if f, ok := familyFromKeySegment(seg); ok && f.plausible(bits) {
+			return emit(f, findings.ConfidenceMedium)
+		}
+	}
+	if f, ok := siblingFamily(kvPairs, idx, bits); ok {
+		return emit(f, findings.ConfidenceMedium)
+	}
+	switch {
+	case familyAES.plausible(bits):
+		return emit(familyAES, findings.ConfidenceMedium)
+	case bits >= 1024 && bits <= 16384:
+		return emit(familyRSA, findings.ConfidenceLow)
+	}
+	return findings.UnifiedFinding{}, false
+}
+
+// ecdsaCurves maps Terraform tls_private_key.ecdsa_curve values.
+var ecdsaCurves = map[string]findings.Algorithm{
+	"P224": {Name: "ECDSA", Primitive: "signature", KeySize: 224, Curve: "P-224"},
+	"P256": {Name: "ECDSA", Primitive: "signature", KeySize: 256, Curve: "P-256"},
+	"P384": {Name: "ECDSA", Primitive: "signature", KeySize: 384, Curve: "P-384"},
+	"P521": {Name: "ECDSA", Primitive: "signature", KeySize: 521, Curve: "P-521"},
+}
+
+// normalizeHintValue prepares a value part for hint matching: lower case,
+// with '_' treated as '-'. Hints are written with '-', so enum-style
+// spellings (ML_DSA_65, SHA_256, X25519_MLKEM_768) reach the same hints as
+// their hyphenated forms.
+func normalizeHintValue(part string) string {
+	return strings.ReplaceAll(strings.ToLower(part), "_", "-")
 }
 
 // parseIntValue parses an integer from a string value, stripping common
@@ -561,6 +745,11 @@ func buildVocabularyIndex() {
 		addStem(p)
 	}
 	addStem(preferServerCiphersKey)
+	for _, list := range [][]string{kmsEnumKeyPatterns, keySizeKeyPatterns, rsaBitsKeyPatterns, {ecdsaCurveKeyPattern}} {
+		for _, p := range list {
+			addStem(p)
+		}
+	}
 }
 
 // KeyValue represents a parsed config key-value pair with its source location.
@@ -611,13 +800,15 @@ func newConfigFinding(filePath string, kv KeyValue, alg findings.Algorithm) find
 //     ... — see listValueKeyPatterns) are decomposed into per-algorithm
 //     crypto atoms, one finding per distinct atom. Authoritative — no
 //     fall-through (see the exclusion-token comment below).
-//  3. Generic vocabulary: the value is split on ','/':' and the first
-//     matching CryptoParam wins per part (duplicate algorithms across parts
-//     collapse to one finding).
+//  3. Single-algorithm keys: the value is split on ','/':' and each part is
+//     resolved as a cloud KMS enum identifier (exact match), else by the
+//     first matching CryptoParam, else as a key size / curve whose algorithm
+//     is inferred from context (duplicate algorithms across parts collapse
+//     to one finding).
 func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFinding {
 	var result []findings.UnifiedFinding
 	patternHit := make([]bool, len(distinctPatterns))
-	for _, kv := range kvPairs {
+	for idx, kv := range kvPairs {
 		probe := newKeyProbe(kv.Key)
 		if !probe.mayMatchAny() {
 			continue
@@ -658,57 +849,86 @@ func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFi
 			continue
 		}
 
-		// Layer 3: generic vocabulary, first match wins per value part.
+		// Layer 3: single-algorithm keys. Per value part, in order: an exact
+		// cloud KMS enum identifier, the generic vocabulary (first match
+		// wins), then the context-dependent key-size / curve keys.
 		// Each distinct key pattern is evaluated once for this key.
 		anyHit := false
 		for id, pattern := range distinctPatterns {
 			patternHit[id] = probe.matches(pattern)
 			anyHit = anyHit || patternHit[id]
 		}
-		if !anyHit {
+		kmsKey := probe.matchesAny(kmsEnumKeyPatterns)
+		rsaBitsKey := probe.matchesAny(rsaBitsKeyPatterns)
+		keySizeKey := rsaBitsKey || probe.matchesAny(keySizeKeyPatterns)
+		curveKey := probe.matches(ecdsaCurveKeyPattern)
+		if !anyHit && !kmsKey && !keySizeKey && !curveKey {
 			continue
 		}
 		seen := map[string]bool{}
+		emit := func(f findings.UnifiedFinding) {
+			a := f.Algorithm
+			dedupe := a.Name + "|" + a.Primitive + "|" + strconv.Itoa(a.KeySize) + "|" + a.Mode + "|" + a.Curve
+			if !seen[dedupe] {
+				seen[dedupe] = true
+				result = append(result, f)
+			}
+		}
 		for _, part := range splitCompoundValue(kv.Value) {
-			lowerVal := strings.ToLower(part)
-
-			for i := range cryptoParams {
-				if !patternHit[paramPatternID[i]] {
+			if kmsKey {
+				if alg, ok := lookupKMSEnum(part); ok {
+					emit(newConfigFinding(filePath, kv, alg))
 					continue
 				}
-				param := &cryptoParams[i]
+			}
 
-				// If value hints are specified the value must contain one of them.
-				if len(param.ValueHints) > 0 {
-					matched := false
+			matched := false
+			if anyHit {
+				lowerVal := normalizeHintValue(part)
+				for i := range cryptoParams {
+					if !patternHit[paramPatternID[i]] {
+						continue
+					}
+					param := &cryptoParams[i]
+					hit := false
 					for _, hint := range param.ValueHints {
 						if containsWordBoundary(lowerVal, hint) {
-							matched = true
+							hit = true
 							break
 						}
 					}
-					if !matched {
+					if !hit {
 						continue
 					}
-				}
-
-				keySize := param.KeySize
-				if keySize == 0 && isKeySizePattern(param.KeyPattern) {
-					keySize = parseIntValue(part)
-				}
-
-				dedupe := param.Algorithm + "|" + param.Primitive + "|" +
-					strconv.Itoa(keySize) + "|" + param.Mode
-				if !seen[dedupe] {
-					seen[dedupe] = true
-					result = append(result, newConfigFinding(filePath, kv, findings.Algorithm{
+					emit(newConfigFinding(filePath, kv, findings.Algorithm{
 						Name:      param.Algorithm,
 						Primitive: param.Primitive,
-						KeySize:   keySize,
+						KeySize:   param.KeySize,
 						Mode:      param.Mode,
 					}))
+					matched = true
+					break // first match wins per value part
 				}
-				break // first match wins per value part
+			}
+			if matched {
+				continue
+			}
+
+			switch {
+			case rsaBitsKey:
+				if bits := parseIntValue(part); familyRSA.plausible(bits) {
+					emit(newConfigFinding(filePath, kv, findings.Algorithm{
+						Name: "RSA", Primitive: "asymmetric", KeySize: bits,
+					}))
+				}
+			case keySizeKey:
+				if f, ok := keySizeFinding(filePath, kvPairs, idx, probe, part); ok {
+					emit(f)
+				}
+			case curveKey:
+				if alg, ok := ecdsaCurves[strings.ToUpper(strings.TrimSpace(part))]; ok {
+					emit(newConfigFinding(filePath, kv, alg))
+				}
 			}
 		}
 	}

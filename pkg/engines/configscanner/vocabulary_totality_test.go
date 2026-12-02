@@ -23,14 +23,6 @@ func TestVocabulary_Totality(t *testing.T) {
 	seen := make(map[int]bool)
 
 	for idx, p := range cryptoParams {
-		// Skip key-size patterns — they don't take ValueHints.
-		if isKeySizePattern(p.KeyPattern) {
-			if triggersEntry(t, p.KeyPattern, "256", p.Algorithm, idx) {
-				seen[idx] = true
-			}
-			continue
-		}
-
 		// Build a fixture from the first value hint, if any.
 		if len(p.ValueHints) == 0 {
 			t.Logf("entry %d (%s / %s) has no ValueHints — cannot build fixture without key-size flag",
@@ -189,7 +181,7 @@ func TestVocabulary_NonASCIIKeysViaYAML(t *testing.T) {
 func TestVocabulary_ShadowedEntries(t *testing.T) {
 	shadowed := make(map[int]string) // idx -> winning algo
 	for idx, p := range cryptoParams {
-		if isKeySizePattern(p.KeyPattern) || len(p.ValueHints) == 0 {
+		if len(p.ValueHints) == 0 {
 			continue
 		}
 		kv := KeyValue{Key: p.KeyPattern, Value: p.ValueHints[0], Line: 1}
