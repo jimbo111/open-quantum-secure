@@ -1,7 +1,9 @@
 // Package keyfile implements a Tier 1 engine that statically inventories
 // cryptographic key and certificate material checked into repositories:
-// PEM certificates, private/public keys, DER certificates, and OpenSSH
-// key files (authorized_keys, known_hosts, id_* and *.pub).
+// PEM and DER certificates, certificate requests, PKCS#7 bundles,
+// private/public keys (including PQC keys identified by OID), keystores,
+// PEM embedded in YAML/JSON (Kubernetes Secrets), and OpenSSH key files
+// (authorized_keys, known_hosts, id_* and *.pub).
 //
 // It is pure Go, always available, and requires no external binaries.
 // go.mod does not include golang.org/x/crypto, so SSH material is parsed
@@ -34,6 +36,51 @@ var keyExtensions = map[string]bool{
 	".pub": true,
 	".key": true,
 	".p8":  true,
+	// Certificate requests, PKCS#7 bundles and PKCS#8 keys.
+	".csr":   true,
+	".req":   true,
+	".p7b":   true,
+	".p7c":   true,
+	".pkcs8": true,
+	".pk8":   true,
+}
+
+// keystoreExtensions are password-protected key containers. Their contents
+// are not parsed (PKCS#12 MAC/KDF and JKS/BKS are opaque without the
+// password), but a keystore in a repository is private key material at rest
+// and is inventoried as such.
+var keystoreExtensions = map[string]bool{
+	".p12":      true,
+	".pfx":      true,
+	".jks":      true,
+	".jceks":    true,
+	".keystore": true,
+	".bks":      true,
+}
+
+// embeddedExtensions are document formats that routinely embed PEM: k8s
+// Secrets, Helm values, cloud service-account files. Only files up to
+// maxEmbeddedFileSize that actually contain PEM are inspected.
+var embeddedExtensions = map[string]bool{
+	".yaml": true,
+	".yml":  true,
+	".json": true,
+}
+
+const maxEmbeddedFileSize = 1024 * 1024 // 1 MB
+
+// skipDirs are directories never descended into: VCS metadata, dependency
+// trees and tool caches. Other dot-directories ARE scanned — .ssh/, .certs/
+// and .secrets/ are exactly where committed keys live.
+var skipDirs = map[string]bool{
+	".git": true, ".hg": true, ".svn": true, ".terraform": true,
+	"vendor": true, "node_modules": true,
+	// Tool caches and virtualenvs: third-party CA bundles, not project keys.
+	".venv": true, ".tox": true, ".nox": true, ".cache": true,
+	".gradle": true, ".m2": true, ".npm": true, ".yarn": true,
+	".pnpm-store": true, ".cargo": true, ".rustup": true, ".bundle": true,
+	".mypy_cache": true, ".pytest_cache": true, ".idea": true, ".vscode": true,
+	".next": true, ".nuxt": true,
 }
 
 // wellKnownKeyBasenames lists extension-less filenames that hold SSH key
@@ -88,13 +135,8 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		}
 
 		if d.IsDir() {
-			base := filepath.Base(path)
-			// Skip dot-directories (except the scan root itself) and
-			// dependency trees.
-			if path != opts.TargetPath && strings.HasPrefix(base, ".") {
-				return filepath.SkipDir
-			}
-			if base == "vendor" || base == "node_modules" {
+			// The scan root itself is always entered.
+			if path != opts.TargetPath && skipDirs[filepath.Base(path)] {
 				return filepath.SkipDir
 			}
 			return nil
@@ -107,6 +149,9 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		}
 
 		if !isKeyFile(path) {
+			return nil
+		}
+		if embeddedExtensions[strings.ToLower(filepath.Ext(path))] && info.Size() > maxEmbeddedFileSize {
 			return nil
 		}
 
@@ -129,24 +174,55 @@ func isKeyFile(path string) bool {
 	if wellKnownKeyBasenames[base] {
 		return true
 	}
-	return keyExtensions[strings.ToLower(filepath.Ext(path))]
+	ext := strings.ToLower(filepath.Ext(path))
+	return keyExtensions[ext] || keystoreExtensions[ext] || embeddedExtensions[ext]
 }
+
+// keystoreRawID marks a password-protected key container.
+const keystoreRawID = "keystore committed to repository"
 
 // scanKeyFile reads one file and dispatches by content shape. Any parse
 // failure yields zero findings, never an error.
 func scanKeyFile(path string) []findings.UnifiedFinding {
+	ext := strings.ToLower(filepath.Ext(path))
+	if keystoreExtensions[ext] {
+		f := newFinding(path, 1, nil, keystoreRawID+" ("+strings.TrimPrefix(ext, ".")+")", findings.ConfidenceMedium)
+		return []findings.UnifiedFinding{f}
+	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
+	}
+
+	if embeddedExtensions[ext] {
+		if !hasEmbeddedKeyMaterial(data) {
+			return nil
+		}
+		return scanEmbedded(path, data)
 	}
 
 	if bytes.Contains(data, []byte("-----BEGIN ")) {
 		return scanPEM(path, data)
 	}
 
-	ext := strings.ToLower(filepath.Ext(path))
-	if ext == ".der" || ext == ".cer" || ext == ".crt" {
-		return scanDERCertificate(path, data)
+	switch ext {
+	case ".der", ".cer", ".crt":
+		if ff := scanDERCertificate(path, data); ff != nil || ext != ".der" {
+			return ff
+		}
+		// A .der file may equally hold a bare private key.
+		return scanDERPrivateKey(path, data)
+	case ".csr", ".req":
+		return scanDERCertificateRequest(path, data)
+	case ".p7b", ".p7c":
+		return pkcs7CertificateFindings(path, 1, data)
+	case ".p8", ".pk8", ".pkcs8":
+		return scanDERPrivateKey(path, data)
+	case ".key":
+		if ff := scanDERPrivateKey(path, data); ff != nil {
+			return ff
+		}
 	}
 
 	// SSH single-line public key formats: authorized_keys, known_hosts, *.pub.
