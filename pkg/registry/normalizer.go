@@ -127,6 +127,7 @@ var exactAliases = map[string]exactAlias{
 	"TRIPLEDES":             {"3DES", "3DES", "block-cipher"},
 	"TRIPLE-DES":            {"3DES", "3DES", "block-cipher"},
 	"TDES":                  {"3DES", "3DES", "block-cipher"},
+	"DESEDEWRAP":            {"3DES", "3DES", "block-cipher"}, // JCA key-wrap cipher
 }
 
 // aliasPrefixes are Triple-DES spellings that may be followed by a mode or a
@@ -161,12 +162,14 @@ func lookupAlias(cleaned string) (NormalizedResult, bool) {
 }
 
 // prefixBoundary reports whether rest — the text following a matched family
-// name — starts at a token boundary: end of string, a delimiter, or a digit
-// (a key size, as in "AES256"). HMAC is the one family whose composites are
+// name — starts at a token boundary: end of string, a delimiter, a digit
+// (a key size, as in "AES256"), or the "with" of a JCA composite
+// ("MD5withRSA", "PBKDF2WithHmacSHA1"), whose leading algorithm is the one
+// the classifier rates. HMAC is the one family whose composites are
 // conventionally written run-together ("HmacSHA1"), and its caller keeps the
 // inner digest, so any continuation is accepted there.
 func prefixBoundary(rest, family string) bool {
-	if rest == "" || family == "HMAC" {
+	if rest == "" || family == "HMAC" || strings.HasPrefix(rest, "WITH") {
 		return true
 	}
 	switch c := rest[0]; {

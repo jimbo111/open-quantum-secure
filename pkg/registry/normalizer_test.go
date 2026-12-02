@@ -478,7 +478,11 @@ func TestNormalize_PrefixDoesNotDestroyHybridsOrTripleDES(t *testing.T) {
 		{"DESede", "3DES"},
 		{"TripleDES", "3DES"},
 		{"DESede/CBC/PKCS5Padding", "3DES"},
-		{"MD5withRSA", "MD5withRSA"},
+		{"DESedeWrap", "3DES"},
+		// JCA "<digest>with<sig>" composites keep resolving to their leading
+		// family (as before the boundary rule) so they stay classifiable.
+		{"MD5withRSA", "MD5"},
+		{"PBKDF2WithHmacSHA1", "PBKDF2"},
 		// Unchanged behaviour.
 		{"X25519", "X25519"},
 		{"DES", "DES"},

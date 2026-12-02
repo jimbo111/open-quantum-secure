@@ -222,3 +222,28 @@ func TestDedupe_DependenciesMergeAcrossSCAEngines(t *testing.T) {
 		t.Errorf("confidence = %q, want boosted to medium-low", got[0].Confidence)
 	}
 }
+
+// The token-boundary rule for family prefixes must not turn well-known JCA
+// composites into unclassifiable raw names. "MD5withRSA" was rated
+// deprecated/critical (via its MD5 digest) before the boundary rule and
+// dropped to unknown/low after it; "DESedeWrap" fell from 3DES-deprecated to
+// unknown.
+func TestNormalizeClassify_JCACompositesKeepVerdict(t *testing.T) {
+	tests := []struct {
+		raw  string
+		risk findings.QuantumRisk
+	}{
+		{"MD5withRSA", findings.QRDeprecated},
+		{"DESedeWrap", findings.QRDeprecated},
+		{"PBKDF2WithHmacSHA1", findings.QRResistant},
+		{"ECDSAwithSHA256", findings.QRVulnerable},
+	}
+	for _, tt := range tests {
+		ff := []findings.UnifiedFinding{{Algorithm: alg(tt.raw, "", 0), SourceEngine: "cipherscope"}}
+		normalizeFindings(ff)
+		classifyFindings(ff)
+		if ff[0].QuantumRisk != tt.risk {
+			t.Errorf("%s: normalized to %q, risk %q, want %q", tt.raw, ff[0].Algorithm.Name, ff[0].QuantumRisk, tt.risk)
+		}
+	}
+}
