@@ -15,6 +15,12 @@ const (
 	OutcomeHRR                          // HelloRetryRequest — server wants a different group
 	OutcomeAlert                        // TLS alert — server rejected entirely
 	OutcomeError                        // Transport/protocol error
+	// OutcomeMalformed means the server answered illegal_parameter(47) or
+	// decode_error(50): it objected to the contents of our ClientHello rather
+	// than to the group. That says nothing about whether the group is
+	// supported, so it is reported separately from OutcomeAlert and must be
+	// treated as indeterminate by callers.
+	OutcomeMalformed
 )
 
 func (o GroupOutcome) String() string {
@@ -25,20 +31,29 @@ func (o GroupOutcome) String() string {
 		return "hrr"
 	case OutcomeAlert:
 		return "alert"
+	case OutcomeMalformed:
+		return "malformed"
 	default:
 		return "error"
 	}
 }
 
+// TLS alert descriptions (RFC 8446 §6) that indicate a malformed ClientHello
+// rather than an unsupported group.
+const (
+	alertIllegalParameter uint8 = 47
+	alertDecodeError      uint8 = 50
+)
+
 // DeepProbeGroupResult describes the server's response to probing one group.
 type DeepProbeGroupResult struct {
-	GroupID       uint16
+	GroupID uint16
 	// SelectedGroup is the IANA codepoint the server named in its key_share response.
 	// Set for both OutcomeAccepted (SH key_share group) and OutcomeHRR (HRR selected_group).
 	// HRR means "server will accept this group on retry" — positive PQC evidence per RFC 8446 §4.1.4.
 	SelectedGroup uint16
 	Outcome       GroupOutcome
-	AlertDesc     uint8 // set when Outcome == OutcomeAlert
+	AlertDesc     uint8 // set when Outcome == OutcomeAlert or OutcomeMalformed
 	Err           error // set when Outcome == OutcomeError
 }
 
@@ -141,9 +156,13 @@ func probeGroup(ctx context.Context, addr, sni string, timeout time.Duration, gr
 	}
 
 	if parsed.IsAlert {
+		outcome := OutcomeAlert
+		if parsed.AlertDesc == alertIllegalParameter || parsed.AlertDesc == alertDecodeError {
+			outcome = OutcomeMalformed
+		}
 		return DeepProbeGroupResult{
 			GroupID:   groupID,
-			Outcome:   OutcomeAlert,
+			Outcome:   outcome,
 			AlertDesc: parsed.AlertDesc,
 		}
 	}
