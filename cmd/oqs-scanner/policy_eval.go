@@ -284,23 +284,32 @@ func evaluateCompliance(standards []string, results []findings.UnifiedFinding) e
 // evaluation sees concrete IDs. Fix for ultrareview bug_007 — without expansion,
 // "all" passed validation but failed inside evaluateCompliance after a multi-
 // minute scan.
+//
+// Deduplication is by canonical framework ID, so an alias and its canonical
+// ID ("pci-dss-4.0.1" and "pci-dss-4.0", or "all" plus the alias) evaluate
+// the framework once. Unknown IDs are kept as typed for
+// validateComplianceFlags to report.
 func expandComplianceAll(ids []string) []string {
 	expanded := make([]string, 0, len(ids))
 	seen := make(map[string]bool, len(ids))
+	add := func(id string) {
+		key := id
+		if fw, ok := compliance.Get(id); ok {
+			key = fw.ID()
+		}
+		if !seen[key] {
+			seen[key] = true
+			expanded = append(expanded, id)
+		}
+	}
 	for _, id := range ids {
 		if id == "all" {
 			for _, fid := range compliance.SupportedIDs() {
-				if !seen[fid] {
-					seen[fid] = true
-					expanded = append(expanded, fid)
-				}
+				add(fid)
 			}
 			continue
 		}
-		if !seen[id] {
-			seen[id] = true
-			expanded = append(expanded, id)
-		}
+		add(id)
 	}
 	return expanded
 }

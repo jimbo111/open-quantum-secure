@@ -85,3 +85,29 @@ func TestValidateComplianceFlags_AllFailsWithoutExpansion(t *testing.T) {
 		t.Error("validateComplianceFlags([\"all\"]) returned nil — \"all\" must be expanded before validation, never whitelisted through")
 	}
 }
+
+// TestExpandComplianceAll_AliasDedup: an alias names the same framework as its
+// canonical ID, so listing both (or "all" plus the alias) must evaluate and
+// report that framework once, not twice.
+func TestExpandComplianceAll_AliasDedup(t *testing.T) {
+	for _, in := range [][]string{
+		{"all", "pci-dss-4.0.1"},
+		{"pci-dss-4.0", "pci-dss-4.0.1"},
+		{"pci-dss-4.0.1", "pci-dss-4.0"},
+	} {
+		out := expandComplianceAll(in)
+		n := 0
+		for _, id := range out {
+			if fw, ok := compliance.Get(id); ok && fw.ID() == "pci-dss-4.0" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("expandComplianceAll(%v) = %v: PCI DSS appears %d times, want 1", in, out, n)
+		}
+	}
+	// An alias on its own is kept as typed.
+	if out := expandComplianceAll([]string{"pci-dss-4.0.1"}); !reflect.DeepEqual(out, []string{"pci-dss-4.0.1"}) {
+		t.Errorf("expandComplianceAll([pci-dss-4.0.1]) = %v, want unchanged", out)
+	}
+}
