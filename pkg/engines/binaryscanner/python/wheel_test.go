@@ -200,7 +200,7 @@ func TestScanWheelRequiresDistFormats(t *testing.T) {
 		{
 			name:        "pynacl mixed case via normalisation",
 			requireLine: "Requires-Dist: PyNaCl",
-			wantLib:     "pynacl",
+			wantLib:     "PyNaCl",
 		},
 		{
 			name:        "argon2-cffi with extras bracket",
@@ -285,7 +285,7 @@ func TestScanWheelPythonImport(t *testing.T) {
 		{
 			name:    "import nacl",
 			pyCode:  "import nacl\n",
-			wantLib: "nacl",
+			wantLib: "PyNaCl",
 		},
 	}
 
@@ -357,7 +357,7 @@ func TestParseRequiresDist(t *testing.T) {
 		{"Requires-Dist: cryptography>=3.0", "cryptography", true},
 		{"Requires-Dist: cryptography (>=3.0,<4.0)", "cryptography", true},
 		{"Requires-Dist: pycryptodome", "pycryptodome", true},
-		{"Requires-Dist: PyNaCl", "pynacl", true},
+		{"Requires-Dist: PyNaCl", "PyNaCl", true},
 		{"Requires-Dist: bcrypt", "bcrypt", true},
 		{"Requires-Dist: requests", "", false},
 		{"Requires-Dist: numpy>=1.0", "", false},
@@ -390,8 +390,8 @@ func TestCanonicalizePythonPackage(t *testing.T) {
 		{"Cryptography", "cryptography"},
 		{"pycryptodome", "pycryptodome"},
 		{"PyCryptodome", "pycryptodome"},
-		{"PyNaCl", "pynacl"},
-		{"pynacl", "pynacl"},
+		{"PyNaCl", "PyNaCl"},
+		{"pynacl", "PyNaCl"},
 		{"pyOpenSSL", "pyOpenSSL"},
 		{"pyopenssl", "pyOpenSSL"},
 		{"requests", ""},
