@@ -172,15 +172,15 @@ func TestIntegration_BuildResult_QRSIsCalculated(t *testing.T) {
 		t.Fatal("QRS must not be nil for non-empty findings")
 	}
 
-	// The fixture has 2 vulnerable (one corroborated), 1 weakened, 1 deprecated, 1 safe.
-	// Expected math:
-	//   RSA-2048 uncorr: -2.0 * 1.0 = -2.0
-	//   RSA-2048 corr:   -2.0 * 1.5 = -3.0
-	//   SHA-1 deprecated: -1.5 * 1.0 = -1.5
-	//   AES-128-CBC weakened: -0.5 * 1.0 = -0.5
-	//   ML-KEM-768 safe: +0.5
-	//   Total delta = -2.0 - 3.0 - 1.5 - 0.5 + 0.5 = -6.5 → raw 93.5
-	//   math.Round(93.5) = 94 (Go rounds half away from zero) → Grade A
+	// The fixture has 7 findings in 7 files, so 7 exposure units: 2 vulnerable
+	// (one corroborated), 1 weakened, 1 deprecated, 1 safe, 1 resistant, 1 unknown.
+	// Expected math (quantum.CalculateQRS):
+	//   RSA-2048 uncorr:      2.0
+	//   RSA-2048 corr:        2.0 * 1.5 = 3.0
+	//   SHA-1 deprecated:     1.5
+	//   AES-128-CBC weakened: 0.5
+	//   P = 7.0, N = 7 → 100·exp(−0.125·7/√7) = 71.8
+	//   PQC bonus: 5 · 1/7 = 0.7 → 72.6 → 73 → Grade B
 	if result.QRS.Score < 0 || result.QRS.Score > 100 {
 		t.Errorf("QRS.Score = %d out of [0,100]", result.QRS.Score)
 	}
@@ -192,12 +192,12 @@ func TestIntegration_BuildResult_QRSIsCalculated(t *testing.T) {
 		t.Errorf("QRS.Grade = %q is not a recognised grade", result.QRS.Grade)
 	}
 
-	// With our fixture the grade must be A (score 94; 93.5 rounds up)
-	if result.QRS.Score != 94 {
-		t.Errorf("QRS.Score = %d, want 94 for fixture findings", result.QRS.Score)
+	// With our fixture the grade must be B (score 73)
+	if result.QRS.Score != 73 {
+		t.Errorf("QRS.Score = %d, want 73 for fixture findings", result.QRS.Score)
 	}
-	if result.QRS.Grade != "A" {
-		t.Errorf("QRS.Grade = %q, want A", result.QRS.Grade)
+	if result.QRS.Grade != "B" {
+		t.Errorf("QRS.Grade = %q, want B", result.QRS.Grade)
 	}
 }
 
