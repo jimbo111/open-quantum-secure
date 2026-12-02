@@ -114,7 +114,7 @@ func parseSSLLog(ctx context.Context, r io.Reader) ([]SSLRecord, error) {
 		return parseSSLJSON(ctx, io.MultiReader(bytes.NewReader(peeked), r))
 	case formatUnknown:
 		// Buffer all content so both parsers can attempt from the beginning.
-		all, readErr := io.ReadAll(io.MultiReader(bytes.NewReader(peeked), r))
+		all, readErr := readUnknownFormat(peeked, r, "ssl.log")
 		if readErr != nil {
 			return nil, readErr
 		}

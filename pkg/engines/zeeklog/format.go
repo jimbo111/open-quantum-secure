@@ -2,6 +2,7 @@ package zeeklog
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 )
 
@@ -55,4 +56,25 @@ func sniffFormat(r io.Reader) ([]byte, logFormat, error) {
 // multiReader concatenates peeked bytes with the rest of the stream.
 func multiReader(peeked []byte, r io.Reader) io.Reader {
 	return io.MultiReader(bytes.NewReader(peeked), r)
+}
+
+// maxUnknownFormatBytes bounds how much of a log whose format could not be
+// sniffed is buffered so that both parsers can try it from the start. Plain
+// logs are not size-capped when opened (they are streamed), so without this
+// bound a large file that is neither TSV nor JSON would be read whole into
+// memory. A variable so tests can lower it.
+var maxUnknownFormatBytes int64 = 64 << 20
+
+// readUnknownFormat buffers a log of unrecognised format (peeked followed by
+// the rest of r), refusing one larger than maxUnknownFormatBytes.
+func readUnknownFormat(peeked []byte, r io.Reader, what string) ([]byte, error) {
+	all, err := io.ReadAll(io.LimitReader(multiReader(peeked, r), maxUnknownFormatBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(all)) > maxUnknownFormatBytes {
+		return nil, fmt.Errorf("zeek-log %s: format not recognised (no \"#\" TSV header or \"{\" JSON object at the start) "+
+			"and the file is larger than %d MB, so it is not buffered for a trial parse", what, maxUnknownFormatBytes>>20)
+	}
+	return all, nil
 }

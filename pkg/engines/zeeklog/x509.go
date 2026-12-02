@@ -69,7 +69,7 @@ func parseX509Log(ctx context.Context, r io.Reader) ([]X509Record, error) {
 	case formatJSON:
 		return parseX509JSON(ctx, io.MultiReader(bytes.NewReader(peeked), r))
 	case formatUnknown:
-		all, readErr := io.ReadAll(io.MultiReader(bytes.NewReader(peeked), r))
+		all, readErr := readUnknownFormat(peeked, r, "x509.log")
 		if readErr != nil {
 			return nil, readErr
 		}
