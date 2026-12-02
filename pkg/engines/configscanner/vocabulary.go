@@ -299,6 +299,10 @@ var (
 	familyDSA   = keyFamily{"DSA", "signature"}
 	familyDH    = keyFamily{"DH", "key-exchange"}
 	familyAES   = keyFamily{"AES", "symmetric"}
+	familyHMAC  = keyFamily{"HMAC", "mac"}
+	// familyEdDSA keys have a fixed size; a size next to one is never a
+	// key size of it (and never of anything else).
+	familyEdDSA = keyFamily{"EdDSA", "signature"}
 )
 
 // plausible reports whether bits is a key size the family can have. It keeps
@@ -310,6 +314,10 @@ func (f keyFamily) plausible(bits int) bool {
 		return bits == 128 || bits == 192 || bits == 256
 	case familyECDSA, familyECDH:
 		return bits >= 160 && bits <= 521
+	case familyHMAC:
+		return bits >= 64 && bits <= 8192
+	case familyEdDSA:
+		return false
 	default: // RSA, DSA, DH
 		return bits >= 512 && bits <= 16384
 	}
@@ -330,6 +338,8 @@ func familyFromKeySegment(seg string) (keyFamily, bool) {
 		return familyDH, true
 	case "aes":
 		return familyAES, true
+	case "hmac":
+		return familyHMAC, true
 	}
 	return keyFamily{}, false
 }
@@ -343,7 +353,13 @@ func familyFromSiblingValue(value string) (keyFamily, bool) {
 	for end < len(v) && isAlphaNumeric(v[end]) {
 		end++
 	}
-	switch v[:end] {
+	word := v[:end]
+	if strings.HasPrefix(word, "hmac") { // HmacSHA256, hmac-sha256
+		return familyHMAC, true
+	}
+	switch word {
+	case "ed25519", "ed448", "eddsa":
+		return familyEdDSA, true
 	case "rsa", "rsassa", "rsaes":
 		return familyRSA, true
 	case "ec", "ecc", "ecdsa":
@@ -377,8 +393,9 @@ func keyParent(key string) string {
 }
 
 // siblingFamily looks for a key-type / algorithm key in the same block as
-// the key-size pair kvPairs[idx] and returns the family it names.
-func siblingFamily(kvPairs []KeyValue, idx int, bits int) (keyFamily, bool) {
+// the key-size pair kvPairs[idx] and returns the first family it names that
+// accept allows.
+func siblingFamily(kvPairs []KeyValue, idx int, accept func(keyFamily) bool) (keyFamily, bool) {
 	parent := keyParent(kvPairs[idx].Key)
 	// Siblings are adjacent in every parser's output; a bounded window keeps
 	// this linear on files with many key-size keys.
@@ -398,7 +415,7 @@ func siblingFamily(kvPairs []KeyValue, idx int, bits int) (keyFamily, bool) {
 		if !siblingAlgorithmKeys[glueKey(strings.ToLower(last))] {
 			continue
 		}
-		if f, ok := familyFromSiblingValue(kvPairs[i].Value); ok && f.plausible(bits) {
+		if f, ok := familyFromSiblingValue(kvPairs[i].Value); ok && accept(f) {
 			return f, true
 		}
 	}
@@ -438,7 +455,7 @@ func keySizeFinding(filePath string, kvPairs []KeyValue, idx int, probe *keyProb
 			return emit(f, findings.ConfidenceMedium)
 		}
 	}
-	if f, ok := siblingFamily(kvPairs, idx, bits); ok {
+	if f, ok := siblingFamily(kvPairs, idx, func(f keyFamily) bool { return f.plausible(bits) }); ok {
 		return emit(f, findings.ConfidenceMedium)
 	}
 	switch {
@@ -907,6 +924,12 @@ func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFi
 
 			switch {
 			case rsaBitsKey:
+				// tls_private_key ignores rsa_bits unless algorithm = "RSA";
+				// next to ECDSA / ED25519 it is a leftover, not an RSA key.
+				nonRSA := func(f keyFamily) bool { return f != familyRSA }
+				if _, other := siblingFamily(kvPairs, idx, nonRSA); other {
+					break
+				}
 				if bits := parseIntValue(part); familyRSA.plausible(bits) {
 					emit(newConfigFinding(filePath, kv, findings.Algorithm{
 						Name: "RSA", Primitive: "asymmetric", KeySize: bits,

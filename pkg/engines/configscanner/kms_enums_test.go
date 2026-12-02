@@ -349,3 +349,47 @@ resource "tls_private_key" "ca" {
 		t.Errorf("want ML-DSA-65 from both GCP and AWS, got %v", algNames(fds))
 	}
 }
+
+// An HMAC key length is not an AES key: "jwt.hmac.key-length: 256" used to
+// fall through to the size-only guess and come out as AES-256.
+func TestKeySize_HMACIsNotAES(t *testing.T) {
+	for _, pairs := range [][]KeyValue{
+		{{Key: "jwt.hmac.key-length", Value: "256", Line: 1}},
+		{
+			{Key: "token.algorithm", Value: "HmacSHA256", Line: 1},
+			{Key: "token.key_size", Value: "256", Line: 2},
+		},
+	} {
+		fds := matchCryptoParams("x.yml", pairs)
+		if f := findAlg(fds, "AES"); f != nil {
+			t.Errorf("%v: reported as AES-%d", pairs, f.Algorithm.KeySize)
+		}
+		f := findAlg(fds, "HMAC")
+		if f == nil || f.Algorithm.KeySize != 256 || f.Algorithm.Primitive != "mac" {
+			t.Errorf("%v: want HMAC mac 256, got %v", pairs, fds)
+		}
+	}
+}
+
+// Terraform tls_private_key.rsa_bits only applies when algorithm = "RSA";
+// next to an ECDSA or ED25519 algorithm it is an ignored leftover and must
+// not produce a phantom RSA key.
+func TestRSABits_IgnoredForNonRSAAlgorithm(t *testing.T) {
+	for _, alg := range []string{"ECDSA", "ED25519"} {
+		fds := matchCryptoParams("main.tf", []KeyValue{
+			{Key: "resource.tls_private_key.k.algorithm", Value: alg, Line: 1},
+			{Key: "resource.tls_private_key.k.rsa_bits", Value: "4096", Line: 2},
+		})
+		if f := findAlg(fds, "RSA"); f != nil {
+			t.Errorf("algorithm=%s: phantom RSA-%d finding", alg, f.Algorithm.KeySize)
+		}
+	}
+	// algorithm = "RSA" (or no algorithm sibling) still reports the size.
+	fds := matchCryptoParams("main.tf", []KeyValue{
+		{Key: "resource.tls_private_key.k.algorithm", Value: "RSA", Line: 1},
+		{Key: "resource.tls_private_key.k.rsa_bits", Value: "4096", Line: 2},
+	})
+	if f := findAlg(fds, "RSA"); f == nil {
+		t.Errorf("algorithm=RSA: no RSA finding, got %v", algNames(fds))
+	}
+}
