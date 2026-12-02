@@ -138,14 +138,19 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 				results[idx] = hostResult{hostname: host, err: err}
 				return
 			}
-			recs, err := e.queryHost(ctx, host)
+			recs, complete, err := e.queryHost(ctx, host)
 			if err != nil {
 				results[idx] = hostResult{hostname: host, err: err}
 				return
 			}
-			if len(recs) == 0 {
+			switch {
+			case !complete:
+				// Cut short by rate limiting or cancellation: report what
+				// was found, but do not let a later scan reuse it as the
+				// host's full inventory.
+			case len(recs) == 0:
 				e.cache.putShort(host, recs)
-			} else {
+			default:
 				e.cache.put(host, recs)
 			}
 			results[idx] = hostResult{hostname: host, records: recs}
@@ -174,33 +179,34 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 
 // queryHost fetches CT entries for one hostname and returns cert records enriched
 // with algorithm metadata from the DER-encoded certificate when available.
-func (e *Engine) queryHost(ctx context.Context, hostname string) ([]certRecord, error) {
+// complete is false when rate limiting or cancellation stopped the DER
+// fetches early, so the records are not the host's full selection.
+func (e *Engine) queryHost(ctx context.Context, hostname string) (records []certRecord, complete bool, err error) {
 	entries, err := e.client.queryHostname(ctx, hostname)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(entries) == 0 {
-		return nil, nil
+		return nil, true, nil
 	}
 
 	// Fetch only the newest certificates, spread across issuers, to bound
 	// the DER fetches, each of which consumes a rate-limit token.
 	entries = selectEntries(entries, maxCertsToFetch)
 
-	var records []certRecord
 	for _, entry := range entries {
 		if ctx.Err() != nil {
-			break
+			return records, false, nil
 		}
 		// Rate-limit every DER fetch (separate from the outer host-level token).
 		if err := e.rl.Wait(ctx); err != nil {
-			break
+			return records, false, nil
 		}
 		der, fetchErr := e.client.fetchCertDER(ctx, entry.ID)
 		if errors.Is(fetchErr, errRateLimited) {
 			// Every further fetch would fail the same way.
 			fmt.Fprintf(os.Stderr, "WARNING: ct-lookup: %s: %v\n", hostname, fetchErr)
-			break
+			return records, false, nil
 		}
 		if fetchErr != nil {
 			fmt.Fprintf(os.Stderr, "WARNING: ct-lookup: DER fetch id=%d: %v\n", entry.ID, fetchErr)
@@ -215,7 +221,7 @@ func (e *Engine) queryHost(ctx context.Context, hostname string) ([]certRecord, 
 		rec.CertID = entry.ID
 		records = append(records, rec)
 	}
-	return records, nil
+	return records, true, nil
 }
 
 // certRecordToFindings converts a certRecord into findings: one for the
