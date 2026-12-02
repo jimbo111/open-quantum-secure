@@ -3,26 +3,63 @@ package engines
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os/exec"
 	"time"
 )
 
-// RunSubprocess executes binary with args under ctx, applying the two
-// mandatory subprocess-safety conventions so individual engines cannot
-// forget them:
+// MaxSubprocessStdout bounds how much child stdout RunSubprocess buffers.
+// Engines parse the whole buffer as one JSON document, so a runaway child
+// (or a pathological repository) would otherwise grow the scanner's memory
+// without limit. Exceeding it kills the child and fails the run with
+// ErrSubprocessOutputTooLarge. It is a variable so embedders and tests can
+// tune it; set it before any scan starts.
+var MaxSubprocessStdout int64 = 512 << 20
+
+// ErrSubprocessOutputTooLarge is returned (wrapped) by RunSubprocess when
+// the child wrote more than MaxSubprocessStdout bytes to stdout.
+var ErrSubprocessOutputTooLarge = errors.New("subprocess stdout exceeds limit")
+
+const (
+	// stderr is kept as the first stderrHeadBytes plus the last
+	// stderrTailBytes — 64 KB in total. The head carries the actual error
+	// (RedactStderr reports the first lines), the tail the final state; a
+	// child that logs every file it visits no longer accumulates megabytes.
+	stderrHeadBytes = 4 << 10
+	stderrTailBytes = 60 << 10
+)
+
+// RunSubprocess executes binary with args under ctx, applying the mandatory
+// subprocess-safety conventions so individual engines cannot forget them:
+//   - the child runs in its own process group and cancellation kills the
+//     whole group (Unix), so helpers it spawned do not outlive the scan;
 //   - cmd.WaitDelay = 2s bounds ctx-cancel cleanup (a grand-child holding
-//     the pipe open would otherwise block cmd.Wait() past SIGKILL).
-//   - stderr is captured and returned already passed through RedactStderr,
-//     safe to embed in error messages.
+//     the pipe open would otherwise block cmd.Wait() past SIGKILL);
+//   - stdout is capped at MaxSubprocessStdout and stderr at 64 KB;
+//   - stderr is returned already passed through RedactStderr, safe to embed
+//     in error messages.
+//
 // Exit-code policy, empty-output policy, and error wording stay with the
 // caller: stdout bytes and the raw run error are returned untouched.
 func RunSubprocess(ctx context.Context, binary string, args ...string) ([]byte, string, error) {
-	var stderrBuf bytes.Buffer
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	stderrBuf := &headTailBuffer{head: stderrHeadBytes, tail: stderrTailBytes}
+	stdoutBuf := &limitedBuffer{limit: MaxSubprocessStdout, onExceed: cancel}
+
 	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Stderr = &stderrBuf
+	cmd.Stdout = stdoutBuf
+	cmd.Stderr = stderrBuf
 	cmd.WaitDelay = 2 * time.Second
-	stdout, runErr := cmd.Output()
-	return stdout, RedactStderr(stderrBuf.String()), runErr
+	configureProcessGroup(cmd)
+
+	runErr := cmd.Run()
+	if stdoutBuf.exceeded {
+		runErr = fmt.Errorf("%w (%d bytes)", ErrSubprocessOutputTooLarge, stdoutBuf.limit)
+	}
+	return stdoutBuf.buf.Bytes(), RedactStderr(stderrBuf.String()), runErr
 }
 
 // RunSubprocessNoStdout is RunSubprocess for engines that never read child
@@ -31,10 +68,77 @@ func RunSubprocess(ctx context.Context, binary string, args ...string) ([]byte, 
 // a grand-child inheriting the stdout pipe. Matches pre-runner behavior of
 // the cmd.Run() engines.
 func RunSubprocessNoStdout(ctx context.Context, binary string, args ...string) (redactedStderr string, runErr error) {
-	var stderrBuf bytes.Buffer
+	stderrBuf := &headTailBuffer{head: stderrHeadBytes, tail: stderrTailBytes}
 	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Stderr = &stderrBuf
+	cmd.Stderr = stderrBuf
 	cmd.WaitDelay = 2 * time.Second
+	configureProcessGroup(cmd)
 	runErr = cmd.Run()
 	return RedactStderr(stderrBuf.String()), runErr
+}
+
+// limitedBuffer accumulates writes up to limit bytes. The write that would
+// cross the limit is refused, onExceed is called once, and every later write
+// fails — which stops os/exec's copy loop.
+type limitedBuffer struct {
+	buf      bytes.Buffer
+	limit    int64
+	exceeded bool
+	onExceed func()
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.exceeded {
+		return 0, ErrSubprocessOutputTooLarge
+	}
+	if b.limit > 0 && int64(b.buf.Len())+int64(len(p)) > b.limit {
+		b.exceeded = true
+		if b.onExceed != nil {
+			b.onExceed()
+		}
+		return 0, ErrSubprocessOutputTooLarge
+	}
+	return b.buf.Write(p)
+}
+
+// headTailBuffer keeps the first head bytes and the last tail bytes written
+// to it and drops the middle. It never fails a write.
+type headTailBuffer struct {
+	head, tail int
+	first      []byte
+	last       []byte // ring-ordered: always the most recent <= tail bytes
+	dropped    int64
+}
+
+func (b *headTailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if room := b.head - len(b.first); room > 0 {
+		take := room
+		if take > len(p) {
+			take = len(p)
+		}
+		b.first = append(b.first, p[:take]...)
+		p = p[take:]
+	}
+	if len(p) == 0 {
+		return n, nil
+	}
+	if len(p) >= b.tail {
+		b.dropped += int64(len(b.last)) + int64(len(p)-b.tail)
+		b.last = append(b.last[:0], p[len(p)-b.tail:]...)
+		return n, nil
+	}
+	if over := len(b.last) + len(p) - b.tail; over > 0 {
+		b.dropped += int64(over)
+		b.last = append(b.last[:0], b.last[over:]...)
+	}
+	b.last = append(b.last, p...)
+	return n, nil
+}
+
+func (b *headTailBuffer) String() string {
+	if b.dropped == 0 {
+		return string(b.first) + string(b.last)
+	}
+	return fmt.Sprintf("%s\n…[%d bytes of stderr dropped]…\n%s", b.first, b.dropped, b.last)
 }
