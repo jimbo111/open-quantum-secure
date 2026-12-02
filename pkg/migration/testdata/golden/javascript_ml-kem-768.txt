@@ -1,0 +1,22 @@
+Language: javascript
+
+--- Before ---
+const { createECDH } = require('crypto');
+
+const ecdh = createECDH('prime256v1');
+ecdh.generateKeys();
+const sharedSecret = ecdh.computeSecret(peerPublicKey);
+
+--- After ---
+// Node.js 24.7+: node:crypto has native ML-KEM encapsulate()/decapsulate() (OpenSSL 3.5+).
+// Browsers or older Node: use @noble/post-quantum (npm install @noble/post-quantum).
+const { generateKeyPairSync, encapsulate, decapsulate } = require('node:crypto');
+
+const { publicKey, privateKey } = generateKeyPairSync('ml-kem-768');
+// Sender: encapsulate() returns the shared key and the ciphertext to transmit.
+const { sharedKey, ciphertext } = encapsulate(publicKey);
+// Recipient: recover the same shared key.
+const recovered = decapsulate(privateKey, ciphertext);
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via node:crypto (Node.js 24.7+). For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.

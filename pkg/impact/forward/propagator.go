@@ -6,6 +6,7 @@ package forward
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -37,10 +38,12 @@ func New(maxHops int) *Propagator {
 //  2. Detects size constraints via constraints.DetectFromPath.
 //  3. Detects protocol boundaries via protocols.DetectFromPath.
 //  4. For each PQC migration target of the algorithm:
-//     - Looks up source and target size profiles.
+//     - Looks up source and target size profiles. A missing source profile
+//     yields a zone with SizeRatio 0 and a warning rather than no zone.
 //     - Calculates the size ratio.
 //     - Runs the constraint solver to identify violations.
-//     - Checks protocol violations.
+//     - Checks every protocol constraint that applies to the target
+//     (certificate chain, ClientHello key share, SSH host key + signature).
 //     - Computes blast radius score and grade.
 //     - Builds an ImpactZone.
 //
@@ -112,20 +115,25 @@ func (p *Propagator) Analyze(
 			continue
 		}
 
-		srcProfile, srcOK := constraints.Lookup(f.Algorithm.Name)
+		srcProfile, srcOK := constraints.LookupSized(f.Algorithm.Name, f.Algorithm.KeySize, f.Algorithm.Curve)
 
 		for _, target := range targets {
 			tgtProfile, tgtOK := constraints.Lookup(target)
-			if !srcOK || !tgtOK {
+			if !tgtOK {
 				continue
 			}
 
-			// Compute size ratio using the dominant size field.
-			srcSize := dominantSize(srcProfile)
-			tgtSize := dominantSize(tgtProfile)
+			// A missing source profile must not hide the finding: the
+			// target's absolute sizes still decide which constraints and
+			// protocols break. Only the growth ratio is unknown.
+			var warnings []string
 			var ratio float64
-			if srcSize > 0 {
-				ratio = float64(tgtSize) / float64(srcSize)
+			if srcOK {
+				ratio = sizeRatio(srcProfile, tgtProfile)
+			} else {
+				warnings = append(warnings, fmt.Sprintf(
+					"no size profile for source algorithm %q: size ratio unknown (reported as 0); constraint and protocol checks use the %s sizes only",
+					f.Algorithm.Name, target))
 			}
 
 			// --- Constraint violations ---
@@ -139,24 +147,31 @@ func (p *Propagator) Analyze(
 			}
 
 			// --- Protocol violations ---
+			sizes := protocols.Sizes{
+				PublicKey:  tgtProfile.PublicKeyBytes,
+				Signature:  tgtProfile.SignatureBytes,
+				Ciphertext: tgtProfile.CiphertextBytes,
+			}
 			var violatedProtocols []impact.ProtocolViolation
 			for _, bh := range boundaryHits {
-				pc, ok := protocols.Lookup(bh.Protocol)
-				if !ok {
-					continue
-				}
-				raw := dominantSize(tgtProfile)
-			projected := constraints.CalculateEncodedSize(raw, protocolEncoding(pc.Name))
-				if projected > pc.MaxBytes {
-					violatedProtocols = append(violatedProtocols, impact.ProtocolViolation{
-						Protocol:       pc.Name,
-						MaxBytes:       pc.MaxBytes,
-						ProjectedBytes: projected,
-						Overflow:       projected - pc.MaxBytes,
-						HardLimit:      pc.HardLimit,
-						File:           bh.File,
-						Line:           bh.Line,
-					})
+				for _, pc := range protocols.Checks(bh.Protocol) {
+					raw, applies := pc.Project(sizes)
+					if !applies {
+						continue
+					}
+					projected := constraints.CalculateEncodedSize(raw, protocolEncoding(pc.Name))
+					if projected > pc.MaxBytes {
+						violatedProtocols = append(violatedProtocols, impact.ProtocolViolation{
+							Protocol:       pc.Name,
+							MaxBytes:       pc.MaxBytes,
+							ProjectedBytes: projected,
+							Overflow:       projected - pc.MaxBytes,
+							HardLimit:      pc.HardLimit,
+							Artifact:       string(pc.Artifact),
+							File:           bh.File,
+							Line:           bh.Line,
+						})
+					}
 				}
 			}
 
@@ -179,6 +194,7 @@ func (p *Propagator) Analyze(
 				BrokenConstraints: brokenConstraints,
 				ViolatedProtocols: violatedProtocols,
 				ForwardPath:       edges,
+				Warnings:          warnings,
 			}
 			result.ImpactZones = append(result.ImpactZones, zone)
 		}
@@ -187,16 +203,21 @@ func (p *Propagator) Analyze(
 	return result, nil
 }
 
-// dominantSize returns the most significant size field for blast radius
-// calculations, using the same priority as the constraint solver.
-func dominantSize(p constraints.AlgorithmSizeProfile) int {
-	if p.SignatureBytes > 0 {
-		return p.SignatureBytes
+// sizeRatio returns how much the migration grows the artifact an
+// application handles, comparing like with like: signature against signature
+// when both algorithms sign, otherwise the largest artifact of each (a
+// 32-byte X25519 share against a 1184-byte ML-KEM-768 encapsulation key, an
+// RSA-OAEP ciphertext against an ML-KEM ciphertext or key, a SHA-1 digest
+// against a SHA-256 digest). Returns 0 when the source has no size.
+func sizeRatio(src, tgt constraints.AlgorithmSizeProfile) float64 {
+	if src.SignatureBytes > 0 && tgt.SignatureBytes > 0 {
+		return float64(tgt.SignatureBytes) / float64(src.SignatureBytes)
 	}
-	if p.CiphertextBytes > 0 {
-		return p.CiphertextBytes
+	srcSize := constraints.LargestArtifact(src)
+	if srcSize <= 0 {
+		return 0
 	}
-	return p.PublicKeyBytes
+	return float64(constraints.LargestArtifact(tgt)) / float64(srcSize)
 }
 
 // consumerFromMessage heuristically maps a FlowStep message to a ConsumerType.

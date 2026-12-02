@@ -1,0 +1,20 @@
+Language: javascript
+
+--- Before ---
+const { createSign } = require('crypto');
+
+const sign = createSign('RSA-SHA256');
+sign.update(message);
+const signature = sign.sign(privateKey);
+
+--- After ---
+// Node.js 24.7+: node:crypto has native ML-DSA sign()/verify() (OpenSSL 3.5+).
+// Browsers or older Node: use @noble/post-quantum (npm install @noble/post-quantum).
+const { generateKeyPairSync, sign, verify } = require('node:crypto');
+
+const { publicKey, privateKey } = generateKeyPairSync('ml-dsa-65');
+const signature = sign(null, message, privateKey);
+const isValid = verify(null, message, publicKey, signature);
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via node:crypto (Node.js 24.7+).

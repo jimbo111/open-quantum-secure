@@ -1,0 +1,26 @@
+Language: kotlin
+
+--- Before ---
+// Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+// SLH-DSA is not in the JDK (as of JDK 25); use Bouncy Castle 1.79+ (bcprov-jdk18on).
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.jcajce.spec.SLHDSAParameterSpec
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Security
+import java.security.Signature
+
+Security.addProvider(BouncyCastleProvider())
+val kpg = KeyPairGenerator.getInstance("SLH-DSA", "BC")
+kpg.initialize(SLHDSAParameterSpec.slh_dsa_sha2_128f)
+val kp = kpg.generateKeyPair()
+
+val signer = Signature.getInstance("SLH-DSA", "BC")
+signer.initSign(kp.getPrivate())
+signer.update(message)
+val signature = signer.sign()
+
+--- Explanation ---
+Replace SPHINCS+ signing with SLH-DSA-SHA2-128f (FIPS 205) via Bouncy Castle's standard "BC" provider.

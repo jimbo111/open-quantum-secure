@@ -1,0 +1,19 @@
+Language: config
+
+--- Before ---
+resource "aws_lb_listener" "https" {
+  protocol   = "HTTPS"
+  ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06" # classical key exchange only
+}
+
+--- After ---
+resource "aws_lb_listener" "https" {
+  protocol = "HTTPS"
+  # Select a post-quantum TLS security policy (hybrid ML-KEM key exchange). Policy names
+  # are versioned; list the ones your region offers and pick the newest "PQ" policy:
+  #   aws elbv2 describe-ssl-policies --query "SslPolicies[].Name" --output text | tr '\t' '\n' | grep -i pq
+  ssl_policy = var.pq_tls_security_policy
+}
+
+--- Explanation ---
+Switch the load-balancer listener to a post-quantum TLS security policy so it negotiates hybrid ML-KEM key exchange (X25519MLKEM768, FIPS 203); other clouds expose the same choice as a TLS/SSL policy setting.

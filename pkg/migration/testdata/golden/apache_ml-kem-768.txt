@@ -1,0 +1,12 @@
+Language: config
+
+--- Before ---
+# Apache TLS key-exchange groups (classical only)
+SSLOpenSSLConfCmd Curves prime256v1:secp384r1
+
+--- After ---
+# Apache TLS key-exchange groups — add the PQC hybrid group first (OpenSSL 3.5+)
+SSLOpenSSLConfCmd Curves X25519MLKEM768:prime256v1:secp384r1
+
+--- Explanation ---
+Add X25519MLKEM768 to the Apache TLS key-exchange group list to enable PQC hybrid key exchange (FIPS 203).

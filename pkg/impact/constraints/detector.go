@@ -3,6 +3,7 @@ package constraints
 import (
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 	"github.com/jimbo111/open-quantum-secure/pkg/impact"
@@ -40,6 +41,23 @@ var patterns = []constraintPattern{
 	},
 }
 
+// artifactFromMessage guesses which artifact a constrained location holds
+// from identifier fragments in the flow-step text ("sigBuf", "pub_key
+// VARCHAR(512)", "ciphertext"). It returns "" when nothing identifies it.
+func artifactFromMessage(msg string) string {
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "sig"):
+		return impact.ArtifactSignature
+	case strings.Contains(lower, "ciphertext"), strings.Contains(lower, "encaps"):
+		return impact.ArtifactCiphertext
+	case strings.Contains(lower, "pub"):
+		return impact.ArtifactPublicKey
+	default:
+		return ""
+	}
+}
+
 // DetectFromPath scans FlowStep messages for size-constraint patterns and
 // returns a ConstraintHit for every match found. EffectiveMax is set equal to
 // MaxBytes (encoding adjustment is deferred to the solver layer).
@@ -64,6 +82,7 @@ func DetectFromPath(path []findings.FlowStep) []impact.ConstraintHit {
 					File:         step.File,
 					Line:         step.Line,
 					MaxBytes:     n,
+					Artifact:     artifactFromMessage(step.Message),
 					EffectiveMax: n,
 				})
 			}

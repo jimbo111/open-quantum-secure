@@ -30,13 +30,25 @@ type ForwardEdge struct {
 	ProjectedBytes int          `json:"projectedBytes"`
 }
 
+// Artifact kinds a size constraint can hold. An empty kind means the detector
+// could not tell which artifact the buffer or column stores.
+const (
+	ArtifactSignature  = "signature"
+	ArtifactPublicKey  = "public-key"
+	ArtifactCiphertext = "ciphertext"
+)
+
 // ConstraintHit records a detected size constraint along the forward path.
 type ConstraintHit struct {
-	Type         string `json:"type"`
-	File         string `json:"file"`
-	Line         int    `json:"line"`
-	MaxBytes     int    `json:"maxBytes"`
-	Encoding     string `json:"encoding,omitempty"`
+	Type     string `json:"type"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	MaxBytes int    `json:"maxBytes"`
+	Encoding string `json:"encoding,omitempty"`
+	// Artifact names what the constrained location holds (ArtifactSignature,
+	// ArtifactPublicKey, ArtifactCiphertext). Empty when unknown, in which
+	// case the solver assumes the largest artifact of the algorithm.
+	Artifact     string `json:"artifact,omitempty"`
 	EffectiveMax int    `json:"effectiveMax"`
 }
 
@@ -55,8 +67,12 @@ type ProtocolViolation struct {
 	ProjectedBytes int    `json:"projectedBytes"`
 	Overflow       int    `json:"overflow"`
 	HardLimit      bool   `json:"hardLimit"`
-	File           string `json:"file"`
-	Line           int    `json:"line"`
+	// Artifact names what was measured against the limit, e.g.
+	// "certificate-chain" or "client-hello-key-share". Empty means the
+	// largest single artifact of the target algorithm.
+	Artifact string `json:"artifact,omitempty"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
 }
 
 // BoundaryHit records where a crypto value crosses a protocol boundary.
@@ -78,11 +94,14 @@ type ImpactZone struct {
 	BrokenConstraints []ConstraintViolation `json:"brokenConstraints,omitempty"`
 	ViolatedProtocols []ProtocolViolation   `json:"violatedProtocols,omitempty"`
 	ForwardPath       []ForwardEdge         `json:"forwardPath,omitempty"`
+	// Warnings explains gaps in the analysis of this zone, such as a source
+	// algorithm with no known size profile (SizeRatio is then 0).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Result aggregates all impact graph outputs for a single scan.
 type Result struct {
-	ForwardEdges []ForwardEdge `json:"forwardEdges,omitempty"`
+	ForwardEdges []ForwardEdge   `json:"forwardEdges,omitempty"`
 	Constraints  []ConstraintHit `json:"constraints,omitempty"`
 	Boundaries   []BoundaryHit   `json:"boundaries,omitempty"`
 	ImpactZones  []ImpactZone    `json:"impactZones,omitempty"`

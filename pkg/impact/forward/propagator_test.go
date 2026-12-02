@@ -367,3 +367,185 @@ func TestAnalyze_ProtocolViolation_WithEncodingOverhead(t *testing.T) {
 		t.Error("expected JWT protocol violation for ML-DSA-65 with base64 encoding overhead")
 	}
 }
+
+func kexFinding(name string, keySize int, steps []findings.FlowStep) findings.UnifiedFinding {
+	return findings.UnifiedFinding{
+		Location:     findings.Location{File: "kex.go", Line: 3},
+		Algorithm:    &findings.Algorithm{Name: name, Primitive: "key-agree", KeySize: keySize},
+		SourceEngine: "mock",
+		DataFlowPath: steps,
+	}
+}
+
+func zoneTo(r *impact.Result, target string) *impact.ImpactZone {
+	for i := range r.ImpactZones {
+		if r.ImpactZones[i].ToAlgorithm == target {
+			return &r.ImpactZones[i]
+		}
+	}
+	return nil
+}
+
+// Key-exchange findings are the harvest-now-decrypt-later exposure. They used
+// to vanish from the impact graph because X25519, DH and ECDHE had no size
+// profile.
+func TestAnalyze_ZonesForKeyExchangeFindings(t *testing.T) {
+	steps := []findings.FlowStep{{File: "net.go", Line: 9, Message: "conn := tls.Dial(addr)"}}
+	for _, name := range []string{"X25519", "DH", "ECDHE", "Diffie-Hellman", "FFDH", "X448", "RSA-OAEP"} {
+		t.Run(name, func(t *testing.T) {
+			ff := []findings.UnifiedFinding{kexFinding(name, 0, steps)}
+			result, err := New(10).Analyze(context.Background(), ff, impact.ImpactOpts{})
+			if err != nil {
+				t.Fatalf("Analyze() error: %v", err)
+			}
+			if len(result.ImpactZones) == 0 {
+				t.Fatalf("no ImpactZone for %s finding", name)
+			}
+			for _, z := range result.ImpactZones {
+				if z.SizeRatio <= 1 {
+					t.Errorf("%s → %s SizeRatio = %v, want > 1", name, z.ToAlgorithm, z.SizeRatio)
+				}
+				if len(z.Warnings) != 0 {
+					t.Errorf("%s → %s unexpected warnings: %v", name, z.ToAlgorithm, z.Warnings)
+				}
+			}
+		})
+	}
+}
+
+func TestAnalyze_X25519SizeRatioIsKeyShareGrowth(t *testing.T) {
+	ff := []findings.UnifiedFinding{kexFinding("X25519", 0, []findings.FlowStep{{File: "a.go", Line: 1}})}
+	result, _ := New(10).Analyze(context.Background(), ff, impact.ImpactOpts{})
+	z := zoneTo(result, "ML-KEM-768")
+	if z == nil {
+		t.Fatal("no X25519 → ML-KEM-768 zone")
+	}
+	if want := 1184.0 / 32.0; z.SizeRatio != want {
+		t.Errorf("SizeRatio = %v, want %v (ML-KEM-768 encapsulation key / X25519 share)", z.SizeRatio, want)
+	}
+}
+
+// The ClientHello key share of an ML-KEM migration no longer fits one packet:
+// a soft TLS violation on a tls.Dial boundary.
+func TestAnalyze_TLSClientHelloSoftViolation(t *testing.T) {
+	steps := []findings.FlowStep{{File: "net.go", Line: 9, Message: "conn := tls.Dial(addr)"}}
+	ff := []findings.UnifiedFinding{kexFinding("X25519", 0, steps)}
+	result, _ := New(10).Analyze(context.Background(), ff, impact.ImpactOpts{})
+	z := zoneTo(result, "ML-KEM-768")
+	if z == nil {
+		t.Fatal("no X25519 → ML-KEM-768 zone")
+	}
+	if len(z.ViolatedProtocols) != 1 {
+		t.Fatalf("ViolatedProtocols = %+v, want exactly the ClientHello check", z.ViolatedProtocols)
+	}
+	v := z.ViolatedProtocols[0]
+	if v.Protocol != "TLS" || v.Artifact != "client-hello-key-share" || v.HardLimit {
+		t.Errorf("violation = %+v, want soft TLS client-hello-key-share", v)
+	}
+}
+
+// RSA-4096 migrates to ML-DSA-87 among its targets; a 2-certificate ML-DSA-87
+// chain exceeds initcwnd (soft), while ML-DSA-65 stays within it.
+func TestAnalyze_TLSCertChainSoftViolation(t *testing.T) {
+	steps := []findings.FlowStep{{File: "srv.go", Line: 4, Message: "cfg := &tls.Config{Certificates: certs}"}}
+	ff := []findings.UnifiedFinding{rsaFinding("crypto.go", 5, steps)}
+	result, _ := New(10).Analyze(context.Background(), ff, impact.ImpactOpts{})
+
+	z87 := zoneTo(result, "ML-DSA-87")
+	if z87 == nil {
+		t.Fatal("no ML-DSA-87 zone")
+	}
+	if len(z87.ViolatedProtocols) != 1 {
+		t.Fatalf("ML-DSA-87 ViolatedProtocols = %+v, want one", z87.ViolatedProtocols)
+	}
+	v := z87.ViolatedProtocols[0]
+	if v.Protocol != "TLS" || v.Artifact != "certificate-chain" || v.HardLimit {
+		t.Errorf("violation = %+v, want soft TLS certificate-chain", v)
+	}
+	if want := 2 * (2592 + 4627 + 500); v.ProjectedBytes != want {
+		t.Errorf("ProjectedBytes = %d, want %d", v.ProjectedBytes, want)
+	}
+
+	z65 := zoneTo(result, "ML-DSA-65")
+	if z65 == nil {
+		t.Fatal("no ML-DSA-65 zone")
+	}
+	if len(z65.ViolatedProtocols) != 0 {
+		t.Errorf("ML-DSA-65 ViolatedProtocols = %+v, want none", z65.ViolatedProtocols)
+	}
+}
+
+func TestAnalyze_DTLSViolationIsSoft(t *testing.T) {
+	steps := []findings.FlowStep{{File: "d.go", Line: 4, Message: "dtls.Dial(addr, cfg)"}}
+	ff := []findings.UnifiedFinding{rsaFinding("crypto.go", 5, steps)}
+	result, _ := New(10).Analyze(context.Background(), ff, impact.ImpactOpts{})
+	z := zoneTo(result, "ML-DSA-65")
+	if z == nil || len(z.ViolatedProtocols) == 0 {
+		t.Fatalf("expected a DTLS violation for ML-DSA-65, got %+v", z)
+	}
+	for _, v := range z.ViolatedProtocols {
+		if v.HardLimit {
+			t.Errorf("DTLS violation %+v is hard; DTLS fragments handshake messages", v)
+		}
+	}
+}
+
+// A source algorithm with a migration path but no size profile still gets a
+// zone: ratio 0 plus a warning, with target-driven violations intact.
+func TestAnalyze_MissingSourceProfileEmitsZoneWithWarning(t *testing.T) {
+	steps := []findings.FlowStep{{File: "auth.go", Line: 10, Message: "jwt.Sign(token, key)"}}
+	ff := []findings.UnifiedFinding{{
+		Location:     findings.Location{File: "k.go", Line: 1},
+		Algorithm:    &findings.Algorithm{Name: "KCDSA-1024", Primitive: "signature"},
+		SourceEngine: "mock",
+		DataFlowPath: steps,
+	}}
+	// KCDSA-1024 has migration targets (KCDSA prefix) but no size profile.
+	result, err := New(10).Analyze(context.Background(), ff, impact.ImpactOpts{})
+	if err != nil {
+		t.Fatalf("Analyze() error: %v", err)
+	}
+	z := zoneTo(result, "ML-DSA-65")
+	if z == nil {
+		t.Fatalf("no zone emitted for a source without a size profile: %+v", result.ImpactZones)
+	}
+	if z.SizeRatio != 0 {
+		t.Errorf("SizeRatio = %v, want 0", z.SizeRatio)
+	}
+	if len(z.Warnings) == 0 {
+		t.Error("expected a warning about the missing source profile")
+	}
+	if len(z.ViolatedProtocols) == 0 {
+		t.Error("target-driven JWT violation should still be reported")
+	}
+}
+
+func TestAnalyze_UsesKeySizeAndCurveForSourceProfile(t *testing.T) {
+	steps := []findings.FlowStep{{File: "a.go", Line: 1}}
+	ff := []findings.UnifiedFinding{{
+		Location:     findings.Location{File: "k.go", Line: 1},
+		Algorithm:    &findings.Algorithm{Name: "RSA", Primitive: "signature", KeySize: 4096},
+		SourceEngine: "mock",
+		DataFlowPath: steps,
+	}}
+	result, _ := New(10).Analyze(context.Background(), ff, impact.ImpactOpts{})
+	z := zoneTo(result, "ML-DSA-65")
+	if z == nil {
+		t.Fatal("no zone")
+	}
+	if want := 3309.0 / 512.0; z.SizeRatio != want {
+		t.Errorf("SizeRatio = %v, want %v (RSA-4096 signature is 512 bytes)", z.SizeRatio, want)
+	}
+}
+
+// Already-migrated or already-strong algorithms produce no zone.
+func TestAnalyze_NoZoneForHybridOrAlreadyStrong(t *testing.T) {
+	steps := []findings.FlowStep{{File: "a.go", Line: 1}}
+	for _, name := range []string{"X25519MLKEM768", "AES-256-GCM", "AES-256"} {
+		ff := []findings.UnifiedFinding{kexFinding(name, 0, steps)}
+		result, _ := New(10).Analyze(context.Background(), ff, impact.ImpactOpts{})
+		if len(result.ImpactZones) != 0 {
+			t.Errorf("%s: ImpactZones = %+v, want none", name, result.ImpactZones)
+		}
+	}
+}

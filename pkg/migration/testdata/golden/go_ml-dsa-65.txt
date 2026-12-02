@@ -1,0 +1,33 @@
+Language: go
+
+--- Before ---
+import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+)
+
+priv, _ := rsa.GenerateKey(rand.Reader, 2048)
+sig, _ := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, digest)
+
+--- After ---
+// The Go standard library has no ML-DSA or SLH-DSA signing API yet; liboqs-go (cgo) provides them.
+import "github.com/open-quantum-safe/liboqs-go/oqs"
+
+signer := oqs.Signature{}
+defer signer.Clean()
+if err := signer.Init("ML-DSA-65", nil); err != nil {
+	return err
+}
+pub, err := signer.GenerateKeyPair()
+if err != nil {
+	return err
+}
+sig, err := signer.Sign(message)
+if err != nil {
+	return err
+}
+isValid, err := signer.Verify(message, sig, pub)
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via liboqs-go.

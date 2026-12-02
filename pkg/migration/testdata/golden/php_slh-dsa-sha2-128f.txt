@@ -1,0 +1,16 @@
+Language: php
+
+--- Before ---
+// Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+// PHP's openssl extension has no SLH-DSA-SHA2-128f key type (openssl_pkey_new only knows
+// RSA/DSA/DH/EC and the Curve25519/448 types). Until it does, drive OpenSSL 3.5+ directly
+// or terminate signatures in a service written against a PQC-capable library.
+$key = '/etc/app/keys/slh-dsa-sha2-128f.key';
+exec('openssl genpkey -algorithm SLH-DSA-SHA2-128f -out ' . escapeshellarg($key));
+exec('openssl pkeyutl -sign -inkey ' . escapeshellarg($key)
+    . ' -in ' . escapeshellarg($messageFile) . ' -out ' . escapeshellarg($signatureFile));
+
+--- Explanation ---
+Replace SPHINCS+ signing with SLH-DSA-SHA2-128f (FIPS 205) via the OpenSSL 3.5+ command line (PHP's openssl extension has no PQC key types).

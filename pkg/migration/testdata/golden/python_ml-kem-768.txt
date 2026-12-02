@@ -1,0 +1,21 @@
+Language: python
+
+--- Before ---
+from cryptography.hazmat.primitives.asymmetric import ec
+
+private_key = ec.generate_private_key(ec.SECP256R1())
+shared_key = private_key.exchange(ec.ECDH(), peer_public_key)
+
+--- After ---
+# pip install "cryptography>=48"  (ML-KEM is built in; OpenSSL 3.5+ wheels)
+# API reference: cryptography.hazmat.primitives.asymmetric.mlkem
+# Other parameter sets: liboqs-python (oqs.KeyEncapsulation).
+from cryptography.hazmat.primitives.asymmetric import mlkem
+
+private_key = mlkem.MLKEM768PrivateKey.generate()
+public_key = private_key.public_key()
+shared_secret, ciphertext = public_key.encapsulate()
+recovered = private_key.decapsulate(ciphertext)
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via pyca/cryptography 48+ (liboqs-python as fallback). For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.

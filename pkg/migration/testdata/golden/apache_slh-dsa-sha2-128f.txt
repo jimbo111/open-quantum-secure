@@ -1,0 +1,22 @@
+Language: config
+
+--- Before ---
+# Apache TLS certificate (classical only)
+SSLCertificateFile    /etc/ssl/certs/server-rsa.crt
+SSLCertificateKeyFile /etc/ssl/private/server-rsa.key
+
+--- After ---
+# Keep the classical certificate for clients without SLH-DSA-SHA2-128f support.
+SSLCertificateFile    /etc/ssl/certs/server-rsa.crt
+SSLCertificateKeyFile /etc/ssl/private/server-rsa.key
+# Add a second SLH-DSA-SHA2-128f certificate; mod_ssl offers the one each client can verify.
+SSLCertificateFile    /etc/ssl/certs/server-slhdsa.crt
+SSLCertificateKeyFile /etc/ssl/private/server-slhdsa.key
+# Generate the key and a self-signed certificate (OpenSSL 3.5+):
+#   openssl genpkey -algorithm SLH-DSA-SHA2-128f -out server-slhdsa.key
+#   openssl req -new -x509 -key server-slhdsa.key -out server-slhdsa.crt -days 365 -subj "/CN=service.internal"
+# SLH-DSA-SHA2-128f certificates are for private PKI and internal mTLS until public CAs and
+# mainstream clients support them; clients without support keep using the classical certificate.
+
+--- Explanation ---
+Keep the existing RSA/ECDSA certificate and add a second SLH-DSA-SHA2-128f (FIPS 205) certificate next to it (dual-certificate deployment); use it for private PKI and internal mTLS until clients support it.

@@ -148,19 +148,21 @@ func TestProtocols_KnownProtocolsPresent(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Protocol registry: TLS max 16384 bytes (hard limit)
+// Protocol registry: TLS certificate chain vs initcwnd (soft limit).
+// The former 16384-byte "record max" hard limit could never fire for a single
+// signature and did not model what PQC actually stresses in a handshake.
 // ---------------------------------------------------------------------------
 
-func TestProtocols_TLS_HardLimit16384(t *testing.T) {
+func TestProtocols_TLS_SoftInitCwndLimit(t *testing.T) {
 	p, ok := protocols.Lookup("TLS")
 	if !ok {
 		t.Fatal("TLS not found in protocol registry")
 	}
-	if p.MaxBytes != 16384 {
-		t.Errorf("TLS MaxBytes = %d; want 16384", p.MaxBytes)
+	if p.MaxBytes != protocols.InitCwndBytes {
+		t.Errorf("TLS MaxBytes = %d; want %d", p.MaxBytes, protocols.InitCwndBytes)
 	}
-	if !p.HardLimit {
-		t.Error("TLS constraint must be a hard limit")
+	if p.HardLimit {
+		t.Error("TLS certificate-chain constraint must be a soft limit")
 	}
 }
 

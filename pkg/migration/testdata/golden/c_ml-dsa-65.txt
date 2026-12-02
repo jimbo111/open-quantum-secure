@@ -1,0 +1,19 @@
+Language: c
+
+--- Before ---
+EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+EVP_PKEY_keygen_init(ctx);
+EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, 2048);
+EVP_PKEY *pkey = NULL;
+EVP_PKEY_keygen(ctx, &pkey);
+
+--- After ---
+/* OpenSSL 3.5+: ML-DSA and SLH-DSA are available natively. */
+/* For OpenSSL < 3.5, load oqs-provider: OSSL_PROVIDER_load(NULL, "oqsprovider") */
+EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-DSA-65", NULL);
+EVP_PKEY_keygen_init(ctx);
+EVP_PKEY *pkey = NULL;
+EVP_PKEY_keygen(ctx, &pkey);
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via OpenSSL 3.5+ or oqs-provider.

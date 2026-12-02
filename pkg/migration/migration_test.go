@@ -83,7 +83,7 @@ func TestGenerateSnippet(t *testing.T) {
 			targetAlg:    "ML-DSA-65",
 			wantNil:      false,
 			wantLang:     "swift",
-			wantBefore:   "Curve25519.Signing",
+			wantBefore:   "SecKeyCreateRandomKey", // CryptoKit has no RSA; Before shows the Security framework
 			wantAfter:    "ML-DSA-65",
 		},
 		// 7. Unknown / unrecognised algorithm + no primitive hint → nil
@@ -134,7 +134,7 @@ func TestGenerateSnippet(t *testing.T) {
 			primitive:    "signature",
 			targetAlg:    "ML-DSA-65",
 			wantLang:     "c",
-			wantBefore:   "EVP_PKEY_RSA",
+			wantBefore:   "EVP_PKEY_EC", // Before is algorithm-aware: ECDSA shows EC keygen, not RSA
 			wantAfter:    "EVP_PKEY_CTX_new_from_name",
 		},
 		// 12. CPP file + X25519 → C++ snippet
@@ -145,7 +145,7 @@ func TestGenerateSnippet(t *testing.T) {
 			primitive:    "key-exchange",
 			targetAlg:    "ML-KEM-768",
 			wantLang:     "cpp",
-			wantBefore:   "EVP_PKEY_EC",
+			wantBefore:   "EVP_PKEY_X25519", // Before is algorithm-aware: X25519, not a NIST curve
 			wantAfter:    "EVP_PKEY_CTX_new_from_name",
 		},
 		// 13. CS file + RSA → C# snippet
@@ -246,7 +246,21 @@ func TestLangFromExt(t *testing.T) {
 		// swift
 		{".swift", "swift"},
 		// unknown
-		{".kt", ""},
+		{".kt", "kotlin"},
+		{".kts", "kotlin"},
+		{".scala", "scala"},
+		{".mjs", "javascript"},
+		{".cjs", "javascript"},
+		{".mts", "typescript"},
+		{".cts", "typescript"},
+		{".c++", "cpp"},
+		{".hh", "cpp"},
+		{".hxx", "cpp"},
+		{".inl", "cpp"},
+		{".php", "php"},
+		{".rb", "ruby"},
+		{".tf", "config"},
+		{".lua", ""},
 		{"", ""},
 	}
 
@@ -828,17 +842,17 @@ func TestExtractBaseAlg(t *testing.T) {
 	}{
 		// Hyphen followed immediately by a digit — first loop fires.
 		{"RSA-2048", "RSA"},
-		{"AES-256-GCM", "AES"},   // first hyphen+digit wins; "GCM" is never reached
-		{"SHA-256", "SHA"},        // hyphen at 3, next char '2' (digit)
-		{"ML-DSA-44", "ML-DSA"},   // hyphen at 2 is before 'D' (not digit); hyphen at 6 before '4' (digit) → "ML-DSA"
-		{"3DES", "3DES"},          // no hyphen at all
-		{"RSA", "RSA"},            // no hyphen at all
+		{"AES-256-GCM", "AES"},  // first hyphen+digit wins; "GCM" is never reached
+		{"SHA-256", "SHA"},      // hyphen at 3, next char '2' (digit)
+		{"ML-DSA-44", "ML-DSA"}, // hyphen at 2 is before 'D' (not digit); hyphen at 6 before '4' (digit) → "ML-DSA"
+		{"3DES", "3DES"},        // no hyphen at all
+		{"RSA", "RSA"},          // no hyphen at all
 		// Hyphen followed by P+digit — second loop fires.
 		{"ECDSA-P256", "ECDSA"},
 		{"ECDSA-P256-SHA256", "ECDSA"}, // first loop finds no hyphen+digit in "ECDSA-P256"; second loop finds "-P2" → "ECDSA"
 		// No hyphen-digit boundary of either kind.
-		{"X25519", "X25519"},      // '2' is part of the name with no preceding hyphen
-		{"Ed25519", "Ed25519"},    // same: no hyphen before any digit
+		{"X25519", "X25519"},   // '2' is part of the name with no preceding hyphen
+		{"Ed25519", "Ed25519"}, // same: no hyphen before any digit
 		// Empty input must not panic and returns itself.
 		{"", ""},
 	}
