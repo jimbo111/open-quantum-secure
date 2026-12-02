@@ -371,3 +371,50 @@ func TestMLVariantLevel_SeparatorVariants(t *testing.T) {
 		t.Error("cnsa-2.0: MLKEM_512 should get cnsa2-ml-kem-key-size")
 	}
 }
+
+// TestCrossFramework_SessionGroupDoesNotMaskCipher: the TLS probe stamps the
+// negotiated group (e.g. X25519MLKEM768) on every finding of a connection —
+// cipher components, certificate key and signature included. isHybridKEM read
+// that field for any finding, so under CNSA 2.0 and ASD ISM an AES-128-GCM or
+// SHA-256 cipher component took the hybrid-KEM branch, matched no ML-KEM
+// level in its own name and was skipped: the AES-256 / SHA-384 checks never
+// ran for the most common PQC-enabled TLS session.
+func TestCrossFramework_SessionGroupDoesNotMaskCipher(t *testing.T) {
+	for _, group := range []string{"X25519MLKEM768", "SecP384r1MLKEM1024"} {
+		mk := func(name, prim string, ks int) findings.UnifiedFinding {
+			return findings.UnifiedFinding{
+				Algorithm:           &findings.Algorithm{Name: name, Primitive: prim, KeySize: ks},
+				QuantumRisk:         findings.QRResistant,
+				NegotiatedGroupName: group,
+			}
+		}
+		ff := []findings.UnifiedFinding{
+			mk("AES-128-GCM", "ae", 128),
+			mk("SHA-256", "hash", 256),
+		}
+		cnsa := cnsa20Framework{}.Evaluate(ff)
+		if !xfHasRule(cnsa, "cnsa2-symmetric-key-size") || !xfHasRule(cnsa, "cnsa2-hash-output-size") {
+			t.Errorf("cnsa-2.0 with session group %s: AES-128/SHA-256 must still be checked, got %s", group, xfRules(cnsa))
+		}
+		if xfHasRule(cnsa, "cnsa2-hybrid-sub-1024") {
+			t.Errorf("cnsa-2.0 with session group %s: cipher components are not hybrid KEMs, got %s", group, xfRules(cnsa))
+		}
+		asd := asdISMFramework{}.Evaluate(ff)
+		if !xfHasRule(asd, "asd-aes-key-size") || !xfHasRule(asd, "asd-hash-output-size") {
+			t.Errorf("asd-ism with session group %s: AES-128/SHA-256 must still be checked, got %s", group, xfRules(asd))
+		}
+		if xfHasRule(asd, "asd-hybrid-sub-1024") {
+			t.Errorf("asd-ism with session group %s: cipher components are not hybrid KEMs, got %s", group, xfRules(asd))
+		}
+	}
+
+	// The key-exchange finding itself still resolves through the group name.
+	kex := findings.UnifiedFinding{
+		Algorithm:           &findings.Algorithm{Name: "X25519MLKEM768", Primitive: "key-exchange"},
+		QuantumRisk:         findings.QRSafe,
+		NegotiatedGroupName: "X25519MLKEM768",
+	}
+	if !xfHasRule(cnsa20Framework{}.Evaluate([]findings.UnifiedFinding{kex}), "cnsa2-hybrid-sub-1024") {
+		t.Error("cnsa-2.0: the X25519MLKEM768 key-exchange finding must still get cnsa2-hybrid-sub-1024")
+	}
+}

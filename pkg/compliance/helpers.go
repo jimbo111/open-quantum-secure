@@ -69,16 +69,29 @@ func isECDSAFamily(upper string) bool { return strings.Contains(upper, "ECDSA") 
 // (excluding ECDSA — use isECDSAFamily for that).
 func isDSAFamily(upper string) bool { return strings.HasPrefix(upper, "DSA") }
 
-// isHybridKEM returns true when the finding represents a hybrid PQC+classical
-// key exchange (e.g. X25519MLKEM768, SecP256r1MLKEM768). It checks
-// NegotiatedGroupName first (set by the TLS probe), then falls back to
-// Algorithm.Name for code-scan findings.
-func isHybridKEM(f *findings.UnifiedFinding) bool {
-	name := f.NegotiatedGroupName
-	if name == "" && f.Algorithm != nil {
-		name = f.Algorithm.Name
+// kexGroupName returns the name that identifies a finding's key-exchange
+// group. NegotiatedGroupName is used only for findings that ARE the key
+// exchange (KEM / key-agree primitive, or no Algorithm): the TLS probe stamps
+// the session's group on every finding of the connection — cipher
+// components, certificate key and signature included — so reading it for an
+// AES-128-GCM finding made that finding look like a hybrid KEM, and CNSA 2.0
+// / ASD ISM skipped their AES-256 and SHA-384 checks for it.
+func kexGroupName(f *findings.UnifiedFinding) string {
+	if f.NegotiatedGroupName != "" && (f.Algorithm == nil || isKEMPrimitive(f)) {
+		return f.NegotiatedGroupName
 	}
-	return hybridKEMName(name)
+	if f.Algorithm != nil {
+		return f.Algorithm.Name
+	}
+	return ""
+}
+
+// isHybridKEM returns true when the finding represents a hybrid PQC+classical
+// key exchange (e.g. X25519MLKEM768, SecP256r1MLKEM768). For key-exchange
+// findings it checks NegotiatedGroupName first (set by the TLS probe), then
+// falls back to Algorithm.Name; see kexGroupName.
+func isHybridKEM(f *findings.UnifiedFinding) bool {
+	return hybridKEMName(kexGroupName(f))
 }
 
 // classicalGroupTokens are the classical (EC)DH group spellings that appear
@@ -115,10 +128,7 @@ func hybridKEMName(name string) bool {
 // isPureMLKEM returns true when the finding's algorithm name indicates a pure
 // (non-hybrid) ML-KEM usage, e.g. "MLKEM768" or "ML-KEM-1024".
 func isPureMLKEM(f *findings.UnifiedFinding) bool {
-	name := f.NegotiatedGroupName
-	if name == "" && f.Algorithm != nil {
-		name = f.Algorithm.Name
-	}
+	name := kexGroupName(f)
 	return isMLKEMName(name) && !hybridKEMName(name)
 }
 
