@@ -1168,16 +1168,19 @@ func extractBaseNameUpper(name, upper string) string {
 		return alg
 	}
 	if strings.Contains(upper, "KYBER") {
-		if strings.HasPrefix(strippedHyphens, "X25519KYBER") {
+		// Underscores are ignored too: oqs-provider spells the groups
+		// "x25519_kyber768" / "p256_kyber768".
+		compact := strings.ReplaceAll(strippedHyphens, "_", "")
+		if strings.HasPrefix(compact, "X25519KYBER") {
 			switch {
-			case strings.Contains(strippedHyphens, "KYBER512"):
+			case strings.Contains(compact, "KYBER512"):
 				return "X25519Kyber512Draft00"
-			case strings.Contains(strippedHyphens, "KYBER1024"):
+			case strings.Contains(compact, "KYBER1024"):
 				return "X25519Kyber1024Draft00"
 			}
 			return "X25519Kyber768Draft00"
 		}
-		if strings.HasPrefix(strippedHyphens, "SECP256R1KYBER") || strings.HasPrefix(strippedHyphens, "P256KYBER") {
+		if strings.HasPrefix(compact, "SECP256R1KYBER") || strings.HasPrefix(compact, "P256KYBER") {
 			return "SecP256r1Kyber768Draft00"
 		}
 		return "Kyber"

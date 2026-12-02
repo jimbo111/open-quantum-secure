@@ -272,3 +272,25 @@ func TestNormalizePrimitive_KexSpellings(t *testing.T) {
 		}
 	}
 }
+
+// Draft Kyber hybrids are also spelled with underscores (oqs-provider TLS
+// group names "x25519_kyber768", "p256_kyber768"). They must resolve to the
+// draft hybrid, whose target is the standardized ML-KEM hybrid, not to bare
+// Kyber with a pure ML-KEM target.
+func TestClassifyAlgorithm_UnderscoreKyberHybrids(t *testing.T) {
+	tests := []struct{ name, wantTarget string }{
+		{"x25519_kyber768", "X25519MLKEM768"},
+		{"X25519_Kyber_512", "X25519MLKEM768"},
+		{"p256_kyber768", "SecP256r1MLKEM768"},
+		{"secp256r1_kyber768", "SecP256r1MLKEM768"},
+	}
+	for _, tt := range tests {
+		c := ClassifyAlgorithm(tt.name, "key-agree", 0)
+		if c.Risk != RiskDeprecated || c.Severity != SeverityMedium {
+			t.Errorf("%s: got %s/%s, want deprecated/medium", tt.name, c.Risk, c.Severity)
+		}
+		if c.TargetAlgorithm != tt.wantTarget {
+			t.Errorf("%s: target = %q, want %q", tt.name, c.TargetAlgorithm, tt.wantTarget)
+		}
+	}
+}
