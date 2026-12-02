@@ -30,6 +30,28 @@ jobs:
       - name: Build
         run: go build -o oqs-scanner ./cmd/oqs-scanner/
 
+  action-entrypoint:
+    name: Action entrypoint (default inputs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Runs entrypoint.sh with the runs.args list from action.yml, every
+      # input at its declared default, against a fixture directory. Exit
+      # code 2 means "the scan could not run" — a default-configured Action
+      # must never do that.
+      - name: Entrypoint with default action inputs must not exit 2
+        run: go test -count=1 -v -run 'TestActionEntrypoint|TestActionYAML' ./cmd/oqs-scanner/
+
+      # shellcheck ships on the ubuntu-latest runner image.
+      - name: Shellcheck entrypoint.sh
+        run: shellcheck --shell=sh --severity=error entrypoint.sh
+
   bench:
     name: Benchmark Regression
     runs-on: ubuntu-latest
