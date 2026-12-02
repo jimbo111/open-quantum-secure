@@ -1,7 +1,10 @@
 // Package dotnet scans .NET assemblies (PE files with a CLI header) for
-// cryptographic API references. It searches section data for known fully-
-// qualified .NET crypto type names and reports each match as a UnifiedFinding.
+// cryptographic API references. It reads the type references in the
+// assembly's metadata, matches them against known .NET crypto types and
+// reports each match as a UnifiedFinding.
 package dotnet
+
+import "strings"
 
 // cryptoTypeEntry describes a single .NET crypto type.
 type cryptoTypeEntry struct {
@@ -11,8 +14,8 @@ type cryptoTypeEntry struct {
 }
 
 // cryptoTypes maps fully-qualified .NET type names to their cryptographic
-// metadata. The keys are the exact strings that appear in .NET assembly
-// metadata and string heaps, enabling byte-level search.
+// metadata. A key is "<namespace>.<simple name>"; the two BouncyCastle PQC
+// entries are namespaces and match every type inside them.
 //
 // Entries cover:
 //   - System.Security.Cryptography (BCL built-ins)
@@ -193,6 +196,28 @@ var cryptoTypes = map[string]cryptoTypeEntry{
 		primitive: "signature",
 	},
 
+	// ---- System.Security.Cryptography — post-quantum (.NET 10) ----
+	"System.Security.Cryptography.MLKem": {
+		algorithm: "ML-KEM",
+		primitive: "kem",
+		pqcSafe:   true,
+	},
+	"System.Security.Cryptography.MLDsa": {
+		algorithm: "ML-DSA",
+		primitive: "signature",
+		pqcSafe:   true,
+	},
+	"System.Security.Cryptography.SlhDsa": {
+		algorithm: "SLH-DSA",
+		primitive: "signature",
+		pqcSafe:   true,
+	},
+	"System.Security.Cryptography.CompositeMLDsa": {
+		algorithm: "Composite ML-DSA",
+		primitive: "signature",
+		pqcSafe:   true,
+	},
+
 	// ---- BouncyCastle PQC — post-quantum safe ----
 	"Org.BouncyCastle.Pqc.Crypto.Crystals.Kyber": {
 		algorithm: "ML-KEM",
@@ -204,4 +229,45 @@ var cryptoTypes = map[string]cryptoTypeEntry{
 		primitive: "signature",
 		pqcSafe:   true,
 	},
+}
+
+// pqcTypePrefixes are simple-name prefixes that identify a post-quantum type
+// family. .NET 10 and BouncyCastle name every related type after the
+// algorithm (MLKem, MLKemAlgorithm, MLKemOpenSsl, MLKemParameters,
+// MLKemKeyPairGenerator, ...), so the prefix covers them without listing
+// each one. Longer prefixes come first.
+var pqcTypePrefixes = []struct {
+	prefix string
+	base   string // key of the family's entry in cryptoTypes
+}{
+	{"CompositeMLDsa", "System.Security.Cryptography.CompositeMLDsa"},
+	{"MLKem", "System.Security.Cryptography.MLKem"},
+	{"MLDsa", "System.Security.Cryptography.MLDsa"},
+	{"SlhDsa", "System.Security.Cryptography.SlhDsa"},
+}
+
+// lookupType classifies a type reference given as namespace and simple
+// name, the way the metadata TypeRef table stores it. It returns the entry
+// and the name to report it under.
+func lookupType(namespace, name string) (entry cryptoTypeEntry, raw string, ok bool) {
+	if namespace == "" || name == "" {
+		return cryptoTypeEntry{}, "", false
+	}
+	full := namespace + "." + name
+	if e, found := cryptoTypes[full]; found {
+		return e, full, true
+	}
+	// Namespace-level entries (BouncyCastle Kyber and Dilithium packages).
+	if e, found := cryptoTypes[namespace]; found {
+		return e, namespace, true
+	}
+	if namespace == "System.Security.Cryptography" || namespace == "Org.BouncyCastle" ||
+		strings.HasPrefix(namespace, "Org.BouncyCastle.") {
+		for _, p := range pqcTypePrefixes {
+			if strings.HasPrefix(name, p.prefix) {
+				return cryptoTypes[p.base], full, true
+			}
+		}
+	}
+	return cryptoTypeEntry{}, "", false
 }

@@ -6,6 +6,7 @@ import (
 	"debug/pe"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
@@ -52,20 +53,22 @@ func hasCLIHeader(f *pe.File) bool {
 	return false
 }
 
-// Scan reads the .NET assembly at path and returns findings for every
-// cryptographic type reference found across all PE sections. The search
-// covers type names stored in the metadata #Strings heap, #US (User Strings)
-// heap, and any other section data — all of which embed the fully-qualified
-// type names as UTF-8 or UTF-16LE strings.
+// Scan reads the .NET assembly at path and returns findings for the
+// cryptographic types it references.
 //
-// The simplified approach used here is intentionally broad: it scans raw
-// section bytes for known fully-qualified type name substrings. This catches
-// both metadata table entries and inline string literals with no false
-// negatives at the cost of accepting occasional false positives (mitigated by
-// requiring the complete dotted namespace prefix).
+// The primary evidence is the metadata TypeRef table: every type the
+// assembly uses from another assembly has a row there, holding the
+// namespace and the simple name as two separate #Strings heap entries (see
+// metadata.go). When the table cannot be parsed but the heap can be found,
+// a type counts as referenced if both its namespace and its simple name are
+// heap strings; that is weaker evidence and is reported with low confidence.
 //
-// Confidence is set to ConfidenceMedium: a fully-qualified .NET type name
-// present in assembly metadata is strong evidence of use.
+// In addition the raw section bytes are searched for fully-qualified dotted
+// names. Those do not occur in the metadata tables, but they do occur where
+// a type is named in text: custom attribute arguments and assembly-qualified
+// names passed to reflection or configuration.
+//
+// Confidence is ConfidenceMedium for TypeRef rows and dotted names.
 //
 // Returns (nil, nil) when no crypto references are found.
 // Returns (nil, ctx.Err()) when the context is cancelled.
@@ -88,6 +91,13 @@ func Scan(ctx context.Context, path string) ([]findings.UnifiedFinding, error) {
 	// Check for cancellation after the (potentially slow) PE open.
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+
+	// A file with a CLI header but unreadable metadata is still searched
+	// for dotted names below.
+	var result []findings.UnifiedFinding
+	if md, err := readMetadata(f); err == nil {
+		result = metadataFindings(md, path)
 	}
 
 	// Collect raw bytes from all sections. We do not limit to .text because
@@ -113,11 +123,93 @@ func Scan(ctx context.Context, path string) ([]findings.UnifiedFinding, error) {
 		return nil, err
 	}
 
-	return searchCryptoTypes(sectionData, path), nil
+	return mergeFindings(result, searchCryptoTypes(sectionData, path)), nil
 }
 
-// searchCryptoTypes scans data for every entry in cryptoTypes and returns one
-// finding per matched type. Identical type names that appear multiple times in
+// metadataFindings returns one finding per distinct crypto type referenced
+// in the assembly's metadata, sorted by type name.
+func metadataFindings(md *metadata, path string) []findings.UnifiedFinding {
+	matched := make(map[string]cryptoTypeEntry)
+	confidence := findings.ConfidenceMedium
+	if md.tablesOK {
+		for _, ref := range md.typeRefs {
+			if entry, raw, ok := lookupType(ref.namespace, ref.name); ok {
+				matched[raw] = entry
+			}
+		}
+	} else {
+		// No TypeRef table: fall back to the heap strings. Requiring the
+		// namespace as well as the exact simple name keeps a method or
+		// field that happens to be called "Aes" from matching.
+		confidence = findings.ConfidenceLow
+		set := heapStringSet(md.strings)
+		for full, entry := range cryptoTypes {
+			if _, ok := set[full]; ok { // a namespace-level entry
+				matched[full] = entry
+				continue
+			}
+			i := strings.LastIndexByte(full, '.')
+			if i < 0 {
+				continue
+			}
+			_, nsOK := set[full[:i]]
+			_, nameOK := set[full[i+1:]]
+			if nsOK && nameOK {
+				matched[full] = entry
+			}
+		}
+	}
+
+	names := make([]string, 0, len(matched))
+	for name := range matched {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var result []findings.UnifiedFinding
+	for _, name := range names {
+		uf := typeFinding(path, name, matched[name])
+		uf.Confidence = confidence
+		result = append(result, uf)
+	}
+	return result
+}
+
+// mergeFindings appends to a the findings of b whose type name is not
+// already in a.
+func mergeFindings(a, b []findings.UnifiedFinding) []findings.UnifiedFinding {
+	seen := make(map[string]struct{}, len(a))
+	for _, f := range a {
+		seen[f.RawIdentifier] = struct{}{}
+	}
+	for _, f := range b {
+		if _, dup := seen[f.RawIdentifier]; !dup {
+			a = append(a, f)
+		}
+	}
+	return a
+}
+
+// typeFinding builds the finding for one crypto type name.
+func typeFinding(path, typeName string, entry cryptoTypeEntry) findings.UnifiedFinding {
+	return findings.UnifiedFinding{
+		Location: findings.Location{
+			File:         path,
+			ArtifactType: artifactType,
+		},
+		Algorithm: &findings.Algorithm{
+			Name:      entry.algorithm,
+			Primitive: entry.primitive,
+		},
+		Confidence:    findings.ConfidenceMedium,
+		SourceEngine:  sourceEngine,
+		Reachable:     findings.ReachableUnknown,
+		RawIdentifier: typeName,
+	}
+}
+
+// searchCryptoTypes scans data for the dotted name of every entry in
+// cryptoTypes and returns one finding per matched type. Identical type names that appear multiple times in
 // the section data produce exactly one finding (deduplication by type name).
 func searchCryptoTypes(data []byte, path string) []findings.UnifiedFinding {
 	// Collect matched type names in insertion order via a separate seen set
@@ -145,20 +237,7 @@ func searchCryptoTypes(data []byte, path string) []findings.UnifiedFinding {
 		}
 		seen[typeName] = struct{}{}
 
-		result = append(result, findings.UnifiedFinding{
-			Location: findings.Location{
-				File:         path,
-				ArtifactType: artifactType,
-			},
-			Algorithm: &findings.Algorithm{
-				Name:      entry.algorithm,
-				Primitive: entry.primitive,
-			},
-			Confidence:    findings.ConfidenceMedium,
-			SourceEngine:  sourceEngine,
-			Reachable:     findings.ReachableUnknown,
-			RawIdentifier: typeName,
-		})
+		result = append(result, typeFinding(path, typeName, entry))
 	}
 
 	if len(result) == 0 {

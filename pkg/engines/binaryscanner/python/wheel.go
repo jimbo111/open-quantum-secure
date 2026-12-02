@@ -6,7 +6,6 @@ package python
 import (
 	"archive/zip"
 	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -23,35 +22,130 @@ const sourceEngine = "binary-scanner"
 // appears in Requires-Dist) to a display name. Entries cover both
 // install-time names (e.g., pycryptodome) and import names (e.g., Crypto).
 var knownPythonCryptoModules = map[string]string{
-	"cryptography":    "cryptography",
-	"pycryptodome":    "pycryptodome",
-	"pycryptodomex":   "pycryptodomex",
-	"pyopenssl":       "pyOpenSSL",
-	"paramiko":        "paramiko",
-	"bcrypt":          "bcrypt",
-	"argon2-cffi":     "argon2-cffi",
-	"nacl":            "nacl",
-	"pynacl":          "pynacl",
-	"libnacl":         "libnacl",
-	"hashlib":         "hashlib",
-	"hmac":            "hmac",
-	"ssl":             "ssl",
-	"pyca":            "pyca",
-	"crypto":          "Crypto",
-	"python-jose":     "python-jose",
-	"pyjwt":           "PyJWT",
-	"itsdangerous":    "itsdangerous",
+	"cryptography":      "cryptography",
+	"pycryptodome":      "pycryptodome",
+	"pycryptodomex":     "pycryptodomex",
+	"pyopenssl":         "pyOpenSSL",
+	"paramiko":          "paramiko",
+	"bcrypt":            "bcrypt",
+	"argon2-cffi":       "argon2-cffi",
+	"pynacl":            "PyNaCl",
+	"libnacl":           "libnacl",
+	"hashlib":           "hashlib",
+	"hmac":              "hmac",
+	"ssl":               "ssl",
+	"pyca":              "pyca",
+	"crypto":            "Crypto",
+	"python-jose":       "python-jose",
+	"liboqs-python":     "liboqs-python",
+	"oqs":               "liboqs-python",
+	"pyjwt":             "PyJWT",
+	"itsdangerous":      "itsdangerous",
 	"pyca/cryptography": "pyca/cryptography",
 }
 
-// importPattern matches Python import statements that reference a known crypto
-// module. It is applied per-line against .py file contents inside the archive.
-// The pattern anchors at the start of the line and captures the top-level
-// module name for subsequent KB lookup.
-var importPattern = regexp.MustCompile(
-	`(?m)^(?:import|from)\s+(cryptography|pycryptodome|pycryptodomex|pyOpenSSL|paramiko|bcrypt|` +
-		`argon2|nacl|pynacl|libnacl|hashlib|hmac|ssl|Crypto|jose|jwt|itsdangerous)`,
-)
+// importRE matches "import a.b, c" at any indentation (imports inside a
+// function or a try block are indented) and captures the module list.
+var importRE = regexp.MustCompile(`(?m)^[ \t]*import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*)`)
+
+// fromImportRE matches "from a.b import c, d" and captures the module and
+// the imported names on the same line.
+var fromImportRE = regexp.MustCompile(`(?m)^[ \t]*from[ \t]+([\w.]+)[ \t]+import[ \t]+\(?([^\n#)]*)`)
+
+// oqsCallRE matches liboqs-python constructors, whose algorithm is the
+// first argument: oqs.KeyEncapsulation("ML-KEM-768"), oqs.Signature("ML-DSA-65").
+var oqsCallRE = regexp.MustCompile(`\b(KeyEncapsulation|Signature)\(\s*["']([\w+.-]{2,64})["']`)
+
+// importDistributions maps a top-level import name to the distribution that
+// provides it, for the packages whose import name differs from the name in
+// Requires-Dist. Import names are case-sensitive.
+var importDistributions = map[string]string{
+	"jwt":        "PyJWT",
+	"jose":       "python-jose",
+	"argon2":     "argon2-cffi",
+	"nacl":       "PyNaCl",
+	"OpenSSL":    "pyOpenSSL",
+	"Cryptodome": "pycryptodomex",
+	"oqs":        "liboqs-python",
+}
+
+// moduleAlgorithm is the algorithm a Python module implements.
+type moduleAlgorithm struct {
+	name      string
+	primitive string
+}
+
+// moduleAlgorithms maps a module path to the public-key algorithm it
+// implements. Importing the module is evidence the algorithm is used.
+var moduleAlgorithms = map[string]moduleAlgorithm{
+	"cryptography.hazmat.primitives.asymmetric.rsa":     {"RSA", "pke"},
+	"cryptography.hazmat.primitives.asymmetric.ec":      {"EC", "signature"},
+	"cryptography.hazmat.primitives.asymmetric.dsa":     {"DSA", "signature"},
+	"cryptography.hazmat.primitives.asymmetric.dh":      {"DH", "key-exchange"},
+	"cryptography.hazmat.primitives.asymmetric.x25519":  {"X25519", "key-exchange"},
+	"cryptography.hazmat.primitives.asymmetric.x448":    {"X448", "key-exchange"},
+	"cryptography.hazmat.primitives.asymmetric.ed25519": {"Ed25519", "signature"},
+	"cryptography.hazmat.primitives.asymmetric.ed448":   {"Ed448", "signature"},
+	"cryptography.hazmat.primitives.asymmetric.mlkem":   {"ML-KEM", "kem"},
+	"cryptography.hazmat.primitives.asymmetric.mldsa":   {"ML-DSA", "signature"},
+	"Crypto.PublicKey.RSA":                              {"RSA", "pke"},
+	"Crypto.PublicKey.ECC":                              {"EC", "signature"},
+	"Crypto.PublicKey.DSA":                              {"DSA", "signature"},
+	"Crypto.PublicKey.ElGamal":                          {"ElGamal", "pke"},
+	"Cryptodome.PublicKey.RSA":                          {"RSA", "pke"},
+	"Cryptodome.PublicKey.ECC":                          {"EC", "signature"},
+	"Cryptodome.PublicKey.DSA":                          {"DSA", "signature"},
+	"Cryptodome.PublicKey.ElGamal":                      {"ElGamal", "pke"},
+}
+
+// importedModules returns the module paths a Python source file imports.
+// "from a.b import c, d" yields a.b, a.b.c and a.b.d, since c and d may be
+// submodules.
+func importedModules(src []byte) []string {
+	var mods []string
+	for _, m := range importRE.FindAllSubmatch(src, -1) {
+		for _, mod := range strings.Split(string(m[1]), ",") {
+			mods = append(mods, strings.TrimSpace(mod))
+		}
+	}
+	for _, m := range fromImportRE.FindAllSubmatch(src, -1) {
+		base := string(m[1])
+		mods = append(mods, base)
+		for _, name := range strings.Split(string(m[2]), ",") {
+			// "rsa as _rsa" → "rsa"
+			if fields := strings.Fields(name); len(fields) > 0 && fields[0] != "*" {
+				mods = append(mods, base+"."+fields[0])
+			}
+		}
+	}
+	return mods
+}
+
+// importLibrary returns the distribution name for an imported module path,
+// or "" when it is not a known crypto library.
+func importLibrary(module string) string {
+	top, _, _ := strings.Cut(module, ".")
+	if dist, ok := importDistributions[top]; ok {
+		return dist
+	}
+	return canonicalizePythonPackage(top)
+}
+
+// lookupModuleAlgorithm returns the algorithm of the module or of the
+// nearest enclosing module ("...asymmetric.rsa.RSAPrivateKey" → RSA).
+func lookupModuleAlgorithm(module string) (moduleAlgorithm, string, bool) {
+	for m := module; m != ""; {
+		if alg, ok := moduleAlgorithms[m]; ok {
+			return alg, m, true
+		}
+		i := strings.LastIndexByte(m, '.')
+		if i < 0 {
+			break
+		}
+		m = m[:i]
+	}
+	return moduleAlgorithm{}, "", false
+}
 
 // ScanWheel opens the wheel or egg archive at path and produces a
 // UnifiedFinding for every cryptographic dependency detected, either via
@@ -157,7 +251,8 @@ func scanMetadata(ctx context.Context, r *zip.Reader, archivePath string) ([]fin
 }
 
 // scanImports scans every .py file in the archive for import statements that
-// reference a known crypto module. metaPath is excluded to avoid double-counting
+// reference a known crypto module, and reports the library plus, where the
+// imported module implements one public-key algorithm, that algorithm. metaPath is excluded to avoid double-counting
 // (it is a plain text file, not Python source). Findings from this phase use
 // the .py file's archive path as InnerPath.
 func scanImports(ctx context.Context, r *zip.Reader, archivePath string, metaPath string) []findings.UnifiedFinding {
@@ -196,32 +291,63 @@ func scanImports(ctx context.Context, r *zip.Reader, archivePath string, metaPat
 			continue
 		}
 
-		matches := importPattern.FindAllSubmatch(data, -1)
-		for _, m := range matches {
-			if len(m) < 2 {
-				continue
-			}
-			rawName := string(bytes.TrimSpace(m[1]))
-			lib := canonicalizePythonPackage(rawName)
-			key := f.Name + ":" + lib
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-
-			result = append(result, findings.UnifiedFinding{
+		finding := func(raw string) findings.UnifiedFinding {
+			return findings.UnifiedFinding{
 				Location: findings.Location{
 					File:         archivePath,
 					InnerPath:    f.Name,
 					ArtifactType: "wheel",
 				},
-				Dependency: &findings.Dependency{
-					Library: lib,
-				},
-				Confidence:   findings.ConfidenceLow,
-				SourceEngine: sourceEngine,
-				Reachable:    findings.ReachableUnknown,
-			})
+				Confidence:    findings.ConfidenceLow,
+				SourceEngine:  sourceEngine,
+				Reachable:     findings.ReachableUnknown,
+				RawIdentifier: raw,
+			}
+		}
+		addAlgorithm := func(name, primitive, raw string) {
+			key := f.Name + ":alg:" + name
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+			uf := finding(raw)
+			uf.Algorithm = &findings.Algorithm{Name: name, Primitive: primitive}
+			result = append(result, uf)
+		}
+
+		usesOQS := false
+		for _, module := range importedModules(data) {
+			if alg, raw, ok := lookupModuleAlgorithm(module); ok {
+				addAlgorithm(alg.name, alg.primitive, raw)
+			}
+			// A module that is not a known crypto library yields no
+			// finding; an empty library name is never reported.
+			lib := importLibrary(module)
+			if lib == "" {
+				continue
+			}
+			if lib == "liboqs-python" {
+				usesOQS = true
+			}
+			key := f.Name + ":" + lib
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			uf := finding(module)
+			uf.Dependency = &findings.Dependency{Library: lib}
+			result = append(result, uf)
+		}
+
+		// liboqs-python selects the algorithm by name at the call site.
+		if usesOQS {
+			for _, m := range oqsCallRE.FindAllSubmatch(data, -1) {
+				primitive := "kem"
+				if string(m[1]) == "Signature" {
+					primitive = "signature"
+				}
+				addAlgorithm(string(m[2]), primitive, string(m[0]))
+			}
 		}
 	}
 

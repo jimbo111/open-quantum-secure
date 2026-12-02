@@ -22,23 +22,28 @@ func TestKBLoads(t *testing.T) {
 
 func TestKBHasExpectedEntries(t *testing.T) {
 	cases := []struct {
-		module    string
-		wantPrim  string
-		wantPQC   bool
+		module   string
+		wantPrim string
+		wantPQC  bool
 	}{
 		{"crypto/aes", "symmetric", true},
-		{"crypto/rsa", "asymmetric", false},
+		{"crypto/rsa", "pke", false},
 		{"crypto/ecdsa", "signature", false},
+		{"crypto/mlkem", "kem", true},
 		{"crypto/md5", "hash", false},
 		{"crypto/sha256", "hash", true},
 		{"crypto/sha512", "hash", true},
 		{"crypto/tls", "protocol", false},
 		{"crypto/des", "symmetric", false},
 		{"crypto/ed25519", "signature", false},
-		{"golang.org/x/crypto", "symmetric", true},
-		{"github.com/cloudflare/circl", "kem", true},
-		{"github.com/open-quantum-safe/liboqs-go", "kem", true},
-		{"filippo.io/age", "symmetric", false},
+		// Multi-purpose modules: x/crypto ships ssh, openpgp, curve25519 and
+		// ed25519, so it is neither "symmetric" nor PQC-safe.
+		{"golang.org/x/crypto", "mixed", false},
+		{"github.com/cloudflare/circl", "mixed", false},
+		{"github.com/open-quantum-safe/liboqs-go", "mixed", true},
+		{"filippo.io/age", "mixed", false},
+		{"github.com/tink-crypto/tink-go/v2", "mixed", false},
+		{"filippo.io/mlkem768", "kem", true},
 	}
 
 	for _, tc := range cases {
@@ -170,10 +175,11 @@ func TestScanGoBinaryProducesFindings(t *testing.T) {
 	}
 
 	// The test binary uses only stdlib crypto packages (crypto/aes, crypto/rand).
-	// These appear in buildinfo as stdlib, NOT as external deps, so info.Deps
-	// won't list them. The scanner returns 0 findings for stdlib-only binaries.
-	// We log the count for visibility and verify structural invariants on any
-	// findings that do appear (e.g. if the Go toolchain changes behavior).
+	// Standard-library packages are not listed in buildinfo's Deps; they are
+	// detected from the function table instead, and only public-key, KEM and
+	// protocol packages are reported from it (see TestScan_StdlibAsymmetricCrypto
+	// for a binary that has some). We log the count for visibility and verify
+	// structural invariants on any findings that do appear.
 	t.Logf("Scan produced %d findings from stdlib-only test binary", len(results))
 	for i, f := range results {
 		if f.Location.File != bin {
@@ -188,11 +194,8 @@ func TestScanGoBinaryProducesFindings(t *testing.T) {
 		if f.Confidence != "medium" {
 			t.Errorf("result[%d].Confidence = %q, want medium", i, f.Confidence)
 		}
-		if f.Algorithm == nil {
-			t.Errorf("result[%d].Algorithm is nil", i)
-		}
-		if f.Dependency == nil {
-			t.Errorf("result[%d].Dependency is nil", i)
+		if f.Algorithm == nil && f.Dependency == nil {
+			t.Errorf("result[%d] has neither Algorithm nor Dependency", i)
 		}
 	}
 }
@@ -234,9 +237,9 @@ func TestKBMatchProducesCorrectFinding(t *testing.T) {
 		wantPQC  bool
 	}{
 		{"crypto/aes", "AES", "symmetric", true},
-		{"crypto/rsa", "RSA", "asymmetric", false},
+		{"crypto/rsa", "RSA", "pke", false},
 		{"crypto/tls", "TLS", "protocol", false},
-		{"github.com/cloudflare/circl", "Kyber", "kem", true},
+		{"github.com/cloudflare/circl", "ML-KEM", "mixed", false},
 	}
 
 	for _, tc := range cases {
@@ -322,4 +325,27 @@ func main() {
 	}
 
 	return bin
+}
+
+// SIDH/SIKE were broken in 2022 and removed from CIRCL; Kyber was superseded
+// by ML-KEM. Neither may be advertised for the CIRCL module.
+func TestKB_CirclHasNoBrokenAlgorithms(t *testing.T) {
+	entry := LookupModule("github.com/cloudflare/circl")
+	if entry == nil {
+		t.Fatal("circl entry missing")
+	}
+	have := map[string]bool{}
+	for _, a := range entry.Algorithms {
+		have[a] = true
+	}
+	for _, bad := range []string{"SIDH", "SIKE", "CSIDH", "Kyber"} {
+		if have[bad] {
+			t.Errorf("circl entry still lists %s", bad)
+		}
+	}
+	for _, want := range []string{"ML-KEM", "X25519", "Ed25519"} {
+		if !have[want] {
+			t.Errorf("circl entry missing %s", want)
+		}
+	}
 }

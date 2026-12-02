@@ -48,8 +48,9 @@ func TestLookupSymbol_KnownOpenSSLSymbol(t *testing.T) {
 	if sym.library != "openssl" {
 		t.Errorf("library = %q, want %q", sym.library, "openssl")
 	}
-	if sym.algorithm != "AES" {
-		t.Errorf("algorithm = %q, want %q", sym.algorithm, "AES")
+	// EVP_EncryptInit_ex drives any cipher; it must not claim AES.
+	if !sym.generic || sym.algorithm != "" {
+		t.Errorf("generic = %v, algorithm = %q; want generic symbol with no algorithm", sym.generic, sym.algorithm)
 	}
 }
 
