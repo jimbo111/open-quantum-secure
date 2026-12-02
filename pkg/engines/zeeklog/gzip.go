@@ -5,40 +5,41 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/engines/internal/logread"
 )
 
-// maxDecompressedBytes caps the amount of data read from a single Zeek log.
-// 100 MB is generous for most deployments; prevents DoS via huge or
-// decompressed-zip-bomb files.
-const maxDecompressedBytes = 100 * 1024 * 1024
-
-// openMaybeGzip returns a size-capped io.ReadCloser for r.
-// For .gz paths, wraps with a gzip.Reader limited to maxDecompressedBytes.
-// For plain files, applies the same byte cap directly.
+// openMaybeGzip prepares an opened Zeek log for reading.
+//
+// Plain files are returned as is, with no size limit: the parsers stream and
+// keep only deduplicated records (bounded by maxZeekRecords), so a multi-GB
+// ssl.log costs time, not memory. A byte cap here used to make busy sensors'
+// daily logs unreadable.
+//
+// For .gz paths the decompressed output is capped (logread.MaxDecompressedBytes,
+// overridable with OQS_LOG_MAX_DECOMPRESSED_MB) to bound decompression bombs.
 // The returned ReadCloser closes r when closed — callers must not close r separately.
 func openMaybeGzip(r io.ReadCloser, path string) (io.ReadCloser, error) {
 	if !strings.HasSuffix(strings.ToLower(path), ".gz") {
-		return &limitedReadCloser{
-			Reader: io.LimitReader(r, maxDecompressedBytes+1),
-			inner:  nil,
-			outer:  r,
-			limit:  maxDecompressedBytes,
-			path:   path,
-		}, nil
+		return r, nil
 	}
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return nil, fmt.Errorf("zeek-log: gzip open %s: %w", path, err)
 	}
+	limit := logread.MaxDecompressedBytes()
 	return &limitedReadCloser{
-		Reader: io.LimitReader(gz, maxDecompressedBytes+1),
+		Reader: io.LimitReader(gz, limit+1),
 		inner:  gz,
 		outer:  r,
-		limit:  maxDecompressedBytes,
+		limit:  limit,
 		path:   path,
 	}, nil
 }
 
+// limitedReadCloser fails with an error wrapping logread.ErrSizeCap once more
+// than limit bytes have been read. Bytes up to the limit are delivered first,
+// so everything parsed before the cap remains usable.
 type limitedReadCloser struct {
 	io.Reader
 	inner io.Closer // gzip.Reader (nil for plain files)
@@ -52,7 +53,8 @@ func (l *limitedReadCloser) Read(p []byte) (int, error) {
 	n, err := l.Reader.Read(p)
 	l.read += int64(n)
 	if l.read > l.limit {
-		return n, fmt.Errorf("zeek-log: %s exceeds %d MB cap", l.path, l.limit/(1024*1024))
+		return n, fmt.Errorf("zeek-log: %s exceeds %d MB decompressed (raise with %s): %w",
+			l.path, l.limit/(1024*1024), logread.MaxDecompressedEnv, logread.ErrSizeCap)
 	}
 	return n, err
 }

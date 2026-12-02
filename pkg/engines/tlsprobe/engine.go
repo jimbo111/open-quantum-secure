@@ -22,6 +22,9 @@ const (
 	// where reachable servers appear unreachable. 5 is the safe upper bound.
 	defaultConcurrency = 5
 	maxTargets         = 100
+	// defaultMaxProbes is the per-target connection cap when
+	// ScanOptions.MaxProbesPerTarget is unset.
+	defaultMaxProbes = 30
 )
 
 // probeFn is the underlying single-endpoint probe function. It is a
@@ -57,15 +60,17 @@ func (e *Engine) Version() string { return "embedded" }
 // Scan is a phase coordinator. The actual probing logic lives in phases.go:
 //
 //  1. runInitialProbes  — parallel TLS handshakes (Sprint 1 baseline)
-//  2. runDeepProbe      — per-group ClientHello probing (Sprint 7, optional)
-//  3. runEnumeration    — group/sig-alg/preference enum (Sprint 8, optional)
-//  4. runTLS12Fallback  — downgrade-vulnerability check (Sprint 9, default-on)
-//  5. collectFindings   — aggregation + stderr summary
+//  2. runFollowUpPhases — per target, in parallel across targets:
+//     per-group ClientHello probing (--deep-probe / --enumerate-groups),
+//     sig-alg enumeration, server-preference detection, and the TLS 1.2
+//     fallback check (default-on for PQC targets)
+//  3. collectFindings   — aggregation + stderr summary
 //
-// Per-target probe budget (probesUsedPerTarget) is shared between phases 3
-// and 4 so they can collectively respect maxProbes. Default 30 guards
-// against the ~39-probe worst case (1 initial + 6 deep + 13 group-enum +
-// 17 sigalg + 2 preference + 1 tls12).
+// Every connection after the initial handshake is charged to a per-target
+// budget (MaxProbesPerTarget, default 30). The worst case with every flag
+// set is 1 initial + 14 groups + 17 sigalgs + 2 preference + 1 tls12 = 35,
+// so the sig-alg pass is the one that gets truncated; the TLS 1.2 probe is
+// reserved up front and always runs.
 func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
 	if opts.NoNetwork {
 		return nil, nil
@@ -94,22 +99,18 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 
 	results := runInitialProbes(ctx, opts.TLSTargets, probeOpts, sem)
 
-	if opts.DeepProbe {
-		runDeepProbe(ctx, results, timeout, opts.Verbose)
-	}
-
 	maxProbes := opts.MaxProbesPerTarget
-	if maxProbes == 0 {
-		maxProbes = 30
-	}
-	probesUsedPerTarget := initialProbeBudget(len(results), opts.DeepProbe)
-
-	if opts.EnumerateGroups || opts.EnumerateSigAlgs || opts.DetectServerPreference {
-		runEnumeration(ctx, results, opts, timeout, sem, probesUsedPerTarget, maxProbes)
+	if maxProbes <= 0 {
+		maxProbes = defaultMaxProbes
 	}
 
-	if !opts.SkipTLS12Fallback {
-		runTLS12Fallback(ctx, results, opts, timeout, sem, probesUsedPerTarget, maxProbes, probeOpts.DenyPrivate)
+	if opts.DeepProbe || opts.EnumerateGroups || opts.EnumerateSigAlgs || opts.DetectServerPreference || !opts.SkipTLS12Fallback {
+		runFollowUpPhases(ctx, results, phaseConfig{
+			opts:        opts,
+			timeout:     timeout,
+			maxProbes:   maxProbes,
+			denyPrivate: probeOpts.DenyPrivate,
+		}, sem)
 	}
 
 	return collectFindings(results, opts, len(opts.TLSTargets))

@@ -1,13 +1,11 @@
 package zeeklog
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -23,12 +21,42 @@ type X509Record struct {
 	SANDNS  string // san.dns (comma-separated; first entry used as target)
 }
 
+// dedupeKey identifies one certificate. A certificate is an inventory item in
+// its own right — it has to be found and reissued — so two certificates that
+// merely share algorithms must stay separate. The fingerprint (or file id on
+// Zeek 4) is the identity; the first SAN also keeps certificates apart when a
+// log carries neither.
 func (r X509Record) dedupeKey() string {
-	return r.SigAlg + "|" + r.KeyAlg + "|" + r.KeyType + "|" + strconv.Itoa(r.KeyLen) + "|" + r.Curve
+	return r.ID + "|" + firstSAN(r.SANDNS) + "|" + r.SigAlg + "|" + r.KeyAlg + "|" + r.KeyType + "|" + strconv.Itoa(r.KeyLen) + "|" + r.Curve
 }
 
-// parseX509Log reads x509.log records. Handles TSV and JSON. Returns unique
-// records deduplicated by (sig_alg, key_alg, key_type, key_length, curve).
+// firstSAN returns the first entry of a comma-separated san.dns value.
+func firstSAN(san string) string {
+	if i := strings.IndexByte(san, ','); i >= 0 {
+		return san[:i]
+	}
+	return san
+}
+
+// addX509 appends rec unless already seen; it reports whether the record cap
+// has been reached.
+func addX509(seen map[string]bool, recs *[]X509Record, rec X509Record) (full bool) {
+	dk := rec.dedupeKey()
+	if seen[dk] {
+		return false
+	}
+	seen[dk] = true
+	*recs = append(*recs, rec)
+	if len(*recs) >= maxZeekRecords {
+		warnf("x509.log: record cap %d reached; inventory is partial", maxZeekRecords)
+		return true
+	}
+	return false
+}
+
+// parseX509Log reads x509.log records. Handles TSV and JSON. Returns one
+// record per distinct certificate (see X509Record.dedupeKey). On a read error
+// the records parsed so far are returned together with the error.
 func parseX509Log(ctx context.Context, r io.Reader) ([]X509Record, error) {
 	peeked, fmt_, err := sniffFormat(r)
 	if err != nil {
@@ -41,7 +69,7 @@ func parseX509Log(ctx context.Context, r io.Reader) ([]X509Record, error) {
 	case formatJSON:
 		return parseX509JSON(ctx, io.MultiReader(bytes.NewReader(peeked), r))
 	case formatUnknown:
-		all, readErr := io.ReadAll(io.MultiReader(bytes.NewReader(peeked), r))
+		all, readErr := readUnknownFormat(peeked, r, "x509.log")
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -55,101 +83,26 @@ func parseX509Log(ctx context.Context, r io.Reader) ([]X509Record, error) {
 }
 
 func parseX509TSV(ctx context.Context, r io.Reader) ([]X509Record, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
 	hdr := defaultTSVHeader()
 	var colIdx map[string]int
 	seen := map[string]bool{}
 	var recs []X509Record
 
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
+	err := forEachLine(ctx, r, "x509.log", func(raw []byte) bool {
+		if len(raw) == 0 {
+			return true
 		}
-
-		if strings.HasPrefix(line, "#separator") {
-			// Column separator (almost always tab). #set_separator is within-set
-			// separator and does NOT share this prefix — safe to parse independently.
-			parts := strings.Fields(line)
-			if len(parts) == 2 {
-				sep := parts[1]
-				if sep == `\x09` || sep == `\t` {
-					hdr.separator = "\t"
-				} else if len(sep) == 1 {
-					hdr.separator = sep
-				}
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "#set_separator") {
-			// Within-set separator — does not affect column splitting; skip.
-			continue
-		}
-		if strings.HasPrefix(line, "#unset_field") {
-			parts := strings.Fields(line)
-			if len(parts) == 2 {
-				hdr.unsetField = parts[1]
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "#empty_field") {
-			parts := strings.Fields(line)
-			if len(parts) == 2 {
-				hdr.emptyField = parts[1]
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "#open") || strings.HasPrefix(line, "#close") ||
-			strings.HasPrefix(line, "#path") || strings.HasPrefix(line, "#types") {
-			continue
-		}
-		if strings.HasPrefix(line, "#fields") {
-			rawFields := strings.SplitN(line, "\t", 2)
-			if len(rawFields) == 2 {
-				cols := strings.Split(rawFields[1], "\t")
-				colIdx = make(map[string]int, len(cols))
-				for i, c := range cols {
-					colIdx[c] = i
-				}
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
-		if colIdx == nil {
-			continue
+		line := string(raw)
+		if tsvDirective(line, &hdr, &colIdx) || colIdx == nil {
+			return true
 		}
 		rec, ok := extractX509TSVRow(line, colIdx, hdr)
 		if !ok {
-			continue
+			return true
 		}
-		dk := rec.dedupeKey()
-		if seen[dk] {
-			continue
-		}
-		seen[dk] = true
-		recs = append(recs, rec)
-
-		if len(recs) >= maxZeekRecords {
-			fmt.Fprintf(os.Stderr, "zeeklog: record cap %d reached\n", maxZeekRecords)
-			break
-		}
-		if len(recs)%500 == 0 {
-			if ctx.Err() != nil {
-				return recs, ctx.Err()
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		if err == bufio.ErrTooLong {
-			return recs, nil
-		}
-		return recs, err
-	}
-	return recs, nil
+		return !addX509(seen, &recs, rec)
+	})
+	return recs, err
 }
 
 func extractX509TSVRow(line string, colIdx map[string]int, hdr zeekTSVHeader) (X509Record, bool) {
@@ -169,8 +122,14 @@ func extractX509TSVRow(line string, colIdx map[string]int, hdr zeekTSVHeader) (X
 	if s := get("certificate.key_length"); s != "" {
 		kl, _ = strconv.Atoi(s)
 	}
+	// Zeek 5 renamed the x509.log identity column from "id" (a file id) to
+	// "fingerprint" (the certificate hash). Accept either.
+	id := get("fingerprint")
+	if id == "" {
+		id = get("id")
+	}
 	rec := X509Record{
-		ID:      get("id"),
+		ID:      id,
 		SigAlg:  get("certificate.sig_alg"),
 		KeyAlg:  get("certificate.key_alg"),
 		KeyType: get("certificate.key_type"),
@@ -188,30 +147,28 @@ func extractX509TSVRow(line string, colIdx map[string]int, hdr zeekTSVHeader) (X
 // Zeek's JSON output is flat with dotted keys ("certificate.sig_alg", "san.dns"),
 // NOT nested structs. Using dotted json tags correctly maps these fields (B1 fix).
 type jsonX509Row struct {
-	ID        string `json:"id"`
-	SigAlg    string `json:"certificate.sig_alg"`
-	KeyAlg    string `json:"certificate.key_alg"`
-	KeyType   string `json:"certificate.key_type"`
-	KeyLength any    `json:"certificate.key_length"` // number or string
-	Curve     string `json:"certificate.curve"`
-	SANDNS    any    `json:"san.dns"` // string or []interface{} in Zeek JSON
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"` // Zeek 5+
+	SigAlg      string `json:"certificate.sig_alg"`
+	KeyAlg      string `json:"certificate.key_alg"`
+	KeyType     string `json:"certificate.key_type"`
+	KeyLength   any    `json:"certificate.key_length"` // number or string
+	Curve       string `json:"certificate.curve"`
+	SANDNS      any    `json:"san.dns"` // string or []interface{} in Zeek JSON
 }
 
 func parseX509JSON(ctx context.Context, r io.Reader) ([]X509Record, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
 	seen := map[string]bool{}
 	var recs []X509Record
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || !strings.HasPrefix(line, "{") {
-			continue
+	err := forEachLine(ctx, r, "x509.log", func(raw []byte) bool {
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 || line[0] != '{' {
+			return true
 		}
 		var row jsonX509Row
-		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			continue
+		if err := json.Unmarshal(line, &row); err != nil {
+			return true
 		}
 		kl := 0
 		switch v := row.KeyLength.(type) {
@@ -224,8 +181,12 @@ func parseX509JSON(ctx context.Context, r io.Reader) ([]X509Record, error) {
 		if curve == "-" {
 			curve = ""
 		}
+		id := row.Fingerprint
+		if id == "" {
+			id = row.ID
+		}
 		rec := X509Record{
-			ID:      row.ID,
+			ID:      id,
 			SigAlg:  row.SigAlg,
 			KeyAlg:  row.KeyAlg,
 			KeyType: row.KeyType,
@@ -234,32 +195,11 @@ func parseX509JSON(ctx context.Context, r io.Reader) ([]X509Record, error) {
 			SANDNS:  x509SANString(row.SANDNS),
 		}
 		if rec.SigAlg == "" && rec.KeyAlg == "" {
-			continue
+			return true
 		}
-		dk := rec.dedupeKey()
-		if seen[dk] {
-			continue
-		}
-		seen[dk] = true
-		recs = append(recs, rec)
-
-		if len(recs) >= maxZeekRecords {
-			fmt.Fprintf(os.Stderr, "zeeklog: record cap %d reached\n", maxZeekRecords)
-			break
-		}
-		if len(recs)%500 == 0 {
-			if ctx.Err() != nil {
-				return recs, ctx.Err()
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		if err == bufio.ErrTooLong {
-			return recs, nil
-		}
-		return recs, err
-	}
-	return recs, nil
+		return !addX509(seen, &recs, rec)
+	})
+	return recs, err
 }
 
 // x509SANString extracts the first DNS SAN from the san.dns field.

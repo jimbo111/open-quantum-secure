@@ -57,12 +57,9 @@ func TestJA3S_PQCPresent_FindingAnnotated(t *testing.T) {
 	t.Parallel()
 	// When a JA3S hint has PQCPresent=true, the produced finding must have
 	// PQCPresent=true and PQCMaturity="final".
-	// We test this via tlsRecordToFindings by populating ja3sDB directly.
-	// Use lookupJA3S to confirm the DB stub is empty (design intent).
-	_, found := lookupJA3S("00000000000000000000000000000000")
-	if found {
-		t.Skip("ja3sDB has unexpected entries — test assumes empty table")
-	}
+	// The JA3S fingerprint table (always empty) has been removed: a JA3S
+	// hash cannot identify the negotiated group. A JA3S hash must therefore
+	// never inject a PQC finding.
 
 	// Verify that if we had a non-empty JA3SHash (no matching entry), no PQC finding is injected.
 	rec := TLSRecord{
@@ -207,15 +204,15 @@ func TestValidateJA3Hash_Property_AllNonHexRejected(t *testing.T) {
 	// Table of strings that should all be rejected.
 	rejected := []string{
 		"",
-		strings.Repeat("g", 32),                    // 'g' is not hex
-		strings.Repeat("A", 32),                    // uppercase rejected
-		strings.Repeat("0", 31),                    // 31 chars — too short
-		strings.Repeat("0", 33),                    // 33 chars — too long
-		"00000000000000000000000000000000 ",         // trailing space
-		" 00000000000000000000000000000000",         // leading space
+		strings.Repeat("g", 32),             // 'g' is not hex
+		strings.Repeat("A", 32),             // uppercase rejected
+		strings.Repeat("0", 31),             // 31 chars — too short
+		strings.Repeat("0", 33),             // 33 chars — too long
+		"00000000000000000000000000000000 ", // trailing space
+		" 00000000000000000000000000000000", // leading space
 		strings.Repeat("0", 16) + "X" + strings.Repeat("0", 15), // single invalid char
-		"\x00" + strings.Repeat("0", 31),            // null byte
-		strings.Repeat("0", 32) + "extra",            // trailing extra chars (33 total after ctrl-strip)
+		"\x00" + strings.Repeat("0", 31),                        // null byte
+		strings.Repeat("0", 32) + "extra",                       // trailing extra chars (33 total after ctrl-strip)
 	}
 	for _, s := range rejected {
 		got := validateJA3Hash(s)
@@ -297,38 +294,35 @@ func TestTLSRecord_CipherPrimitive_ECDHE_KeyAgree(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// 8. Cross-engine consistency: Suricata eve.json groups field for X25519MLKEM768
-//    must produce Algorithm.Name == "X25519MLKEM768" so the orchestrator's
-//    DedupeKey matches what the zeeklog engine produces from the curve field.
-//    (Zeek ssl.log curve="X25519MLKEM768" → Algorithm.Name="X25519MLKEM768")
+// 8. Cross-engine consistency: the Suricata groups field is a ClientHello
+//    list, so it is recorded as client capability, not as a key-exchange
+//    finding that could merge with zeeklog's server-side X25519MLKEM768
+//    finding. The group must still be named canonically ("X25519MLKEM768",
+//    as zeeklog spells it) inside the capability metadata.
 // ---------------------------------------------------------------------------
 
 func TestCrossEngine_AlgorithmNameConsistency_X25519MLKEM768(t *testing.T) {
 	t.Parallel()
-	// Suricata finding for X25519MLKEM768 via groups field.
-	suricataRec := TLSRecord{
-		DestIP:      "1.2.3.4",
-		DestPort:    "443",
-		CipherSuite: "TLS_AES_256_GCM_SHA384",
-		Version:     "TLSv1.3",
-		Groups:      "X25519MLKEM768",
-	}
-	suricataFds := tlsRecordToFindings(suricataRec)
-
-	var suricataGroupName string
-	for _, f := range suricataFds {
-		if f.Algorithm != nil && f.Algorithm.Name == "X25519MLKEM768" {
-			suricataGroupName = f.Algorithm.Name
+	for _, spelling := range []string{"X25519MLKEM768", "x25519mlkem768", "0x11ec", "4588"} {
+		fds := tlsRecordToFindings(TLSRecord{
+			DestIP:      "1.2.3.4",
+			DestPort:    "443",
+			CipherSuite: "TLS_AES_256_GCM_SHA384",
+			Version:     "TLSv1.3",
+			Groups:      spelling,
+		})
+		var meta string
+		for _, f := range fds {
+			if f.Algorithm != nil && f.Algorithm.Name == "X25519MLKEM768" {
+				t.Errorf("groups=%q: client-offered group emitted as a server key-exchange finding", spelling)
+			}
+			if strings.HasPrefix(f.RawIdentifier, "client-capability") {
+				meta = f.RawIdentifier
+			}
 		}
-	}
-
-	// The zeeklog engine produces Algorithm.Name="X25519MLKEM768" from
-	// ssl.log curve="X25519MLKEM768". Both must agree for dedup to work.
-	const zeekGroupName = "X25519MLKEM768" // documented invariant from zeeklog/classify.go
-
-	if suricataGroupName != zeekGroupName {
-		t.Errorf("cross-engine name mismatch: suricata=%q, zeeklog=%q — DedupeKey will not match",
-			suricataGroupName, zeekGroupName)
+		if !strings.Contains(meta, "groups=X25519MLKEM768|pqc-kex-offered=true") {
+			t.Errorf("groups=%q: capability metadata %q does not carry the canonical name", spelling, meta)
+		}
 	}
 }
 
@@ -388,7 +382,8 @@ func TestParseEveJSON_EmptyCipherSuite_NoCipherFinding(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// 11. groups field with known PQC group name → QuantumRisk=Safe finding
+// 11. groups field with a PQC group name → client capability, never a
+//     quantum-vulnerable or PQCPresent finding
 // ---------------------------------------------------------------------------
 
 func TestTLSRecord_GroupsField_MLKEM768_Safe(t *testing.T) {
@@ -400,17 +395,20 @@ func TestTLSRecord_GroupsField_MLKEM768_Safe(t *testing.T) {
 		Groups:      "MLKEM768",
 	}
 	fds := tlsRecordToFindings(rec)
-	var mlkemFinding *findings.UnifiedFinding
+	var capFinding *findings.UnifiedFinding
 	for i := range fds {
-		if fds[i].Algorithm != nil && fds[i].Algorithm.Name == "MLKEM768" {
-			mlkemFinding = &fds[i]
+		if strings.HasPrefix(fds[i].RawIdentifier, "client-capability") {
+			capFinding = &fds[i]
 		}
 	}
-	if mlkemFinding == nil {
-		t.Fatalf("no MLKEM768 finding from groups=MLKEM768; fds: %+v", fds)
+	if capFinding == nil {
+		t.Fatalf("no client-capability finding from groups=MLKEM768; fds: %+v", fds)
 	}
-	if mlkemFinding.QuantumRisk != findings.QuantumRisk(quantum.RiskSafe) {
-		t.Errorf("MLKEM768 QuantumRisk = %v, want RiskSafe", mlkemFinding.QuantumRisk)
+	if !strings.Contains(capFinding.RawIdentifier, "groups=MLKEM768|pqc-kex-offered=true") {
+		t.Errorf("RawIdentifier = %q, want MLKEM768 recorded as an offered PQC group", capFinding.RawIdentifier)
+	}
+	if capFinding.QuantumRisk == findings.QuantumRisk(quantum.RiskVulnerable) || capFinding.PQCPresent {
+		t.Errorf("client offer misclassified: risk=%v pqcPresent=%v", capFinding.QuantumRisk, capFinding.PQCPresent)
 	}
 }
 

@@ -74,25 +74,33 @@ func TestSSLRecordToFindings_Classical(t *testing.T) {
 }
 
 func TestSSLRecordToFindings_PQCKeyShare(t *testing.T) {
-	// Companion script codepoint 0x11EC = X25519MLKEM768
+	// pqc_key_share lists what the CLIENT offered. 0x11EC there says nothing
+	// about the server, so it must not set PQCPresent or NegotiatedGroup.
 	rec := SSLRecord{
 		RespHost:    "7.8.9.10",
 		RespPort:    "443",
 		Cipher:      "TLS_AES_256_GCM_SHA384",
 		PQCKeyShare: "11EC",
 	}
-	fs := sslRecordToFindings(rec)
+	for _, f := range sslRecordToFindings(rec) {
+		if f.PQCPresent || f.NegotiatedGroup == 0x11EC {
+			t.Errorf("client key share 0x11EC was attributed to the server: %+v", f)
+		}
+	}
+
+	// pqc_server_group is the ServerHello-selected group: that is server PQC.
+	rec.ServerGroup = "11EC"
 	var ksFound bool
-	for _, f := range fs {
+	for _, f := range sslRecordToFindings(rec) {
 		if f.NegotiatedGroup == 0x11EC {
 			ksFound = true
 			if !f.PQCPresent {
-				t.Error("key_share codepoint 0x11EC should be PQCPresent=true")
+				t.Error("server group 0x11EC should be PQCPresent=true")
 			}
 		}
 	}
 	if !ksFound {
-		t.Error("no finding for key_share codepoint 11EC")
+		t.Error("no finding for server-selected group 11EC")
 	}
 }
 

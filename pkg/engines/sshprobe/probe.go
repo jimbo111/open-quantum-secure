@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -36,7 +37,46 @@ type ProbeResult struct {
 	Target     string // host:port as provided by caller
 	ServerID   string // SSH identification string, e.g. "SSH-2.0-OpenSSH_9.0"
 	KEXMethods []string
-	Error      error
+	// HostKeyAlgs is the server_host_key_algorithms name-list.
+	HostKeyAlgs []string
+	// Ciphers and MACs are the union of both directions, in server order.
+	Ciphers []string
+	MACs    []string
+	Error   error
+}
+
+// kexInit holds the ten name-lists of an SSH_MSG_KEXINIT (RFC 4253 §7.1).
+type kexInit struct {
+	KEXMethods  []string
+	HostKeyAlgs []string
+	EncC2S      []string
+	EncS2C      []string
+	MACC2S      []string
+	MACS2C      []string
+	CompC2S     []string
+	CompS2C     []string
+	LangC2S     []string
+	LangS2C     []string
+}
+
+// Ciphers returns the ciphers offered in either direction, without duplicates.
+func (k kexInit) Ciphers() []string { return unionNames(k.EncC2S, k.EncS2C) }
+
+// MACs returns the MACs offered in either direction, without duplicates.
+func (k kexInit) MACs() []string { return unionNames(k.MACC2S, k.MACS2C) }
+
+func unionNames(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	var out []string
+	for _, l := range [][]string{a, b} {
+		for _, n := range l {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
 }
 
 // probeFn is the underlying per-endpoint probe function. Package-level variable
@@ -103,15 +143,18 @@ func probeSSH(ctx context.Context, target string, timeout time.Duration, denyPri
 	// RFC 4253 §7.1: servers MUST send KEXINIT immediately after the banner.
 	// Some implementations (e.g. dropbear) send version-probe lines first;
 	// we skip any non-KEXINIT payloads up to a small limit.
-	kexMethods, err := readKEXInit(conn)
+	ki, err := readKEXInit(conn)
 	if err != nil {
 		return ProbeResult{Target: target, Error: err}
 	}
 
 	return ProbeResult{
-		Target:     target,
-		ServerID:   serverID,
-		KEXMethods: kexMethods,
+		Target:      target,
+		ServerID:    serverID,
+		KEXMethods:  ki.KEXMethods,
+		HostKeyAlgs: ki.HostKeyAlgs,
+		Ciphers:     ki.Ciphers(),
+		MACs:        ki.MACs(),
 	}
 }
 
@@ -146,19 +189,19 @@ func readBannerWithPreamble(r io.Reader) (string, error) {
 }
 
 // readKEXInit reads SSH binary packets until it finds SSH_MSG_KEXINIT (type=20),
-// then parses and returns the kex_algorithms name-list.
+// then parses and returns its name-lists.
 // B3: maxSkip reduced to 2 (real servers send KEXINIT first per RFC 4253 §7.1).
 // B3: Cumulative skipped bytes capped at 64 KB to prevent attacker amplification.
-func readKEXInit(conn net.Conn) ([]string, error) {
+func readKEXInit(conn net.Conn) (kexInit, error) {
 	const (
-		maxSkip      = 2          // B3: real SSH servers send KEXINIT first
-		maxSkipBytes = 64 * 1024  // B3: per-connection amplification cap
+		maxSkip      = 2         // B3: real SSH servers send KEXINIT first
+		maxSkipBytes = 64 * 1024 // B3: per-connection amplification cap
 	)
 	var totalSkipped int
 	for skip := 0; skip < maxSkip; skip++ {
 		payload, err := readPacket(conn)
 		if err != nil {
-			return nil, fmt.Errorf("read packet: %w", err)
+			return kexInit{}, fmt.Errorf("read packet: %w", err)
 		}
 		if len(payload) == 0 {
 			continue
@@ -166,45 +209,91 @@ func readKEXInit(conn net.Conn) ([]string, error) {
 		if payload[0] != sshMsgKexInit {
 			totalSkipped += len(payload) + 8 // +8 approximates packet framing overhead
 			if totalSkipped > maxSkipBytes {
-				return nil, fmt.Errorf("exceeded %d byte limit waiting for KEXINIT", maxSkipBytes)
+				return kexInit{}, fmt.Errorf("exceeded %d byte limit waiting for KEXINIT", maxSkipBytes)
 			}
 			continue // skip non-KEXINIT packet
 		}
-		return parseKEXInitPayload(payload)
+		return parseKEXInit(payload)
 	}
-	return nil, fmt.Errorf("no SSH_MSG_KEXINIT received in first %d packets", maxSkip)
+	return kexInit{}, fmt.Errorf("no SSH_MSG_KEXINIT received in first %d packets", maxSkip)
 }
 
-// parseKEXInitPayload extracts the kex_algorithms name-list from a KEXINIT payload.
+// parseKEXInitPayload returns only the kex_algorithms name-list of a KEXINIT
+// payload. See parseKEXInit.
+func parseKEXInitPayload(payload []byte) ([]string, error) {
+	ki, err := parseKEXInit(payload)
+	if err != nil {
+		return nil, err
+	}
+	return ki.KEXMethods, nil
+}
+
+// parseKEXInit parses the ten name-lists of a KEXINIT payload.
 // Payload layout (RFC 4253 §7.1):
 //
 //	[0]     byte SSH_MSG_KEXINIT (20)
 //	[1..16] byte[16] cookie (random)
-//	[17..]  name-list kex_algorithms (uint32 len + bytes)
-//	        ... 9 more name-lists (host-key, enc×2, mac×2, comp×2, lang×2)
+//	[17..]  name-list kex_algorithms
+//	        name-list server_host_key_algorithms
+//	        name-list encryption_algorithms (c2s, s2c)
+//	        name-list mac_algorithms (c2s, s2c)
+//	        name-list compression_algorithms (c2s, s2c)
+//	        name-list languages (c2s, s2c)
 //	        boolean first_kex_packet_follows
 //	        uint32 reserved (0)
-func parseKEXInitPayload(payload []byte) ([]string, error) {
+//
+// kex_algorithms must parse. A malformed or truncated later list ends the
+// parse without an error: the lists read so far are still worth reporting.
+func parseKEXInit(payload []byte) (kexInit, error) {
 	// Skip: type byte (1) + cookie (16).
 	offset := 1 + kexinitCookieLen
 	if offset > len(payload) {
-		return nil, fmt.Errorf("KEXINIT payload too short (%d bytes)", len(payload))
+		return kexInit{}, fmt.Errorf("KEXINIT payload too short (%d bytes)", len(payload))
 	}
 
-	kexMethods, _, err := parseNameList(payload, offset)
-	if err != nil {
-		return nil, fmt.Errorf("parse kex_algorithms: %w", err)
+	var ki kexInit
+	lists := [kexinitNameListCount]*[]string{
+		&ki.KEXMethods, &ki.HostKeyAlgs, &ki.EncC2S, &ki.EncS2C, &ki.MACC2S,
+		&ki.MACS2C, &ki.CompC2S, &ki.CompS2C, &ki.LangC2S, &ki.LangS2C,
 	}
-	return kexMethods, nil
+	for i, dst := range lists {
+		names, next, err := parseNameList(payload, offset)
+		if err != nil {
+			if i == 0 {
+				return kexInit{}, fmt.Errorf("parse kex_algorithms: %w", err)
+			}
+			break
+		}
+		*dst = names
+		offset = next
+	}
+	return ki, nil
 }
 
-// sshParseTarget splits a "host:port" target into its components.
-// Defaults to port 22 when no port is specified.
+// sshParseTarget splits a target into host and port. Accepted forms:
+// "host", "host:port", "[v6]", "[v6]:port", a bare IPv6 address, and
+// "ssh://[user@]host[:port]". The port defaults to 22.
 func sshParseTarget(target string) (host, port string, err error) {
-	h, p, e := net.SplitHostPort(target)
+	t := target
+	if strings.Contains(t, "://") {
+		u, perr := url.Parse(t)
+		if perr != nil || u.Scheme != "ssh" {
+			return "", "", fmt.Errorf("invalid SSH target %q: only ssh:// URLs are accepted", target)
+		}
+		t = u.Host
+	}
+	// A bare IPv6 address has several colons and no brackets; SplitHostPort
+	// would reject it (or mistake its last group for a port).
+	if ip := net.ParseIP(t); ip != nil {
+		return t, "22", nil
+	}
+	if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+		t += ":22"
+	}
+	h, p, e := net.SplitHostPort(t)
 	if e != nil {
 		// Try adding default SSH port.
-		h, p, e = net.SplitHostPort(target + ":22")
+		h, p, e = net.SplitHostPort(t + ":22")
 		if e != nil {
 			return "", "", fmt.Errorf("invalid SSH target %q: %w", target, e)
 		}

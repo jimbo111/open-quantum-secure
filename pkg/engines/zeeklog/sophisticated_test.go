@@ -88,8 +88,8 @@ func TestSSL_PQCKeyShare_ValidHex_ProducesMLKEM768Finding(t *testing.T) {
 	t.Parallel()
 	// 0x0201 = MLKEM768 codepoint (from tls_groups.go table)
 	input := "#separator \x09\n" +
-		"#fields\tts\tuid\tid.orig_h\tid.orig_p\tid.resp_h\tid.resp_p\tversion\tcipher\tcurve\tserver_name\testablished\tpqc_key_share\n" +
-		"1700000000\tCaaa\t10.0.0.1\t5555\t1.2.3.4\t443\tTLSv13\tTLS_AES_256_GCM_SHA384\t-\texample.com\tT\t0201\n"
+		"#fields\tts\tuid\tid.orig_h\tid.orig_p\tid.resp_h\tid.resp_p\tversion\tcipher\tcurve\tserver_name\testablished\tpqc_key_share\tpqc_server_group\n" +
+		"1700000000\tCaaa\t10.0.0.1\t5555\t1.2.3.4\t443\tTLSv13\tTLS_AES_256_GCM_SHA384\t-\texample.com\tT\t0201\t0201\n"
 
 	recs, err := parseSSLLog(context.Background(), strings.NewReader(input))
 	if err != nil {
@@ -102,7 +102,8 @@ func TestSSL_PQCKeyShare_ValidHex_ProducesMLKEM768Finding(t *testing.T) {
 		t.Errorf("PQCKeyShare = %q, want %q", recs[0].PQCKeyShare, "0201")
 	}
 
-	// Convert to findings and verify MLKEM768 is Safe.
+	// Convert to findings and verify the server-selected MLKEM768 is Safe.
+	// (The client's key-share offer alone would not produce this finding.)
 	fds := sslRecordToFindings(recs[0])
 	var found bool
 	for _, f := range fds {
@@ -117,7 +118,7 @@ func TestSSL_PQCKeyShare_ValidHex_ProducesMLKEM768Finding(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Errorf("no MLKEM768 finding produced from pqc_key_share=0201; findings: %+v", fds)
+		t.Errorf("no MLKEM768 finding produced from pqc_server_group=0201; findings: %+v", fds)
 	}
 }
 
@@ -161,17 +162,23 @@ func TestSSL_PQCKeyShare_MultipleCodepoints_0xPrefix(t *testing.T) {
 	}
 	fds := sslRecordToFindings(recs[0])
 
-	names := make(map[string]bool)
+	// Client key shares are folded into one client-capability finding whose
+	// metadata names every offered group; they are not per-group server
+	// findings and never set PQCPresent.
+	var meta string
 	for _, f := range fds {
-		if f.Algorithm != nil {
-			names[f.Algorithm.Name] = true
+		if f.PQCPresent {
+			t.Errorf("client offer set PQCPresent: %+v", f)
+		}
+		if strings.HasPrefix(f.RawIdentifier, "client-capability") {
+			meta = f.RawIdentifier
 		}
 	}
-	if !names["X25519MLKEM768"] {
-		t.Errorf("expected X25519MLKEM768 finding from 0x11EC; got names: %v", names)
+	if !strings.Contains(meta, "X25519MLKEM768") {
+		t.Errorf("client-capability metadata lacks X25519MLKEM768 (0x11EC): %q", meta)
 	}
-	if !names["MLKEM768"] {
-		t.Errorf("expected MLKEM768 finding from 0x0201; got names: %v", names)
+	if !strings.Contains(meta, ",MLKEM768") {
+		t.Errorf("client-capability metadata lacks MLKEM768 (0x0201): %q", meta)
 	}
 }
 
