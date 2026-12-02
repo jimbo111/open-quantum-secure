@@ -4,7 +4,7 @@ Language: go
 // Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
 
 --- After ---
-// The Go standard library has no ML-DSA or SLH-DSA signing API yet; liboqs-go (cgo) provides them.
+// The Go standard library has no SLH-DSA-SHA2-128f API (crypto/mldsa, Go 1.27+, covers ML-DSA only); liboqs-go (cgo) provides it.
 // liboqs 0.14+ names this parameter set SLH_DSA_PURE_SHA2_128F (older releases: SPHINCS+-SHA2-128f-simple).
 import "github.com/open-quantum-safe/liboqs-go/oqs"
 

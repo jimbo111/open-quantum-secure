@@ -11,23 +11,26 @@ priv, _ := rsa.GenerateKey(rand.Reader, 2048)
 sig, _ := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, digest)
 
 --- After ---
-// The Go standard library has no ML-DSA or SLH-DSA signing API yet; liboqs-go (cgo) provides them.
-import "github.com/open-quantum-safe/liboqs-go/oqs"
+import "crypto/mldsa" // Go 1.27+ standard library (FIPS 204)
+// Go 1.24-1.26: use liboqs-go (cgo) instead: oqs.Signature, Init("ML-DSA-65", nil).
 
-signer := oqs.Signature{}
-defer signer.Clean()
-if err := signer.Init("ML-DSA-65", nil); err != nil {
-	return err
-}
-pub, err := signer.GenerateKeyPair()
+// Signer: generate a key and publish sk.PublicKey().Bytes().
+sk, err := mldsa.GenerateKey(mldsa.MLDSA65())
 if err != nil {
 	return err
 }
-sig, err := signer.Sign(message)
+signature, err := sk.Sign(nil, message, nil)
 if err != nil {
 	return err
 }
-isValid, err := signer.Verify(message, sig, pub)
+// Verifier: rebuild the public key from its encoding and check the signature.
+pk, err := mldsa.NewPublicKey(mldsa.MLDSA65(), sk.PublicKey().Bytes())
+if err != nil {
+	return err
+}
+if err := mldsa.Verify(pk, message, signature, nil); err != nil {
+	return err // invalid signature
+}
 
 --- Explanation ---
-Replace RSA signing with ML-DSA-65 (FIPS 204) via liboqs-go.
+Replace RSA signing with ML-DSA-65 (FIPS 204) via the standard library crypto/mldsa package (Go 1.27+).

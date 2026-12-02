@@ -107,9 +107,36 @@ func goSnippet(c snippetCtx) *Snippet {
 	isTLS := strings.Contains(strings.ToLower(c.primitive), "tls") ||
 		algUpper == "ECDHE" || algUpper == "X25519"
 
+	if c.family == "sign" && targetFamily(c.target) == targetMLDSA {
+		// crypto/mldsa was added in Go 1.27 (August 2026). Sign with nil
+		// opts signs the message directly (pure ML-DSA, empty context).
+		params := "mldsa." + pycaClass(c.target) + "()"
+		after := `import "crypto/mldsa" // Go 1.27+ standard library (FIPS 204)
+// Go 1.24-1.26: use liboqs-go (cgo) instead: oqs.Signature, Init("` + c.target + `", nil).
+
+// Signer: generate a key and publish sk.PublicKey().Bytes().
+sk, err := mldsa.GenerateKey(` + params + `)
+if err != nil {
+	return err
+}
+signature, err := sk.Sign(nil, message, nil)
+if err != nil {
+	return err
+}
+// Verifier: rebuild the public key from its encoding and check the signature.
+pk, err := mldsa.NewPublicKey(` + params + `, sk.PublicKey().Bytes())
+if err != nil {
+	return err
+}
+if err := mldsa.Verify(pk, message, signature, nil); err != nil {
+	return err // invalid signature
+}`
+		return c.snippet(after, "the standard library crypto/mldsa package (Go 1.27+)")
+	}
+
 	if c.family == "sign" {
 		name, legacy := liboqsName(c.target)
-		note := "// The Go standard library has no ML-DSA or SLH-DSA signing API yet; liboqs-go (cgo) provides them.\n"
+		note := "// The Go standard library has no " + c.target + " API (crypto/mldsa, Go 1.27+, covers ML-DSA only); liboqs-go (cgo) provides it.\n"
 		if legacy != "" {
 			note += "// liboqs 0.14+ names this parameter set " + name + " (older releases: " + legacy + ").\n"
 		}
@@ -194,9 +221,9 @@ func pythonSnippet(c snippetCtx) *Snippet {
 	// pyca/cryptography >= 48 ships ML-KEM-768/1024 and ML-DSA-44/65/87 in
 	// its standard wheels (OpenSSL 3.5+). Class and method names follow the
 	// library's other asymmetric modules (<ALG>PrivateKey.generate(),
-	// public_key(), sign/verify, encapsulate/decapsulate); the upstream docs
-	// could not be fetched when this was written, so the snippet tells the
-	// reader which module to check.
+	// public_key(), sign/verify, encapsulate/decapsulate). Both snippets were
+	// run against the PyPI wheels of 48.0.0 and 51.0.0 (2026-12); 47.0.0 ships
+	// the modules but its wheels raise UnsupportedAlgorithm for ML-KEM.
 	switch {
 	case c.family == "kem" && tf == targetMLKEM && (param == "768" || param == "1024"):
 		cls := pycaClass(c.target)
@@ -391,7 +418,7 @@ SecretKey recipientKey = kem.newDecapsulator(kp.getPrivate()).decapsulate(cipher
 		// primary path because the JDK does not implement it.
 		intro := "// " + bcAlg + " is provided by Bouncy Castle 1.79+ (bcprov-jdk18on) through its \"BC\" provider."
 		if tf == targetSLHDSA {
-			intro = "// SLH-DSA is not in the JDK (as of JDK 25); use Bouncy Castle 1.79+ (bcprov-jdk18on)."
+			intro = "// SLH-DSA is not in the JDK (as of JDK 27); use Bouncy Castle 1.79+ (bcprov-jdk18on)."
 		}
 		after = intro + `
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
@@ -444,11 +471,16 @@ func rustSnippet(c snippetCtx) *Snippet {
 		// sets, which do not interoperate with FIPS 205. RustCrypto's slh-dsa
 		// crate implements the final standard.
 		param := slhTitle(c.target) // e.g. Sha2_128f
-		after := `// FIPS 205 SLH-DSA: RustCrypto's slh-dsa crate (cargo add slh-dsa).
+		// Built and run with slh-dsa 0.2.0-rc.5 + rand 0.10 (2026-12). The
+		// only stable release, 0.1.0, no longer compiles: it resolves a newer
+		// signature 2.3 pre-release whose Signer trait changed.
+		after := `// FIPS 205 SLH-DSA: RustCrypto's slh-dsa crate, 0.2 line
+// (cargo add slh-dsa@0.2.0-rc.5 rand@0.10; slh-dsa 0.1.0 no longer builds).
 // The oqs crate's Sphincs* variants are the pre-standard scheme and do not interoperate.
 use slh_dsa::signature::{Keypair, Signer, Verifier};
 use slh_dsa::{` + param + `, SigningKey};
 
+let mut rng = rand::rng();
 let sk = SigningKey::<` + param + `>::new(&mut rng);
 let signature = sk.sign(message);
 sk.verifying_key().verify(message, &signature)?;`
@@ -530,11 +562,17 @@ func jsSnippet(c snippetCtx) *Snippet {
 	keyType := nodeKeyType(c.target)
 
 	if c.family == "sign" {
-		header := `// Node.js 24.7+: node:crypto has native ML-DSA sign()/verify() (OpenSSL 3.5+).
+		// Minimum versions from the doc/api/crypto.md history entries:
+		// ML-DSA keys and sign/verify v24.6.0, SLH-DSA v24.8.0; both need
+		// OpenSSL 3.5+ (bundled by official Node.js 24 builds). Not in Node 22.
+		minNode := "24.6"
+		header := `// Node.js 24.6+: node:crypto has native ML-DSA sign()/verify() (OpenSSL 3.5+).
 // Browsers or older Node: use @noble/post-quantum (npm install @noble/post-quantum).`
 		if targetFamily(c.target) == targetSLHDSA {
-			header = `// SLH-DSA key types need a Node.js build linked against OpenSSL 3.5+ that exposes them;
-// if generateKeyPairSync rejects '` + keyType + `', use @noble/post-quantum
+			minNode = "24.8"
+			header = `// Node.js 24.8+: node:crypto has native SLH-DSA keys and sign()/verify() (OpenSSL 3.5+).
+// If generateKeyPairSync rejects '` + keyType + `' (older Node, or a build linked to an older
+// system OpenSSL), use @noble/post-quantum
 // (npm install @noble/post-quantum, module '@noble/post-quantum/slh-dsa.js').`
 		}
 		after := header + `
@@ -543,7 +581,7 @@ const { generateKeyPairSync, sign, verify } = require('node:crypto');
 const { publicKey, privateKey } = generateKeyPairSync('` + keyType + `');
 const signature = sign(null, message, privateKey);
 const isValid = verify(null, message, publicKey, signature);`
-		return c.snippet(after, "node:crypto (Node.js 24.7+)")
+		return c.snippet(after, "node:crypto (Node.js "+minNode+"+)")
 	}
 
 	after := `// Node.js 24.7+: node:crypto has native ML-KEM encapsulate()/decapsulate() (OpenSSL 3.5+).
@@ -636,12 +674,18 @@ func csharpSnippet(c snippetCtx) *Snippet {
 		// SignData(data) returning the signature, VerifyData(data, signature).
 		// The second parameter of SignData is the optional *context* string,
 		// not an output buffer.
-		typ, algType, bc := "MLDsa", "MLDsaAlgorithm", "Org.BouncyCastle.Pqc.Crypto.MLDsa / MLDsaParameters.ml_dsa_65"
+		// In the .NET 10 GA reference assembly the MLDsa class and the calls
+		// below are not [Experimental] (only its PKCS#8/SPKI import-export and
+		// SignMu members are); the whole SlhDsa class is.
+		typ, algType, bc := "MLDsa", "MLDsaAlgorithm", "Org.BouncyCastle.Crypto.Signers.MLDsaSigner / Org.BouncyCastle.Crypto.Parameters.MLDsaParameters.ml_dsa_65"
+		status := `is built in; GenerateKey/SignData/VerifyData are stable, while its PKCS#8/SPKI
+// import-export members are still [Experimental] (diagnostic SYSLIB5006).`
 		if targetFamily(c.target) == targetSLHDSA {
-			typ, algType, bc = "SlhDsa", "SlhDsaAlgorithm", "Org.BouncyCastle.Crypto.Signers.SlhDsaSigner / SlhDsaParameters"
+			typ, algType, bc = "SlhDsa", "SlhDsaAlgorithm", "Org.BouncyCastle.Crypto.Signers.SlhDsaSigner / Org.BouncyCastle.Crypto.Parameters.SlhDsaParameters"
+			status = `is built in but the whole class is marked [Experimental]
+// (diagnostic SYSLIB5006): opt in with <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>.`
 		}
-		after := prefix + `// .NET 10+: System.Security.Cryptography.` + typ + ` is built in but marked [Experimental]
-// (diagnostic SYSLIB5006): opt in with <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>.
+		after := prefix + `// .NET 10+: System.Security.Cryptography.` + typ + ` ` + status + `
 // Requires Linux with OpenSSL 3.5+ or Windows with CNG PQC support; not available on macOS.
 // Pre-.NET-10 or macOS: use BouncyCastle.Cryptography instead
 // (` + bc + `).
@@ -656,7 +700,7 @@ bool isValid = key.VerifyData(message, signature);`
 	after := prefix + `// .NET 10+: System.Security.Cryptography.MLKem is built in and stable
 // (Linux+OpenSSL 3.5+ or Windows with CNG PQC support; not macOS yet).
 // Pre-.NET-10 or macOS: use BouncyCastle.Cryptography instead
-// (Org.BouncyCastle.Pqc.Crypto.MLKem / MLKemParameters.ml_kem_768).
+// (Org.BouncyCastle.Crypto.Kems.MLKemEncapsulator / Org.BouncyCastle.Crypto.Parameters.MLKemParameters.ml_kem_768).
 using System.Security.Cryptography;
 
 using MLKem privateKey = MLKem.GenerateKey(MLKemAlgorithm.` + variant + `);

@@ -159,7 +159,7 @@ func TestEveryQuantumTargetRendersFamilySpecificAPI(t *testing.T) {
 		},
 		"x.go": {
 			targetMLKEM:  {want: []string{`import "crypto/mlkem"`, "mlkem.GenerateKey", "dk.EncapsulationKey().Encapsulate()", "dk.Decapsulate(ciphertext)"}, wantNot: []string{"liboqs"}},
-			targetMLDSA:  {want: []string{"liboqs-go/oqs", "defer signer.Clean()", `signer.Init("ML-DSA-`}},
+			targetMLDSA:  {want: []string{`import "crypto/mldsa"`, "mldsa.GenerateKey(mldsa.MLDSA", "sk.Sign(nil, message, nil)", "mldsa.Verify(pk, message, signature, nil)", "liboqs-go"}, wantNot: []string{"defer signer.Clean()"}},
 			targetSLHDSA: {want: []string{"defer signer.Clean()", `signer.Init("SLH_DSA_PURE_SHA2_128F"`, "SPHINCS+-SHA2-128f-simple"}},
 		},
 		"x.py": {

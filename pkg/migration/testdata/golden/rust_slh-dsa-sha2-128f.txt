@@ -4,11 +4,13 @@ Language: rust
 // Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
 
 --- After ---
-// FIPS 205 SLH-DSA: RustCrypto's slh-dsa crate (cargo add slh-dsa).
+// FIPS 205 SLH-DSA: RustCrypto's slh-dsa crate, 0.2 line
+// (cargo add slh-dsa@0.2.0-rc.5 rand@0.10; slh-dsa 0.1.0 no longer builds).
 // The oqs crate's Sphincs* variants are the pre-standard scheme and do not interoperate.
 use slh_dsa::signature::{Keypair, Signer, Verifier};
 use slh_dsa::{Sha2_128f, SigningKey};
 
+let mut rng = rand::rng();
 let sk = SigningKey::<Sha2_128f>::new(&mut rng);
 let signature = sk.sign(message);
 sk.verifying_key().verify(message, &signature)?;

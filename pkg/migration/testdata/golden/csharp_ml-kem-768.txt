@@ -10,7 +10,7 @@ byte[] sharedSecret = ecdh.DeriveKeyFromHash(
 // .NET 10+: System.Security.Cryptography.MLKem is built in and stable
 // (Linux+OpenSSL 3.5+ or Windows with CNG PQC support; not macOS yet).
 // Pre-.NET-10 or macOS: use BouncyCastle.Cryptography instead
-// (Org.BouncyCastle.Pqc.Crypto.MLKem / MLKemParameters.ml_kem_768).
+// (Org.BouncyCastle.Crypto.Kems.MLKemEncapsulator / Org.BouncyCastle.Crypto.Parameters.MLKemParameters.ml_kem_768).
 using System.Security.Cryptography;
 
 using MLKem privateKey = MLKem.GenerateKey(MLKemAlgorithm.MLKem768);

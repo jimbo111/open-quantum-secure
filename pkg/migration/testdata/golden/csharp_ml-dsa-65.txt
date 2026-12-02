@@ -6,11 +6,11 @@ byte[] signature = rsa.SignData(
     message, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
 --- After ---
-// .NET 10+: System.Security.Cryptography.MLDsa is built in but marked [Experimental]
-// (diagnostic SYSLIB5006): opt in with <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>.
+// .NET 10+: System.Security.Cryptography.MLDsa is built in; GenerateKey/SignData/VerifyData are stable, while its PKCS#8/SPKI
+// import-export members are still [Experimental] (diagnostic SYSLIB5006).
 // Requires Linux with OpenSSL 3.5+ or Windows with CNG PQC support; not available on macOS.
 // Pre-.NET-10 or macOS: use BouncyCastle.Cryptography instead
-// (Org.BouncyCastle.Pqc.Crypto.MLDsa / MLDsaParameters.ml_dsa_65).
+// (Org.BouncyCastle.Crypto.Signers.MLDsaSigner / Org.BouncyCastle.Crypto.Parameters.MLDsaParameters.ml_dsa_65).
 using System.Security.Cryptography;
 
 using MLDsa key = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);

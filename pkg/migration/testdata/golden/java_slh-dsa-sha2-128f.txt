@@ -4,7 +4,7 @@ Language: java
 // Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
 
 --- After ---
-// SLH-DSA is not in the JDK (as of JDK 25); use Bouncy Castle 1.79+ (bcprov-jdk18on).
+// SLH-DSA is not in the JDK (as of JDK 27); use Bouncy Castle 1.79+ (bcprov-jdk18on).
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.jcajce.spec.SLHDSAParameterSpec;
 import java.security.KeyPair;
