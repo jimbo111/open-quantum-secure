@@ -26,113 +26,30 @@ func makeCorroborated(f findings.UnifiedFinding) findings.UnifiedFinding {
 // --------------------------------------------------------------------------
 
 func TestCalculateQRS_GradeBoundaries(t *testing.T) {
-	// Each sub-test constructs a finding list whose raw floating-point score
-	// equals exactly one of the grade thresholds (95, 85, 70, 50, 30) after
-	// applying math.Round, then verifies both the integer score and the grade.
+	// n medium-severity vulnerable findings (penalty 1.0 each, each its own
+	// unit) score 100·exp(−0.125·√n). These counts land in each grade band;
+	// the n=1 case is capped at 94 by the "no A+ with vulnerable crypto"
+	// ceiling but 88 is already below it.
 	tests := []struct {
-		name        string
-		ff          []findings.UnifiedFinding
-		wantScore   int
-		wantGrade   string
-		description string
+		n         int
+		wantScore int
+		wantGrade string
 	}{
-		{
-			// 100 - 5*1.0 (medium vulnerable) = 95 → A+
-			name:      "boundary_95_A+",
-			wantScore: 95,
-			wantGrade: "A+",
-			ff: func() []findings.UnifiedFinding {
-				out := make([]findings.UnifiedFinding, 5)
-				for i := range out {
-					out[i] = findings.UnifiedFinding{
-						Algorithm:   &findings.Algorithm{Name: "RSA-2048"},
-						QuantumRisk: findings.QRVulnerable,
-						Severity:    findings.SevMedium,
-					}
-				}
-				return out
-			}(),
-		},
-		{
-			// 100 - 15*1.0 (medium vulnerable) = 85 → A
-			name:      "boundary_85_A",
-			wantScore: 85,
-			wantGrade: "A",
-			ff: func() []findings.UnifiedFinding {
-				out := make([]findings.UnifiedFinding, 15)
-				for i := range out {
-					out[i] = findings.UnifiedFinding{
-						Algorithm:   &findings.Algorithm{Name: "RSA-2048"},
-						QuantumRisk: findings.QRVulnerable,
-						Severity:    findings.SevMedium,
-					}
-				}
-				return out
-			}(),
-		},
-		{
-			// 100 - 30*1.0 (medium vulnerable) = 70 → B
-			name:      "boundary_70_B",
-			wantScore: 70,
-			wantGrade: "B",
-			ff: func() []findings.UnifiedFinding {
-				out := make([]findings.UnifiedFinding, 30)
-				for i := range out {
-					out[i] = findings.UnifiedFinding{
-						Algorithm:   &findings.Algorithm{Name: "RSA-2048"},
-						QuantumRisk: findings.QRVulnerable,
-						Severity:    findings.SevMedium,
-					}
-				}
-				return out
-			}(),
-		},
-		{
-			// 100 - 50*1.0 (medium vulnerable) = 50 → C
-			name:      "boundary_50_C",
-			wantScore: 50,
-			wantGrade: "C",
-			ff: func() []findings.UnifiedFinding {
-				out := make([]findings.UnifiedFinding, 50)
-				for i := range out {
-					out[i] = findings.UnifiedFinding{
-						Algorithm:   &findings.Algorithm{Name: "RSA-2048"},
-						QuantumRisk: findings.QRVulnerable,
-						Severity:    findings.SevMedium,
-					}
-				}
-				return out
-			}(),
-		},
-		{
-			// 100 - 70*1.0 (medium vulnerable) = 30 → D
-			name:      "boundary_30_D",
-			wantScore: 30,
-			wantGrade: "D",
-			ff: func() []findings.UnifiedFinding {
-				out := make([]findings.UnifiedFinding, 70)
-				for i := range out {
-					out[i] = findings.UnifiedFinding{
-						Algorithm:   &findings.Algorithm{Name: "RSA-2048"},
-						QuantumRisk: findings.QRVulnerable,
-						Severity:    findings.SevMedium,
-					}
-				}
-				return out
-			}(),
-		},
+		{1, 88, "A"},
+		{5, 76, "B"},
+		{30, 50, "C"},
+		{70, 35, "D"},
+		{200, 17, "F"},
 	}
-
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			qrs := CalculateQRS(tt.ff)
-			if qrs.Score != tt.wantScore {
-				t.Errorf("score = %d, want %d", qrs.Score, tt.wantScore)
-			}
-			if qrs.Grade != tt.wantGrade {
-				t.Errorf("grade = %q, want %q", qrs.Grade, tt.wantGrade)
-			}
-		})
+		ff := make([]findings.UnifiedFinding, tt.n)
+		for i := range ff {
+			ff[i] = makeVulnerable(findings.SevMedium)
+		}
+		qrs := CalculateQRS(ff)
+		if qrs.Score != tt.wantScore || qrs.Grade != tt.wantGrade {
+			t.Errorf("n=%d: got %d/%s, want %d/%s", tt.n, qrs.Score, qrs.Grade, tt.wantScore, tt.wantGrade)
+		}
 	}
 }
 
@@ -149,36 +66,22 @@ func TestCalculateQRS_GradeBoundaries(t *testing.T) {
 // --------------------------------------------------------------------------
 
 func TestCalculateQRS_RoundingAtHalfPoint(t *testing.T) {
-	// Raw score = 97.5 — verifies math.Round rounds up rather than truncating.
-	ff := []findings.UnifiedFinding{
-		makeCorroborated(makeVulnerable(findings.SevMedium)), // -1.5
-		makeVulnerable(findings.SevMedium),                   // -1.0
+	// scoreFromValue rounds half away from zero rather than truncating.
+	if got := scoreFromValue(97.5); got.Score != 98 || got.Grade != "A+" {
+		t.Errorf("scoreFromValue(97.5) = %d/%s, want 98/A+", got.Score, got.Grade)
 	}
-	qrs := CalculateQRS(ff)
-	// math.Round(97.5) = 98  (Go rounds half away from zero)
-	if qrs.Score != 98 {
-		t.Errorf("expected rounding of 97.5 → 98, got %d", qrs.Score)
-	}
-	if qrs.Grade != "A+" {
-		t.Errorf("grade = %q, want A+", qrs.Grade)
+	if got := scoreFromValue(97.49); got.Score != 97 {
+		t.Errorf("scoreFromValue(97.49) = %d, want 97", got.Score)
 	}
 }
 
 func TestCalculateQRS_RoundingProducesA_Plus_AtExactly94_5(t *testing.T) {
-	// Raw = 100 - 3*1.5 (corroborated medium) - 1*1.0 (plain medium) = 100 - 4.5 - 1.0 = 94.5
-	// math.Round(94.5) = 95 → grade A+
-	ff := []findings.UnifiedFinding{
-		makeCorroborated(makeVulnerable(findings.SevMedium)), // -1.5
-		makeCorroborated(makeVulnerable(findings.SevMedium)), // -1.5
-		makeCorroborated(makeVulnerable(findings.SevMedium)), // -1.5
-		makeVulnerable(findings.SevMedium),                   // -1.0
+	// The grade is derived from the rounded score: 94.5 rounds to 95 → A+.
+	if got := scoreFromValue(94.5); got.Score != 95 || got.Grade != "A+" {
+		t.Errorf("scoreFromValue(94.5) = %d/%s, want 95/A+", got.Score, got.Grade)
 	}
-	qrs := CalculateQRS(ff)
-	if qrs.Score != 95 {
-		t.Errorf("expected math.Round(94.5) = 95, got %d", qrs.Score)
-	}
-	if qrs.Grade != "A+" {
-		t.Errorf("grade at score 95 = %q, want A+", qrs.Grade)
+	if got := scoreFromValue(94.4); got.Score != 94 || got.Grade != "A" {
+		t.Errorf("scoreFromValue(94.4) = %d/%s, want 94/A", got.Score, got.Grade)
 	}
 }
 
@@ -200,9 +103,9 @@ func TestCalculateQRS_SingleFinding(t *testing.T) {
 				QuantumRisk: findings.QRVulnerable,
 				Severity:    findings.SevCritical,
 			},
-			// 100 - 2.0 = 98
-			wantScore: 98,
-			wantGrade: "A+",
+			// 100·exp(−0.125·2.0) = 77.9
+			wantScore: 78,
+			wantGrade: "B",
 		},
 		{
 			name: "single_weakened",
@@ -211,9 +114,9 @@ func TestCalculateQRS_SingleFinding(t *testing.T) {
 				QuantumRisk: findings.QRWeakened,
 				Severity:    findings.SevLow,
 			},
-			// 100 - 0.5 = 99.5 → math.Round(99.5) = 100 (rounds half away from zero)
-			wantScore: 100,
-			wantGrade: "A+",
+			// 100·exp(−0.125·0.5) = 93.9
+			wantScore: 94,
+			wantGrade: "A",
 		},
 		{
 			name: "single_deprecated",
@@ -222,9 +125,9 @@ func TestCalculateQRS_SingleFinding(t *testing.T) {
 				QuantumRisk: findings.QRDeprecated,
 				Severity:    findings.SevCritical,
 			},
-			// 100 - 1.5 = 98.5 → math.Round(98.5) = 99 (rounds half away from zero)
-			wantScore: 99,
-			wantGrade: "A+",
+			// 100·exp(−0.125·1.5) = 82.9
+			wantScore: 83,
+			wantGrade: "B",
 		},
 		{
 			name: "single_safe",
@@ -233,7 +136,7 @@ func TestCalculateQRS_SingleFinding(t *testing.T) {
 				QuantumRisk: findings.QRSafe,
 				Severity:    findings.SevInfo,
 			},
-			// 100 + 0.5 = 100.5 → clamped to 100
+			// No penalty; the PQC bonus cannot exceed 100.
 			wantScore: 100,
 			wantGrade: "A+",
 		},
@@ -299,21 +202,21 @@ func TestCalculateQRS_OnePQCSafe_CapsAt100(t *testing.T) {
 // --------------------------------------------------------------------------
 
 func TestCalculateQRS_CorroboratedMultiplierApplied(t *testing.T) {
-	// Non-corroborated critical vulnerable: -2.0
+	// Non-corroborated critical vulnerable: penalty 2.0
 	plain := makeVulnerable(findings.SevCritical)
-	// Corroborated critical vulnerable:     -2.0 * 1.5 = -3.0
+	// Corroborated critical vulnerable:     penalty 2.0 * 1.5 = 3.0
 	corr := makeCorroborated(makeVulnerable(findings.SevCritical))
 
 	qrsPlain := CalculateQRS([]findings.UnifiedFinding{plain})
 	qrsCorr := CalculateQRS([]findings.UnifiedFinding{corr})
 
-	// plain: 100 - 2.0 = 98
-	if qrsPlain.Score != 98 {
-		t.Errorf("plain critical: score = %d, want 98", qrsPlain.Score)
+	// plain: 100·exp(−0.125·2.0) = 77.9
+	if qrsPlain.Score != 78 {
+		t.Errorf("plain critical: score = %d, want 78", qrsPlain.Score)
 	}
-	// corroborated: 100 - 3.0 = 97
-	if qrsCorr.Score != 97 {
-		t.Errorf("corroborated critical: score = %d, want 97", qrsCorr.Score)
+	// corroborated: 100·exp(−0.125·3.0) = 68.7
+	if qrsCorr.Score != 69 {
+		t.Errorf("corroborated critical: score = %d, want 69", qrsCorr.Score)
 	}
 	// The corroborated score must be strictly lower.
 	if qrsCorr.Score >= qrsPlain.Score {
@@ -322,18 +225,18 @@ func TestCalculateQRS_CorroboratedMultiplierApplied(t *testing.T) {
 }
 
 func TestCalculateQRS_MixedCorroboratedAndPlain(t *testing.T) {
-	// Two findings: one corroborated high (-1.5*1.5 = -2.25), one plain high (-1.5).
-	// Raw = 100 - 2.25 - 1.5 = 96.25 → math.Round → 96.
+	// Two units: one corroborated high (1.5*1.5 = 2.25), one plain high (1.5).
+	// 100·exp(−0.125·3.75/√2) = 71.8 → 72.
 	ff := []findings.UnifiedFinding{
 		makeCorroborated(makeVulnerable(findings.SevHigh)),
 		makeVulnerable(findings.SevHigh),
 	}
 	qrs := CalculateQRS(ff)
-	if qrs.Score != 96 {
-		t.Errorf("mixed corroborated+plain high: score = %d, want 96", qrs.Score)
+	if qrs.Score != 72 {
+		t.Errorf("mixed corroborated+plain high: score = %d, want 72", qrs.Score)
 	}
-	if qrs.Grade != "A+" {
-		t.Errorf("grade = %q, want A+", qrs.Grade)
+	if qrs.Grade != "B" {
+		t.Errorf("grade = %q, want B", qrs.Grade)
 	}
 }
 
@@ -370,12 +273,13 @@ func TestCalculateQRS_OneCriticalVulnerable(t *testing.T) {
 	ff := []findings.UnifiedFinding{makeVulnerable(findings.SevCritical)}
 	qrs := CalculateQRS(ff)
 
-	// 100 - 2.0 * 1.0 = 98
-	if qrs.Score != 98 {
-		t.Errorf("one critical vulnerable: score = %d, want 98", qrs.Score)
+	// The decay constant is tuned on this case: one critical finding that
+	// is the whole inventory scores 100·exp(−0.125·2.0) = 77.9, a B.
+	if qrs.Score != 78 {
+		t.Errorf("one critical vulnerable: score = %d, want 78", qrs.Score)
 	}
-	if qrs.Grade != "A+" {
-		t.Errorf("one critical vulnerable: grade = %q, want A+", qrs.Grade)
+	if qrs.Grade != "B" {
+		t.Errorf("one critical vulnerable: grade = %q, want B", qrs.Grade)
 	}
 }
 
@@ -446,13 +350,13 @@ func TestCalculateQRS_CorroboratedDeprecated(t *testing.T) {
 	qrsPlain := CalculateQRS([]findings.UnifiedFinding{plain})
 	qrsCorr := CalculateQRS([]findings.UnifiedFinding{corr})
 
-	// plain deprecated: 100 - 1.5 = 98.5 → math.Round(98.5) = 99
-	if qrsPlain.Score != 99 {
-		t.Errorf("plain deprecated: score = %d, want 99 (round 98.5)", qrsPlain.Score)
+	// plain deprecated: 100·exp(−0.125·1.5) = 82.9
+	if qrsPlain.Score != 83 {
+		t.Errorf("plain deprecated: score = %d, want 83", qrsPlain.Score)
 	}
-	// corroborated deprecated: 100 - 1.5*1.5 = 100 - 2.25 = 97.75 → math.Round(97.75) = 98
-	if qrsCorr.Score != 98 {
-		t.Errorf("corroborated deprecated: score = %d, want 98 (round 97.75)", qrsCorr.Score)
+	// corroborated deprecated: 100·exp(−0.125·2.25) = 75.5
+	if qrsCorr.Score != 75 {
+		t.Errorf("corroborated deprecated: score = %d, want 75", qrsCorr.Score)
 	}
 	// Corroborated must have a strictly lower score than plain.
 	if qrsCorr.Score >= qrsPlain.Score {
@@ -465,16 +369,26 @@ func TestCalculateQRS_CorroboratedDeprecated(t *testing.T) {
 // --------------------------------------------------------------------------
 
 func TestCalculateQRS_ScoreFloorIsZero(t *testing.T) {
-	// 50 corroborated critical findings → 100 - 50*3.0 = -50 → clamped to 0.
-	ff := make([]findings.UnifiedFinding, 50)
-	for i := range ff {
-		ff[i] = makeCorroborated(makeVulnerable(findings.SevCritical))
+	// The curve saturates towards 0 instead of clamping at it: 50
+	// corroborated critical findings score 100·exp(−0.125·150/√50) = 7, and
+	// the score keeps falling, never below 0, as more are added.
+	mk := func(n int) []findings.UnifiedFinding {
+		ff := make([]findings.UnifiedFinding, n)
+		for i := range ff {
+			ff[i] = makeCorroborated(makeVulnerable(findings.SevCritical))
+		}
+		return ff
 	}
-	qrs := CalculateQRS(ff)
-	if qrs.Score != 0 {
-		t.Errorf("50 corroborated critical: score = %d, want 0", qrs.Score)
+	qrs := CalculateQRS(mk(50))
+	if qrs.Score != 7 || qrs.Grade != "F" {
+		t.Errorf("50 corroborated critical: got %d/%s, want 7/F", qrs.Score, qrs.Grade)
 	}
-	if qrs.Grade != "F" {
-		t.Errorf("50 corroborated critical: grade = %q, want F", qrs.Grade)
+	prev := qrs.Score
+	for _, n := range []int{100, 500, 5000} {
+		got := CalculateQRS(mk(n))
+		if got.Score < 0 || got.Score > prev || got.Grade != "F" {
+			t.Errorf("n=%d: got %d/%s, want F with 0 <= score <= %d", n, got.Score, got.Grade, prev)
+		}
+		prev = got.Score
 	}
 }

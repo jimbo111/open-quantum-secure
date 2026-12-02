@@ -337,17 +337,21 @@ func TestAuditHNDL_SurplusIsNotClampedToARange(t *testing.T) {
 	}
 }
 
-// TestAuditHNDL_ReferenceYearDefault verifies the documented "post-CRQC clamp"
-// at moscaReferenceYear + moscaCRQCWindow = 2031. Stubbing nowFn to 2035
-// makes defaultTimeToCRQC return 0 (not negative).
+// TestAuditHNDL_PostCRQCClampsToZero verifies the documented post-horizon
+// behaviour. The horizon used to clamp to 0 after 2031; it is now held at
+// MinCRQCHorizonYears once the assumed CRQC year (DefaultCRQCYear) has
+// passed, and the condition is reported. The test name is kept for history.
 func TestAuditHNDL_PostCRQCClampsToZero(t *testing.T) {
 	orig := nowFn
 	t.Cleanup(func() { nowFn = orig })
 	nowFn = func() time.Time { return time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 	got := defaultTimeToCRQC()
-	if got != 0 {
-		t.Errorf("defaultTimeToCRQC() in 2035 = %d, want 0 (post-CRQC clamp)", got)
+	if got != MinCRQCHorizonYears {
+		t.Errorf("defaultTimeToCRQC() in 2035 = %d, want %d (post-horizon minimum)", got, MinCRQCHorizonYears)
+	}
+	if CRQCHorizonMessage() == "" {
+		t.Error("CRQCHorizonMessage() in 2035 is empty, want a past-horizon note")
 	}
 }
 

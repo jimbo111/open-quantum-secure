@@ -13,10 +13,22 @@ import (
 // Values are conservative upper bounds sourced from industry retention requirements:
 //   - medical: HIPAA requires records for 6 years; state laws can require 30+ years for
 //     specific categories (lifetime records, minors, etc.).
-//   - finance: SEC Rule 17a-4 requires broker-dealer records for 7 years; bank exam
-//     data often retained for the same period.
+//   - finance: 7 years is the regulatory minimum for a broker-dealer: SEC
+//     Rule 17a-4 keeps core books and records for 6 years, and audit records
+//     are kept for 7 (Sarbanes-Oxley, 17 CFR 210.2-06). It is a floor, not
+//     a typical value: mortgage, pension and
+//     insurance records are kept for decades. Pass --data-lifetime-years
+//     when the data in scope outlives it.
 //   - state: Classified government data may be sensitive for decades; 50 years covers
 //     diplomatic cables, defence contracts, and long-term strategic material.
+//   - gov: Unclassified government and public-sector data (citizen records,
+//     tax, benefits, procurement). 25 years matches the default automatic
+//     declassification age for US national-security information (E.O. 13526)
+//     and sits between "generic" and "state".
+//   - telecom: Carrier data (subscriber records, signalling, lawful-intercept
+//     and billing data). Statutory retention is short (months to ~2 years),
+//     but subscriber identity keys and network credentials stay in service
+//     for about a decade, so 10 years is used.
 //   - infra: Critical infrastructure operational data (SCADA logs, grid telemetry)
 //     retained for 20 years under NERC CIP and similar regimes.
 //   - code: Source code and build artefacts are typically rotated within one major
@@ -27,6 +39,8 @@ var SectorShelfLife = map[string]int{
 	"medical": 30,
 	"finance": 7,
 	"state":   50,
+	"gov":     25,
+	"telecom": 10,
 	"infra":   20,
 	"code":    5,
 	"generic": 10,

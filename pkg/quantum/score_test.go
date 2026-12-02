@@ -36,35 +36,29 @@ func TestCalculateQRS_AllPQCSafe(t *testing.T) {
 }
 
 func TestCalculateQRS_AllVulnerable(t *testing.T) {
-	// 20 critical vulnerable findings: penalty = 20 * 2.0 = 40, score = 60
-	ff := make([]findings.UnifiedFinding, 20)
-	for i := range ff {
-		ff[i] = findings.UnifiedFinding{
-			Algorithm:   &findings.Algorithm{Name: "RSA-2048"},
-			QuantumRisk: findings.QRVulnerable,
-			Severity:    findings.SevCritical,
+	mk := func(n int) []findings.UnifiedFinding {
+		ff := make([]findings.UnifiedFinding, n)
+		for i := range ff {
+			ff[i] = findings.UnifiedFinding{
+				Algorithm:   &findings.Algorithm{Name: "RSA-2048"},
+				QuantumRisk: findings.QRVulnerable,
+				Severity:    findings.SevCritical,
+			}
 		}
+		return ff
 	}
-	qrs := CalculateQRS(ff)
-	if qrs.Score > 65 {
-		t.Errorf("20 critical: score = %d, want <= 65", qrs.Score)
+	// 20 critical vulnerable findings: 100·exp(−0.125·40/√20) = 33 → D
+	qrs := CalculateQRS(mk(20))
+	if qrs.Score != 33 || qrs.Grade != "D" {
+		t.Errorf("20 critical: got %d/%s, want 33/D", qrs.Score, qrs.Grade)
 	}
 
-	// 60 critical vulnerable findings → score 100 - 120 = 0 (clamped)
-	ff2 := make([]findings.UnifiedFinding, 60)
-	for i := range ff2 {
-		ff2[i] = findings.UnifiedFinding{
-			Algorithm:   &findings.Algorithm{Name: "RSA-2048"},
-			QuantumRisk: findings.QRVulnerable,
-			Severity:    findings.SevCritical,
-		}
-	}
-	qrs2 := CalculateQRS(ff2)
-	if qrs2.Score != 0 {
-		t.Errorf("60 critical: score = %d, want 0", qrs2.Score)
-	}
-	if qrs2.Grade != "F" {
-		t.Errorf("60 critical: grade = %q, want F", qrs2.Grade)
+	// 60 critical vulnerable findings: 100·exp(−0.125·120/√60) = 14 → F.
+	// The score saturates instead of flooring at exactly 0, so inventories
+	// of different sizes stay distinguishable.
+	qrs2 := CalculateQRS(mk(60))
+	if qrs2.Score != 14 || qrs2.Grade != "F" {
+		t.Errorf("60 critical: got %d/%s, want 14/F", qrs2.Score, qrs2.Grade)
 	}
 }
 
@@ -106,14 +100,24 @@ func TestCalculateQRS_Deprecated(t *testing.T) {
 		{Algorithm: &findings.Algorithm{Name: "MD5"}, QuantumRisk: findings.QRDeprecated, Severity: findings.SevCritical},
 	}
 	qrs := CalculateQRS(ff)
-	// One deprecated: -1.5 → score 98
-	if qrs.Score < 95 || qrs.Score > 100 {
-		t.Errorf("one deprecated: score = %d, want ~98", qrs.Score)
+	// One classically broken algorithm: 100·exp(−0.125·1.5) = 83
+	if qrs.Score != 83 {
+		t.Errorf("one deprecated: score = %d, want 83", qrs.Score)
+	}
+
+	// Pre-standard PQC (deprecated at medium severity) is a rename, not a
+	// migration: penalty 0.5 → 94.
+	pre := []findings.UnifiedFinding{
+		{Algorithm: &findings.Algorithm{Name: "Kyber768"}, QuantumRisk: findings.QRDeprecated, Severity: findings.SevMedium},
+	}
+	if got := CalculateQRS(pre); got.Score != 94 {
+		t.Errorf("one pre-standard PQC finding: score = %d, want 94", got.Score)
 	}
 }
 
 func TestCalculateQRS_ScoreClamped(t *testing.T) {
-	// 100 critical vulnerable findings → score should floor at 0
+	// 100 critical vulnerable findings: 100·exp(−0.125·200/√100) = 8 → F,
+	// and the result always stays inside [0, 100].
 	ff := make([]findings.UnifiedFinding, 100)
 	for i := range ff {
 		ff[i] = findings.UnifiedFinding{
@@ -123,8 +127,8 @@ func TestCalculateQRS_ScoreClamped(t *testing.T) {
 		}
 	}
 	qrs := CalculateQRS(ff)
-	if qrs.Score != 0 {
-		t.Errorf("100 critical: score = %d, want 0", qrs.Score)
+	if qrs.Score != 8 {
+		t.Errorf("100 critical: score = %d, want 8", qrs.Score)
 	}
 	if qrs.Grade != "F" {
 		t.Errorf("100 critical: grade = %q, want F", qrs.Grade)
@@ -183,7 +187,7 @@ func TestCalculateQRSWithImpact_WithZones(t *testing.T) {
 }
 
 func TestCalculateQRSWithImpact_AvgBlast(t *testing.T) {
-	// 5 critical vulnerable: score = 100 - 10 = 90
+	// 5 critical vulnerable: 100·exp(−0.125·10/√5) = 57
 	ff := make([]findings.UnifiedFinding, 5)
 	for i := range ff {
 		ff[i] = findings.UnifiedFinding{
@@ -192,10 +196,13 @@ func TestCalculateQRSWithImpact_AvgBlast(t *testing.T) {
 			Severity:    findings.SevCritical,
 		}
 	}
-	base := CalculateQRS(ff) // 90
+	base := CalculateQRS(ff)
+	if base.Score != 57 {
+		t.Fatalf("base score = %d, want 57", base.Score)
+	}
 
 	// Two zones: blast scores 50 and 50 → avg=50
-	// adjusted = 90 * (1 - 0.15*50/100) = 90 * 0.925 = 83.25 → 83
+	// adjusted = 57.18 * (1 - 0.15*50/100) = 57.18 * 0.925 = 52.9 → 53
 	impactResult := &impact.Result{
 		ImpactZones: []impact.ImpactZone{
 			{BlastRadiusScore: 50},
@@ -203,14 +210,13 @@ func TestCalculateQRSWithImpact_AvgBlast(t *testing.T) {
 		},
 	}
 	got := CalculateQRSWithImpact(ff, impactResult)
-	wantScore := 83
-	if got.Score < wantScore-1 || got.Score > wantScore+1 {
-		t.Errorf("avg blast=50: score = %d, want ~%d (base=%d)", got.Score, wantScore, base.Score)
+	if got.Score != 53 {
+		t.Errorf("avg blast=50: score = %d, want 53 (base=%d)", got.Score, base.Score)
 	}
 }
 
 func TestCalculateQRSWithImpact_FloorAtZero(t *testing.T) {
-	// Force base score to 0 then apply blast — result must stay 0
+	// A very low base score with the maximum blast radius stays in [0, base].
 	ff := make([]findings.UnifiedFinding, 100)
 	for i := range ff {
 		ff[i] = findings.UnifiedFinding{
@@ -224,9 +230,11 @@ func TestCalculateQRSWithImpact_FloorAtZero(t *testing.T) {
 			{BlastRadiusScore: 100},
 		},
 	}
+	base := CalculateQRS(ff)
 	got := CalculateQRSWithImpact(ff, impactResult)
-	if got.Score != 0 {
-		t.Errorf("floor: score = %d, want 0", got.Score)
+	// 8.21 * 0.85 = 6.98 → 7
+	if got.Score != 7 || got.Score > base.Score {
+		t.Errorf("floor: score = %d, want 7 (base=%d)", got.Score, base.Score)
 	}
 	if got.Grade != "F" {
 		t.Errorf("floor: grade = %q, want F", got.Grade)

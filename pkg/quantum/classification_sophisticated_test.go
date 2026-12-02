@@ -618,13 +618,14 @@ func TestWarnOnUnknownSector_WarningListsAllSectors(t *testing.T) {
 	}
 }
 
-// TestWarnOnUnknownSector_SixValidSectors confirms exactly 6 entries exist.
+// TestWarnOnUnknownSector_SixValidSectors confirms the preset count (8 since
+// "gov" and "telecom" were added; the test name is kept for history).
 // If someone adds a sector without updating docs, this test detects the drift.
 func TestWarnOnUnknownSector_SixValidSectors(t *testing.T) {
-	const wantCount = 6
+	const wantCount = 8
 	if len(SectorShelfLife) != wantCount {
 		t.Errorf("SectorShelfLife has %d entries, want exactly %d "+
-			"(medical, finance, state, infra, code, generic)",
+			"(medical, finance, state, gov, telecom, infra, code, generic)",
 			len(SectorShelfLife), wantCount)
 	}
 }

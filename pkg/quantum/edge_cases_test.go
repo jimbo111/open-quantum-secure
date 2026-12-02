@@ -446,9 +446,10 @@ func TestQRS_AllPQCSafe_DoesNotExceed100(t *testing.T) {
 	}
 }
 
-// TestQRS_AllVulnerable_FloorIsZero confirms score floors at 0 regardless of count.
+// TestQRS_AllVulnerable_FloorIsZero confirms the score never goes below 0 and
+// an all-critical inventory grades F regardless of count.
 func TestQRS_AllVulnerable_FloorIsZero(t *testing.T) {
-	// 51 critical findings: 100 - 51*2.0 = -2 → clamped to 0
+	// 51 critical findings: 100·exp(−0.125·102/√51) = 17 → F
 	ff := make([]findings.UnifiedFinding, 51)
 	for i := range ff {
 		ff[i] = findings.UnifiedFinding{
@@ -458,8 +459,8 @@ func TestQRS_AllVulnerable_FloorIsZero(t *testing.T) {
 		}
 	}
 	qrs := CalculateQRS(ff)
-	if qrs.Score != 0 {
-		t.Errorf("51 critical findings: Score = %d, want 0 (clamped)", qrs.Score)
+	if qrs.Score != 17 {
+		t.Errorf("51 critical findings: Score = %d, want 17", qrs.Score)
 	}
 	if qrs.Grade != "F" {
 		t.Errorf("51 critical findings: Grade = %q, want F", qrs.Grade)
@@ -473,16 +474,15 @@ func TestQRS_Exact1Point5xCorroborationMath(t *testing.T) {
 		name          string
 		sev           findings.Severity
 		basePenalty   float64
-		plainScore    int // 100 - basePenalty
-		corrScore     int // 100 - basePenalty*1.5 (rounded)
+		plainScore    int // 100·exp(−0.125·basePenalty)
+		corrScore     int // 100·exp(−0.125·basePenalty·1.5)
 	}{
 		// Critical: base penalty 2.0, corroborated 3.0
-		{"critical", findings.SevCritical, 2.0, 98, 97},
-		// High: base penalty 1.5, corroborated 2.25 → 100-2.25=97.75 → round=98
-		{"high", findings.SevHigh, 1.5, 99, 98},
-		// Medium: base penalty 1.0, corroborated 1.5 → 100-1.5=98.5 → round=99
-		//   NOTE: math.Round(98.5) in Go rounds half away from zero = 99
-		{"medium", findings.SevMedium, 1.0, 99, 99},
+		{"critical", findings.SevCritical, 2.0, 78, 69},
+		// High: base penalty 1.5, corroborated 2.25
+		{"high", findings.SevHigh, 1.5, 83, 75},
+		// Medium: base penalty 1.0, corroborated 1.5
+		{"medium", findings.SevMedium, 1.0, 88, 83},
 	}
 
 	for _, tt := range tests {
@@ -500,11 +500,11 @@ func TestQRS_Exact1Point5xCorroborationMath(t *testing.T) {
 			qrsCorr := CalculateQRS([]findings.UnifiedFinding{corr})
 
 			if qrsPlain.Score != tt.plainScore {
-				t.Errorf("%s plain: Score = %d, want %d (100 - %.1f)",
+				t.Errorf("%s plain: Score = %d, want %d (penalty %.1f)",
 					tt.name, qrsPlain.Score, tt.plainScore, tt.basePenalty)
 			}
 			if qrsCorr.Score != tt.corrScore {
-				t.Errorf("%s corroborated: Score = %d, want %d (100 - %.1f*1.5)",
+				t.Errorf("%s corroborated: Score = %d, want %d (penalty %.1f*1.5)",
 					tt.name, qrsCorr.Score, tt.corrScore, tt.basePenalty)
 			}
 			// Corroborated must be <= plain (larger penalty → lower or equal score)
@@ -517,7 +517,7 @@ func TestQRS_Exact1Point5xCorroborationMath(t *testing.T) {
 }
 
 // TestQRS_HighSeverityPlainScore verifies the single-finding plain (non-corroborated)
-// score for high severity: 100 - 1.5 = 98.5 → math.Round = 99.
+// score for high severity: 100·exp(−0.125·1.5) = 82.9 → 83.
 func TestQRS_HighSeverityPlainScore(t *testing.T) {
 	f := findings.UnifiedFinding{
 		Algorithm:   &findings.Algorithm{Name: "ECDSA"},
@@ -525,8 +525,8 @@ func TestQRS_HighSeverityPlainScore(t *testing.T) {
 		Severity:    findings.SevHigh,
 	}
 	qrs := CalculateQRS([]findings.UnifiedFinding{f})
-	if qrs.Score != 99 {
-		t.Errorf("single high-severity finding: Score = %d, want 99 (100 - 1.5 rounded)", qrs.Score)
+	if qrs.Score != 83 {
+		t.Errorf("single high-severity finding: Score = %d, want 83", qrs.Score)
 	}
 }
 
@@ -669,33 +669,24 @@ func TestScoreToGrade_ExactBoundaries(t *testing.T) {
 // finding sets whose exact QRS score lands at the threshold values using
 // non-corroborated medium-severity findings (penalty = 1.0 each).
 //
-//   n medium-vulnerable → score = 100 - n
-//   n=5  → 95 → A+
-//   n=6  → 94 → A   (crosses 95 boundary)
-//   n=15 → 85 → A
-//   n=16 → 84 → B   (crosses 85 boundary)
-//   n=30 → 70 → B
-//   n=31 → 69 → C   (crosses 70 boundary)
-//   n=50 → 50 → C
-//   n=51 → 49 → D   (crosses 50 boundary)
-//   n=70 → 30 → D
-//   n=71 → 29 → F   (crosses 30 boundary)
+//	n medium-vulnerable → score = 100·exp(−0.125·√n)
+//
+// Each finding has no file, so each is its own exposure unit.
 func TestQRS_GradeBoundaryViaFindings(t *testing.T) {
 	tests := []struct {
 		n         int
 		wantScore int
 		wantGrade string
 	}{
-		{5, 95, "A+"},
-		{6, 94, "A"},
-		{15, 85, "A"},
-		{16, 84, "B"},
-		{30, 70, "B"},
-		{31, 69, "C"},
-		{50, 50, "C"},
-		{51, 49, "D"},
-		{70, 30, "D"},
-		{71, 29, "F"},
+		// n medium-severity findings score 100·exp(−0.125·√n).
+		{1, 88, "A"},
+		{2, 84, "B"}, // crosses the 85 boundary
+		{8, 70, "B"},
+		{9, 69, "C"}, // crosses the 70 boundary
+		{31, 50, "C"},
+		{32, 49, "D"}, // crosses the 50 boundary
+		{95, 30, "D"},
+		{96, 29, "F"}, // crosses the 30 boundary
 	}
 
 	for _, tt := range tests {

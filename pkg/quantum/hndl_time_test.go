@@ -14,6 +14,7 @@ package quantum
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,21 +36,20 @@ func withFakeYear(t *testing.T, year int) {
 
 // TestDefaultTimeToCRQC_SpecificYears verifies the function at landmark years.
 //
-//	crqcYear = 2022 + 9 = 2031
-//	remaining = crqcYear - nowFn().Year()
-//	clamped to 0 when negative.
+//	remaining = DefaultCRQCYear (2033) - nowFn().Year()
+//	never less than MinCRQCHorizonYears (1).
 func TestDefaultTimeToCRQC_SpecificYears(t *testing.T) {
 	tests := []struct {
 		year int
 		want int
 		note string
 	}{
-		{2026, 5, "reference year of test suite (5y to CRQC)"},
-		{2030, 1, "one year before CRQC horizon"},
-		{2031, 0, "threshold year: 2031-2031=0, not clamped"},
-		{2032, 0, "first post-threshold year: -1 clamped to 0"},
-		{2033, 0, "second post-threshold year: -2 clamped to 0"},
-		{2050, 0, "well past threshold: -19 clamped to 0"},
+		{2026, 7, "reference year of test suite (7y to CRQC)"},
+		{2031, 2, "two years before the assumed CRQC year"},
+		{2032, 1, "one year before the assumed CRQC year"},
+		{2033, 1, "assumed CRQC year: 0 held at the 1-year minimum"},
+		{2034, 1, "first year past it: -1 held at the 1-year minimum"},
+		{2050, 1, "well past it: -17 held at the 1-year minimum"},
 	}
 
 	for _, tt := range tests {
@@ -61,32 +61,96 @@ func TestDefaultTimeToCRQC_SpecificYears(t *testing.T) {
 				t.Errorf("year=%d defaultTimeToCRQC()=%d, want %d (%s)",
 					tt.year, got, tt.want, tt.note)
 			}
+			if exported := DefaultTimeToCRQCYears(); exported != got {
+				t.Errorf("year=%d DefaultTimeToCRQCYears()=%d, want %d", tt.year, exported, got)
+			}
 		})
 	}
 }
 
-// TestDefaultTimeToCRQC_ClampIsNonNegative verifies the clamp guarantee: the function
-// never returns a negative value, even decades past the CRQC threshold.
-func TestDefaultTimeToCRQC_ClampIsNonNegative(t *testing.T) {
+// TestDefaultTimeToCRQC_NeverBelowMinimum verifies the horizon never drops to
+// zero or below, even decades past the assumed CRQC year. A zero horizon made
+// every finding HIGH regardless of shelf life.
+func TestDefaultTimeToCRQC_NeverBelowMinimum(t *testing.T) {
 	for year := 2026; year <= 2100; year++ {
 		withFakeYear(t, year)
 		got := defaultTimeToCRQC()
-		if got < 0 {
-			t.Errorf("year=%d defaultTimeToCRQC()=%d, want >= 0 (post-threshold clamp violated)", year, got)
+		if got < MinCRQCHorizonYears {
+			t.Errorf("year=%d defaultTimeToCRQC()=%d, want >= %d", year, got, MinCRQCHorizonYears)
 		}
 	}
 }
 
+// TestCRQCHorizon_2032 is the regression test for the old 2022+9 = 2031
+// horizon: in 2032 the time-to-CRQC was 0 and nothing said so.
+func TestCRQCHorizon_2032(t *testing.T) {
+	withFakeYear(t, 2032)
+	if got := defaultTimeToCRQC(); got <= 0 {
+		t.Fatalf("defaultTimeToCRQC() in 2032 = %d, want > 0", got)
+	}
+	if PastCRQCHorizon() {
+		t.Error("PastCRQCHorizon() in 2032 = true with the 2033 default, want false")
+	}
+	if msg := CRQCHorizonMessage(); msg != "" {
+		t.Errorf("CRQCHorizonMessage() in 2032 = %q, want empty", msg)
+	}
+
+	// With the horizon the tool used to assume (2031), 2032 is past it: the
+	// time-to-CRQC stays non-zero and the condition is reported.
+	prev := SetCRQCYear(2031)
+	t.Cleanup(func() { SetCRQCYear(prev) })
+	if got := defaultTimeToCRQC(); got != MinCRQCHorizonYears {
+		t.Errorf("defaultTimeToCRQC() in 2032 with CRQC year 2031 = %d, want %d", got, MinCRQCHorizonYears)
+	}
+	if !PastCRQCHorizon() {
+		t.Error("PastCRQCHorizon() = false, want true")
+	}
+	msg := CRQCHorizonMessage()
+	if !strings.Contains(msg, "past expected CRQC horizon") || !strings.Contains(msg, "2031") {
+		t.Errorf("CRQCHorizonMessage() = %q, want it to say the horizon (2031) has passed", msg)
+	}
+}
+
+// TestSetCRQCYear verifies the override, its return value and the reset.
+func TestSetCRQCYear(t *testing.T) {
+	withFakeYear(t, 2026)
+	if got := CRQCYear(); got != DefaultCRQCYear {
+		t.Fatalf("CRQCYear() = %d, want default %d", got, DefaultCRQCYear)
+	}
+	prev := SetCRQCYear(2040)
+	t.Cleanup(func() { SetCRQCYear(0) })
+	if prev != DefaultCRQCYear {
+		t.Errorf("SetCRQCYear returned %d, want previous %d", prev, DefaultCRQCYear)
+	}
+	if got := CRQCYear(); got != 2040 {
+		t.Errorf("CRQCYear() = %d, want 2040", got)
+	}
+	if got := defaultTimeToCRQC(); got != 14 {
+		t.Errorf("defaultTimeToCRQC() = %d, want 14", got)
+	}
+	// The override feeds the Mosca default: (10+5) - 14 = 1.
+	if got := ComputeHNDLSurplus(10, 5, 0); got != 1 {
+		t.Errorf("ComputeHNDLSurplus(10, 5, 0) = %d, want 1", got)
+	}
+	if prev := SetCRQCYear(0); prev != 2040 {
+		t.Errorf("SetCRQCYear(0) returned %d, want 2040", prev)
+	}
+	if got := CRQCYear(); got != DefaultCRQCYear {
+		t.Errorf("after reset CRQCYear() = %d, want %d", got, DefaultCRQCYear)
+	}
+}
+
 // TestDefaultTimeToCRQC_HNDLLevelTransitionsAcrossThreshold verifies that
-// HNDL urgency for long-lived data correctly transitions across the CRQC threshold.
+// HNDL urgency for long-lived data correctly transitions across the horizon.
 //
-//   shelfLife=10, lag=5: surplus = (10+5) - crqc = 15 - crqc
-//     crqc=12: surplus=3  → HIGH   (crqcYear - fakeYear = 12, i.e. year=2019)
-//     crqc=15: surplus=0  → MEDIUM (crqcYear - fakeYear = 15, i.e. year=2016)
-//     crqc=16: surplus=-1 → LOW    (crqcYear - fakeYear = 16, i.e. year=2015)
+//	shelfLife=10, lag=5: surplus = (10+5) - crqc = 15 - crqc
+//	  crqc=12: surplus=3  → HIGH   (year 2021)
+//	  crqc=15: surplus=0  → MEDIUM (year 2018)
+//	  crqc=16: surplus=-1 → LOW    (year 2017)
 //
-// Post-2031: crqc is clamped to 0; surplus = (10+5)-0 = 15 → HIGH — the urgency
-// is maximum once the CRQC has arrived, not zero.
+// Past the assumed CRQC year the horizon is held at 1: long-lived data stays
+// HIGH, but data with no retention need does not ((0+5)-1 = 4 would be HIGH
+// only because of the migration lag, which is the point of the inequality).
 func TestDefaultTimeToCRQC_HNDLLevelTransitionsAcrossThreshold(t *testing.T) {
 	tests := []struct {
 		fakeYear  int
@@ -96,13 +160,11 @@ func TestDefaultTimeToCRQC_HNDLLevelTransitionsAcrossThreshold(t *testing.T) {
 		wantLevel HNDLLevel
 		note      string
 	}{
-		// Pre-threshold: crqc > 0, Mosca surplus varies
-		{2019, 12, 10, 5, HNDLLevelHigh, "crqc=12 → surplus=3 → HIGH"},
-		{2016, 15, 10, 5, HNDLLevelMedium, "crqc=15 → surplus=0 → MEDIUM"},
-		{2015, 16, 10, 5, HNDLLevelLow, "crqc=16 → surplus=-1 → LOW"},
-		// Post-threshold: crqc clamped to 0 → surplus = shelfLife+lag = 15 → HIGH
-		{2032, 0, 10, 5, HNDLLevelHigh, "post-2031: crqc=0 → surplus=15 → HIGH"},
-		{2050, 0, 10, 5, HNDLLevelHigh, "year 2050: crqc=0 → surplus=15 → HIGH"},
+		{2021, 12, 10, 5, HNDLLevelHigh, "crqc=12 → surplus=3 → HIGH"},
+		{2018, 15, 10, 5, HNDLLevelMedium, "crqc=15 → surplus=0 → MEDIUM"},
+		{2017, 16, 10, 5, HNDLLevelLow, "crqc=16 → surplus=-1 → LOW"},
+		{2034, 1, 10, 5, HNDLLevelHigh, "past the horizon: crqc=1 → surplus=14 → HIGH"},
+		{2050, 1, 10, 5, HNDLLevelHigh, "year 2050: crqc=1 → surplus=14 → HIGH"},
 	}
 
 	for _, tt := range tests {
@@ -122,32 +184,3 @@ func TestDefaultTimeToCRQC_HNDLLevelTransitionsAcrossThreshold(t *testing.T) {
 		})
 	}
 }
-
-// TestComputeHNDLSurplus_WithDefaultCRQC_AtKeyYears verifies ComputeHNDLSurplus
-// end-to-end (crqc=0 → uses nowFn) at specific clock years with medical shelf life.
-//
-//   medical shelfLife=30, lag=5(default): surplus = 35 - crqc
-func TestComputeHNDLSurplus_WithDefaultCRQC_AtKeyYears(t *testing.T) {
-	tests := []struct {
-		year      int
-		wantLevel HNDLLevel
-	}{
-		{2026, HNDLLevelHigh},   // crqc=5, surplus=30 → HIGH
-		{2031, HNDLLevelHigh},   // crqc=0, surplus=35 → HIGH
-		{2100, HNDLLevelHigh},   // crqc=0, surplus=35 → HIGH (CRQC has arrived)
-	}
-	for _, tt := range tests {
-		tt := tt
-		t.Run(fmt.Sprintf("medical_year%d", tt.year), func(t *testing.T) {
-			withFakeYear(t, tt.year)
-			// shelfLife=30 (medical), migLag=0 (→default 5), crqc=0 (→nowFn)
-			surplus := ComputeHNDLSurplus(30, 0, 0)
-			level := HNDLLevelFromSurplus(surplus)
-			if level != tt.wantLevel {
-				t.Errorf("year=%d medical(30y): surplus=%d level=%s, want %s",
-					tt.year, surplus, level, tt.wantLevel)
-			}
-		})
-	}
-}
-
