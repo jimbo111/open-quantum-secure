@@ -798,19 +798,23 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	}
 
 	// Enrich findings with same-file constant resolution (fills missing KeySize).
-	// Skip in diff/quick mode for speed — constant resolution requires full-tree walk.
+	// Only the files that hold a finding still lacking a key size are parsed;
+	// with none, the stage is skipped outright. (It used to walk and parse
+	// the whole tree on every scan — most of the runtime on a large
+	// repository, and all of it on an incremental run.)
 	if opts.Mode != engines.ModeDiff && opts.Mode != engines.ModeQuick {
 		enrichStart := time.Now()
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					fmt.Fprintf(os.Stderr, "WARNING: constresolver panic (skipping enrichment): %v\n%s\n", r, debug.Stack())
-				}
+		if files := filesNeedingKeySize(allFindings); len(files) > 0 {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						fmt.Fprintf(os.Stderr, "WARNING: constresolver panic (skipping enrichment): %v\n%s\n", r, debug.Stack())
+					}
+				}()
+				fileConsts := constresolver.New().CollectFiles(ctx, files)
+				constresolver.EnrichFindingsByFile(allFindings, fileConsts)
 			}()
-			collector := constresolver.New()
-			fileConsts := collector.CollectByFile(ctx, opts.TargetPath)
-			constresolver.EnrichFindingsByFile(allFindings, fileConsts)
-		}()
+		}
 		metrics.EnrichDur = time.Since(enrichStart)
 	}
 
@@ -1123,6 +1127,28 @@ func normalizeFindings(ff []findings.UnifiedFinding) {
 			}
 		}
 	}
+}
+
+// filesNeedingKeySize returns the distinct on-disk files that hold at least
+// one algorithm finding without a key size — the only files constant
+// resolution can contribute anything for.
+func filesNeedingKeySize(ff []findings.UnifiedFinding) []string {
+	seen := make(map[string]bool)
+	var files []string
+	for i := range ff {
+		f := &ff[i]
+		if f.Algorithm == nil || f.Algorithm.KeySize != 0 {
+			continue
+		}
+		p := f.Location.File
+		if p == "" || isSyntheticPath(p) || f.Location.InnerPath != "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		files = append(files, p)
+	}
+	sort.Strings(files)
+	return files
 }
 
 // classifyFindings applies quantum risk classification to each finding.
