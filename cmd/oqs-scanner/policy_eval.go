@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/jimbo111/open-quantum-secure/pkg/compliance"
 	"github.com/jimbo111/open-quantum-secure/pkg/config"
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -22,7 +24,7 @@ import (
 type violationGroup struct {
 	Rule      string
 	Algorithm string
-	Message   string   // representative message (identical within a group)
+	Message   string // representative message (identical within a group)
 	Count     int
 	Locations []string // up to maxExampleLocations "file.go:12" examples
 }
@@ -104,20 +106,120 @@ func formatViolationGroup(g violationGroup) string {
 	return line + " (" + detail + ")"
 }
 
-// validateFailOn validates the --fail-on flag value.
+// normalizeFailOn validates a --fail-on / policy.failOn value and returns it
+// lower-cased and trimmed. policy.Evaluate compares the threshold
+// case-insensitively, so "HIGH" from a config file is a valid threshold; the
+// validator used to reject it before the scan started.
+func normalizeFailOn(failOn string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(failOn))
+	switch normalized {
+	case "", "critical", "high", "medium", "low":
+		return normalized, nil
+	}
+	return "", fmt.Errorf("--fail-on must be one of: critical, high, medium, low (got %q)", failOn)
+}
+
+// validateFailOn validates the --fail-on flag value (case-insensitive).
 func validateFailOn(failOn string) error {
-	if failOn == "" {
-		return nil
+	_, err := normalizeFailOn(failOn)
+	return err
+}
+
+// normalizeFailOnInPlace validates *failOn and writes the normalized value
+// back, for callers that keep using the variable after validation.
+func normalizeFailOnInPlace(failOn *string) error {
+	normalized, err := normalizeFailOn(*failOn)
+	if err != nil {
+		return err
 	}
-	valid := map[string]bool{"critical": true, "high": true, "medium": true, "low": true}
-	if !valid[failOn] {
-		return fmt.Errorf("--fail-on must be one of: critical, high, medium, low")
-	}
+	*failOn = normalized
 	return nil
+}
+
+// complianceStrictEnv is the environment switch for strict compliance mode.
+const complianceStrictEnv = "OQS_COMPLIANCE_STRICT"
+
+// complianceStrict is set by the --compliance-strict flag (see
+// addComplianceStrictFlag).
+var complianceStrict bool
+
+// addComplianceStrictFlag registers --compliance-strict on cmd.
+func addComplianceStrictFlag(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&complianceStrict, "compliance-strict", false,
+		"Treat warn-level compliance advisories as failures (default: only error-level violations fail; also enabled by "+complianceStrictEnv+"=1)")
+}
+
+// complianceStrictEnabled reports whether warn-level compliance advisories
+// should fail the run: --compliance-strict, or OQS_COMPLIANCE_STRICT set to a
+// true value.
+func complianceStrictEnabled() bool {
+	if complianceStrict {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(complianceStrictEnv))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// complianceVerdict summarises one framework's violations for the console.
+// Only error-level violations (Severity "" or "error") make a framework fail;
+// warn-level advisories are recommendations the framework does not formally
+// require and are reported without failing — unless strict mode is on.
+func complianceVerdict(violations []compliance.Violation, strict bool) (pass bool, detail string, errs, warns []compliance.Violation) {
+	errs, warns = compliance.SplitBySeverity(violations)
+	count := func(n int, noun string) string {
+		if n == 1 {
+			return "1 " + noun
+		}
+		return fmt.Sprintf("%d %ss", n, noun)
+	}
+	switch {
+	case len(errs) > 0:
+		detail = count(len(errs), "violation")
+		if len(warns) > 0 {
+			detail += ", " + count(len(warns), "warning")
+		}
+		return false, detail, errs, warns
+	case len(warns) > 0 && strict:
+		return false, count(len(warns), "warning") + ", strict mode", errs, warns
+	case len(warns) > 0:
+		return true, count(len(warns), "warning"), errs, warns
+	}
+	return true, "", errs, warns
+}
+
+// printComplianceResult writes one framework's verdict and grouped
+// violations to stderr, each line prefixed with prefix, and reports whether
+// the framework passed.
+func printComplianceResult(prefix string, fw compliance.Framework, results []findings.UnifiedFinding, strict bool) bool {
+	pass, detail, errs, warns := complianceVerdict(fw.Evaluate(results), strict)
+	status := "PASS"
+	if !pass {
+		status = "FAIL"
+	}
+	if detail != "" {
+		status += " (" + detail + ")"
+	}
+	fmt.Fprintf(os.Stderr, "%s%s Compliance: %s\n", prefix, fw.Name(), status)
+	for _, g := range groupViolations(errs, results) {
+		fmt.Fprintf(os.Stderr, "%s  %s\n", prefix, formatViolationGroup(g))
+	}
+	for _, g := range groupViolations(warns, results) {
+		fmt.Fprintf(os.Stderr, "%s  WARN %s\n", prefix, formatViolationGroup(g))
+	}
+	return pass
 }
 
 // evaluatePolicy runs policy evaluation and returns errFailOn if violations are found.
 func evaluatePolicy(cfg config.Config, failOn string, results []findings.UnifiedFinding, scanResult output.ScanResult) error {
+	// Normalise the threshold so messages show the canonical value and an
+	// invalid one is an error here rather than a silently skipped rule.
+	failOn, err := normalizeFailOn(failOn)
+	if err != nil {
+		return err
+	}
 	pol := policy.Policy{
 		FailOn:               failOn,
 		AllowedAlgorithms:    cfg.Policy.AllowedAlgorithms,
@@ -150,30 +252,26 @@ func evaluatePolicy(cfg config.Config, failOn string, results []findings.Unified
 
 // evaluateCompliance runs compliance evaluation for each requested framework
 // against scan findings. It prints a per-framework summary to stderr and returns
-// errFailOn if any framework has violations. It is a no-op when standards is empty.
+// errFailOn if any framework has error-level violations (or any violation at
+// all in strict mode). Warn-level advisories are printed but do not fail the
+// run. It is a no-op when standards is empty.
 func evaluateCompliance(standards []string, results []findings.UnifiedFinding) error {
 	if len(standards) == 0 {
 		return nil
 	}
-	hasViolations := false
+	strict := complianceStrictEnabled()
+	failed := false
 	for _, id := range standards {
 		fw, ok := compliance.Get(id)
 		if !ok {
 			return fmt.Errorf("--compliance: unsupported standard %q (supported: %s)",
 				id, strings.Join(compliance.SupportedIDs(), ", "))
 		}
-		violations := fw.Evaluate(results)
-		if len(violations) == 0 {
-			fmt.Fprintf(os.Stderr, "%s Compliance: PASS\n", fw.Name())
-			continue
+		if !printComplianceResult("", fw, results, strict) {
+			failed = true
 		}
-		fmt.Fprintf(os.Stderr, "%s Compliance: FAIL (%d violation(s))\n", fw.Name(), len(violations))
-		for _, g := range groupViolations(violations, results) {
-			fmt.Fprintf(os.Stderr, "  %s\n", formatViolationGroup(g))
-		}
-		hasViolations = true
 	}
-	if hasViolations {
+	if failed {
 		return errFailOn
 	}
 	return nil
@@ -270,6 +368,7 @@ func evaluatePolicyAdvisory(cfg config.Config, failOn string, results []findings
 // evaluateComplianceAdvisory runs compliance evaluation in advisory mode: violations
 // are printed to stderr with an [ADVISORY] prefix but always exit 0.
 func evaluateComplianceAdvisory(standards []string, results []findings.UnifiedFinding) {
+	strict := complianceStrictEnabled()
 	for _, id := range standards {
 		fw, ok := compliance.Get(id)
 		if !ok {
@@ -277,14 +376,6 @@ func evaluateComplianceAdvisory(standards []string, results []findings.UnifiedFi
 				id, strings.Join(compliance.SupportedIDs(), ", "))
 			continue
 		}
-		violations := fw.Evaluate(results)
-		if len(violations) == 0 {
-			fmt.Fprintf(os.Stderr, "[ADVISORY] %s Compliance: PASS\n", fw.Name())
-			continue
-		}
-		fmt.Fprintf(os.Stderr, "[ADVISORY] %s Compliance: FAIL (%d violation(s))\n", fw.Name(), len(violations))
-		for _, g := range groupViolations(violations, results) {
-			fmt.Fprintf(os.Stderr, "[ADVISORY]   %s\n", formatViolationGroup(g))
-		}
+		printComplianceResult("[ADVISORY] ", fw, results, strict)
 	}
 }

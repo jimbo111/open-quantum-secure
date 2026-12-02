@@ -122,12 +122,15 @@ func Evaluate(p Policy, ff []findings.UnifiedFinding, qrs *quantum.QRS, summary 
 
 	// --- Rule: requirePQC ---
 	if p.RequirePQC {
-		hasPQC := summary.QuantumSafe > 0 || summary.QuantumResistant > 0
-		if !hasPQC {
+		// Only quantum-safe findings (PQC or hybrid PQC algorithms) count.
+		// "Quantum-resistant" is the bucket for symmetric and hash algorithms
+		// (AES-256, SHA-384): practically every codebase has those, so letting
+		// them satisfy the rule made requirePQC pass without any PQC at all.
+		if summary.QuantumSafe == 0 {
 			violations = append(violations, Violation{
 				Rule:     "require-pqc",
 				Severity: "high",
-				Message:  "no quantum-safe or quantum-resistant findings detected; requirePQC policy requires at least one",
+				Message:  "no post-quantum (quantum-safe) algorithm findings detected; requirePQC policy requires at least one PQC or hybrid PQC algorithm (quantum-resistant symmetric/hash algorithms such as AES-256 do not count)",
 				Finding:  nil,
 			})
 		}

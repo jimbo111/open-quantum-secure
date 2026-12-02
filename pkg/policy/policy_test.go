@@ -58,8 +58,8 @@ func TestPolicyValidate(t *testing.T) {
 
 func algFinding(name string, sev findings.Severity, qr findings.QuantumRisk) findings.UnifiedFinding {
 	return findings.UnifiedFinding{
-		Algorithm:  &findings.Algorithm{Name: name},
-		Severity:   sev,
+		Algorithm:   &findings.Algorithm{Name: name},
+		Severity:    sev,
 		QuantumRisk: qr,
 	}
 }
@@ -218,10 +218,10 @@ func TestEvaluate_FailOn(t *testing.T) {
 
 func TestEvaluate_BlockedAlgorithms(t *testing.T) {
 	tests := []struct {
-		name             string
-		blocked          []string
-		algName          string
-		wantViolations   int
+		name           string
+		blocked        []string
+		algName        string
+		wantViolations int
 	}{
 		{
 			name:           "exact match blocked",
@@ -339,8 +339,8 @@ func TestEvaluate_DependencyFindings_SkipAlgorithmRules(t *testing.T) {
 		depFinding("openssl", findings.SevHigh, findings.QRVulnerable),
 	}
 	p := Policy{
-		AllowedAlgorithms: []string{"AES-256"},  // openssl is not in list
-		BlockedAlgorithms: []string{"openssl"},   // but it shouldn't be checked here
+		AllowedAlgorithms: []string{"AES-256"}, // openssl is not in list
+		BlockedAlgorithms: []string{"openssl"}, // but it shouldn't be checked here
 	}
 	result := Evaluate(p, ff, nil, summaryFrom(ff))
 	if !result.Pass {
@@ -373,11 +373,32 @@ func TestEvaluate_RequirePQC(t *testing.T) {
 			wantViolations: 0,
 		},
 		{
-			name:       "requirePQC true, has quantum-resistant finding — passes",
+			// Quantum-resistant means symmetric/hash algorithms (AES-256,
+			// SHA-384). Every codebase has those; they are not PQC adoption.
+			// This case used to assert the opposite.
+			name:       "requirePQC true, only quantum-resistant symmetric/hash findings — fails",
 			requirePQC: true,
 			findings: []findings.UnifiedFinding{
 				algFinding("RSA-2048", findings.SevHigh, findings.QRVulnerable),
-				algFinding("ML-DSA-65", findings.SevInfo, findings.QRResistant),
+				algFinding("AES-256-GCM", findings.SevInfo, findings.QRResistant),
+				algFinding("SHA-384", findings.SevInfo, findings.QRResistant),
+			},
+			wantViolations: 1,
+		},
+		{
+			name:       "requirePQC true, resistant findings plus one ML-KEM finding — passes",
+			requirePQC: true,
+			findings: []findings.UnifiedFinding{
+				algFinding("AES-256-GCM", findings.SevInfo, findings.QRResistant),
+				algFinding("ML-KEM-768", findings.SevInfo, findings.QRSafe),
+			},
+			wantViolations: 0,
+		},
+		{
+			name:       "requirePQC true, hybrid KEM finding — passes",
+			requirePQC: true,
+			findings: []findings.UnifiedFinding{
+				algFinding("X25519MLKEM768", findings.SevInfo, findings.QRSafe),
 			},
 			wantViolations: 0,
 		},
@@ -425,10 +446,10 @@ func TestEvaluate_MaxQuantumVulnerable(t *testing.T) {
 	}
 
 	tests := []struct {
-		name                 string
-		maxVulnerable        *int
-		numVulnerable        int
-		wantViolations       int
+		name           string
+		maxVulnerable  *int
+		numVulnerable  int
+		wantViolations int
 	}{
 		{
 			name:           "nil (disabled) — no violation even with many vulnerable",

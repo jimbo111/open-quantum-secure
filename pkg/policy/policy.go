@@ -18,8 +18,10 @@ type Policy struct {
 	// algorithm name appears in this list produces a violation.
 	BlockedAlgorithms []string `yaml:"blockedAlgorithms"`
 
-	// RequirePQC requires at least one quantum-safe or quantum-resistant finding
-	// in the scan results. Useful to enforce that a codebase has started PQC adoption.
+	// RequirePQC requires at least one quantum-safe finding (a PQC or hybrid
+	// PQC algorithm such as ML-KEM, ML-DSA or X25519MLKEM768) in the scan
+	// results. Useful to enforce that a codebase has started PQC adoption.
+	// Quantum-resistant symmetric/hash findings (AES-256, SHA-384) do not count.
 	RequirePQC bool `yaml:"requirePQC"`
 
 	// MaxQuantumVulnerable caps the number of quantum-vulnerable findings.

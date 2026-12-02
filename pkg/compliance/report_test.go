@@ -29,7 +29,7 @@ func TestBuildReportData_Compliant(t *testing.T) {
 		algFinding("SHA-512", "hash", 512, findings.QRResistant, ""),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"TestProject", "1.2.3", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "TestProject", "1.2.3", fixedDate)
 
 	if !data.Compliant {
 		t.Errorf("expected Compliant=true, got false; violations: %v", violations)
@@ -60,7 +60,7 @@ func TestBuildReportData_NonCompliant(t *testing.T) {
 		algFinding("SHA-256", "hash", 256, findings.QRResistant, ""),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"MyApp", "0.9.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "MyApp", "0.9.0", fixedDate)
 
 	if data.Compliant {
 		t.Error("expected Compliant=false for non-compliant findings")
@@ -89,7 +89,7 @@ func TestBuildReportData_NonCompliant(t *testing.T) {
 }
 
 func TestBuildReportData_Empty(t *testing.T) {
-	data := BuildReportData(testFW, nil, nil,"", "1.0.0", fixedDate)
+	data := BuildReportData(testFW, nil, nil, "", "1.0.0", fixedDate)
 
 	if !data.Compliant {
 		t.Error("empty findings should be compliant (no violations possible)")
@@ -107,7 +107,7 @@ func TestBuildReportData_Empty(t *testing.T) {
 
 func TestBuildReportData_ScanDateDefault(t *testing.T) {
 	before := time.Now()
-	data := BuildReportData(testFW, nil, nil,"", "1.0.0", time.Time{})
+	data := BuildReportData(testFW, nil, nil, "", "1.0.0", time.Time{})
 	after := time.Now()
 
 	if data.ScanDate.Before(before) || data.ScanDate.After(after) {
@@ -124,7 +124,7 @@ func TestBuildReportData_AlgorithmDedup(t *testing.T) {
 		algFinding("RSA-2048", "asymmetric", 2048, findings.QRVulnerable, ""),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"", "1.0.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "", "1.0.0", fixedDate)
 
 	// Must have exactly 2 unique algorithms: AES-128 and RSA-2048.
 	if len(data.Algorithms) != 2 {
@@ -157,7 +157,7 @@ func TestBuildReportData_MultipleViolations(t *testing.T) {
 		algFinding("AES-128", "symmetric", 128, findings.QRResistant, ""),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"BigProject", "2.0.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "BigProject", "2.0.0", fixedDate)
 
 	if len(data.Violations) < 3 {
 		t.Errorf("expected at least 3 violations (RSA, ECDSA, SHA-256), got %d", len(data.Violations))
@@ -174,7 +174,7 @@ func TestBuildReportData_DependencyFinding(t *testing.T) {
 		},
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"", "1.0.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "", "1.0.0", fixedDate)
 
 	if data.Compliant {
 		t.Error("expected non-compliant for quantum-vulnerable dependency")
@@ -195,7 +195,7 @@ func TestGenerateMarkdown_PassStatus(t *testing.T) {
 		algFinding("SHA-512", "hash", 512, findings.QRResistant, ""),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"GoodProject", "1.0.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "GoodProject", "1.0.0", fixedDate)
 
 	var sb strings.Builder
 	if err := GenerateMarkdown(&sb, data); err != nil {
@@ -224,7 +224,7 @@ func TestGenerateMarkdown_FailStatus(t *testing.T) {
 		algFinding("RSA-2048", "asymmetric", 2048, findings.QRVulnerable, "immediate"),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"LegacyApp", "1.5.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "LegacyApp", "1.5.0", fixedDate)
 
 	var sb strings.Builder
 	if err := GenerateMarkdown(&sb, data); err != nil {
@@ -244,7 +244,7 @@ func TestGenerateMarkdown_FailStatus(t *testing.T) {
 }
 
 func TestGenerateMarkdown_EmptyFindings(t *testing.T) {
-	data := BuildReportData(testFW, nil, nil,"EmptyProject", "1.0.0", fixedDate)
+	data := BuildReportData(testFW, nil, nil, "EmptyProject", "1.0.0", fixedDate)
 
 	var sb strings.Builder
 	if err := GenerateMarkdown(&sb, data); err != nil {
@@ -264,7 +264,7 @@ func TestGenerateMarkdown_MultipleViolations(t *testing.T) {
 		algFinding("SHA-256", "hash", 256, findings.QRResistant, ""),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"MultiViolProject", "2.0.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "MultiViolProject", "2.0.0", fixedDate)
 
 	var sb strings.Builder
 	if err := GenerateMarkdown(&sb, data); err != nil {
@@ -287,7 +287,7 @@ func TestGenerateMarkdown_AlgorithmTable_Approved(t *testing.T) {
 		algFinding("ML-DSA-87", "signature", 0, findings.QRSafe, ""),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"", "1.0.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "", "1.0.0", fixedDate)
 
 	var sb strings.Builder
 	if err := GenerateMarkdown(&sb, data); err != nil {
@@ -311,7 +311,7 @@ func TestGenerateMarkdown_DeduplicatedAlgorithms(t *testing.T) {
 		algFinding("AES-128", "symmetric", 128, findings.QRResistant, ""),
 	}
 	violations := Evaluate(ff)
-	data := BuildReportData(testFW, ff, violations,"", "1.0.0", fixedDate)
+	data := BuildReportData(testFW, ff, violations, "", "1.0.0", fixedDate)
 
 	var sb strings.Builder
 	if err := GenerateMarkdown(&sb, data); err != nil {
@@ -329,7 +329,7 @@ func TestGenerateMarkdown_DeduplicatedAlgorithms(t *testing.T) {
 }
 
 func TestGenerateMarkdown_ProjectDefault(t *testing.T) {
-	data := BuildReportData(testFW, nil, nil,"", "1.0.0", fixedDate)
+	data := BuildReportData(testFW, nil, nil, "", "1.0.0", fixedDate)
 
 	var sb strings.Builder
 	if err := GenerateMarkdown(&sb, data); err != nil {
@@ -342,7 +342,7 @@ func TestGenerateMarkdown_ProjectDefault(t *testing.T) {
 
 func TestGenerateMarkdown_VersionPrefix(t *testing.T) {
 	// Version without "v" prefix should get one added.
-	data := BuildReportData(testFW, nil, nil,"P", "2.1.0", fixedDate)
+	data := BuildReportData(testFW, nil, nil, "P", "2.1.0", fixedDate)
 	var sb strings.Builder
 	if err := GenerateMarkdown(&sb, data); err != nil {
 		t.Fatalf("GenerateMarkdown returned error: %v", err)
@@ -389,5 +389,127 @@ func assertContains(t *testing.T, body, needle string) {
 	t.Helper()
 	if !strings.Contains(body, needle) {
 		t.Errorf("expected output to contain %q", needle)
+	}
+}
+
+// fixedViolationsFW is a framework whose Evaluate result is fixed, used to
+// drive the report with chosen severities.
+type fixedViolationsFW struct{ violations []Violation }
+
+func (fixedViolationsFW) ID() string                       { return "fixed" }
+func (fixedViolationsFW) Name() string                     { return "Stub FW" }
+func (fixedViolationsFW) Description() string              { return "Stub FW (test)" }
+func (fixedViolationsFW) ApprovedAlgos() []ApprovedAlgoRef { return nil }
+func (fixedViolationsFW) Deadlines() []DeadlineRef         { return nil }
+func (f fixedViolationsFW) Evaluate([]findings.UnifiedFinding) []Violation {
+	return f.violations
+}
+
+func reportFor(t *testing.T, violations []Violation, strict bool) (ReportData, string) {
+	t.Helper()
+	ff := []findings.UnifiedFinding{
+		algFinding("ML-KEM-768", "kem", 0, findings.QRSafe, ""),
+		algFinding("RSA-2048", "pke", 2048, findings.QRVulnerable, "immediate"),
+	}
+	fw := fixedViolationsFW{violations: violations}
+	data := BuildReportData(fw, ff, violations, "Proj", "1.0.0", fixedDate)
+	if strict {
+		data = data.WithStrict(true)
+	}
+	var sb strings.Builder
+	if err := GenerateMarkdown(&sb, data); err != nil {
+		t.Fatalf("GenerateMarkdown returned error: %v", err)
+	}
+	return data, sb.String()
+}
+
+var (
+	warnViolation = Violation{
+		Algorithm: "ML-KEM-768", Rule: "stub-hybrid-recommended", Severity: "warn",
+		Message: "ML-KEM-768 is a pure PQC KEM; a hybrid is recommended", Deadline: "2030-12-31",
+		Remediation: "Use X25519MLKEM768",
+	}
+	errorViolation = Violation{
+		Algorithm: "RSA-2048", Rule: "stub-quantum-vulnerable",
+		Message: "RSA-2048 is quantum-vulnerable", Deadline: "2030-12-31",
+		Remediation: "Migrate to ML-KEM",
+	}
+)
+
+// TestReport_WarnOnlyIsPass: warn-level violations are advisories
+// (framework.go documents them as not formally required). A report with only
+// warnings must be PASS with a warnings count, not FAIL.
+func TestReport_WarnOnlyIsPass(t *testing.T) {
+	data, out := reportFor(t, []Violation{warnViolation}, false)
+	if !data.Compliant {
+		t.Error("warn-only report must be Compliant")
+	}
+	if data.Errors != 0 || data.Warnings != 1 {
+		t.Errorf("Errors/Warnings = %d/%d, want 0/1", data.Errors, data.Warnings)
+	}
+	assertContains(t, out, "**Status:** PASS (1 warning)")
+	assertContains(t, out, "No violations found.")
+	assertContains(t, out, "## Warnings")
+	assertContains(t, out, "stub-hybrid-recommended")
+	if strings.Contains(out, "NOT APPROVED") {
+		t.Error("an algorithm with only an advisory must not be listed as NOT APPROVED")
+	}
+	if strings.Contains(out, "requiring remediation") {
+		t.Error("executive summary must not count advisories as violations requiring remediation")
+	}
+}
+
+// TestReport_ErrorsAndWarningsCountedSeparately: FAIL is decided by errors;
+// the status line and the executive summary count the two kinds separately.
+func TestReport_ErrorsAndWarningsCountedSeparately(t *testing.T) {
+	data, out := reportFor(t, []Violation{warnViolation, errorViolation, warnViolation}, false)
+	if data.Compliant {
+		t.Error("report with an error violation must not be Compliant")
+	}
+	if data.Errors != 1 || data.Warnings != 2 {
+		t.Errorf("Errors/Warnings = %d/%d, want 1/2", data.Errors, data.Warnings)
+	}
+	assertContains(t, out, "**Status:** FAIL (1 violation, 2 warnings)")
+	assertContains(t, out, "1 violation was found requiring remediation.")
+	assertContains(t, out, "| RSA-2048 | Vulnerable | NOT APPROVED |")
+	// The error is listed under Violations, before the Warnings section.
+	vi := strings.Index(out, "## Violations")
+	wi := strings.Index(out, "## Warnings")
+	ei := strings.Index(out, "stub-quantum-vulnerable")
+	if vi < 0 || wi < 0 || ei < vi || ei > wi {
+		t.Errorf("error violation should be listed under Violations (v=%d e=%d w=%d)", vi, ei, wi)
+	}
+}
+
+// TestReport_StrictTreatsWarningsAsFailures covers the opt-in strict mode.
+func TestReport_StrictTreatsWarningsAsFailures(t *testing.T) {
+	data, out := reportFor(t, []Violation{warnViolation}, true)
+	if data.Compliant {
+		t.Error("strict mode: a warning must make the report non-compliant")
+	}
+	assertContains(t, out, "**Status:** FAIL (1 warning, strict mode)")
+}
+
+// TestReport_RuleLineShowsRuleID: the "Rule" label used to print the
+// violation message; it must print the machine-readable rule ID, with the
+// message on its own "Finding" line.
+func TestReport_RuleLineShowsRuleID(t *testing.T) {
+	_, out := reportFor(t, []Violation{errorViolation}, false)
+	assertContains(t, out, "**Rule:** stub-quantum-vulnerable")
+	assertContains(t, out, "**Finding:** RSA-2048 is quantum-vulnerable")
+	if strings.Contains(out, "**Rule:** RSA-2048 is quantum-vulnerable") {
+		t.Error("Rule line must not carry the message")
+	}
+}
+
+func TestViolation_IsBlocking(t *testing.T) {
+	for sev, want := range map[string]bool{"": true, "error": true, "warn": false, "WARN": false, " warn ": false} {
+		if got := (Violation{Severity: sev}).IsBlocking(); got != want {
+			t.Errorf("IsBlocking(severity %q) = %v, want %v", sev, got, want)
+		}
+	}
+	errs, warns := SplitBySeverity([]Violation{warnViolation, errorViolation})
+	if len(errs) != 1 || len(warns) != 1 || errs[0].Rule != "stub-quantum-vulnerable" {
+		t.Errorf("SplitBySeverity = %v / %v", errs, warns)
 	}
 }
