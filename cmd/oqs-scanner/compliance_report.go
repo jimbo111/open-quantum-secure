@@ -98,6 +98,9 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 				MaxFileMB:       maxFileMB,
 				Timeout:         timeout,
 			}
+			// --no-config means "do not trust repo-supplied scanner settings";
+			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
+			applyNoConfigSuppressionPolicy(&opts, noConfig)
 
 			selected := orch.EffectiveEngines(opts)
 			if len(selected) == 0 {

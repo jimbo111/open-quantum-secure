@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -90,6 +91,24 @@ func buildOrchestrator(scanTarget string) (*orchestrator.Orchestrator, error) {
 	suri := suricatalog.New()
 
 	return orchestrator.New(cs, cscan, ag, sg, cdeps, cdx, sy, cbk, bs, cfgs, kf, tlsp, ct, sshp, zeek, suri), nil
+}
+
+// applyNoConfigSuppressionPolicy makes --no-config also ignore the scanned
+// repository's .oqs-ignore file, so an untrusted repo cannot silently hide
+// findings from a CI gate that deliberately skipped its config.
+//
+// TODO(X2): engines.ScanOptions.IgnoreRepoSuppressions is introduced by the
+// pipeline work item X2. Until that lands in this tree the field does not
+// exist, so it is set reflectively: a no-op (returns false) today, effective
+// as soon as the field is merged. Replace with a plain
+// `opts.IgnoreRepoSuppressions = noConfig` once X2 is in.
+func applyNoConfigSuppressionPolicy(opts *engines.ScanOptions, noConfig bool) bool {
+	f := reflect.ValueOf(opts).Elem().FieldByName("IgnoreRepoSuppressions")
+	if !f.IsValid() || f.Kind() != reflect.Bool || !f.CanSet() {
+		return false
+	}
+	f.SetBool(noConfig)
+	return true
 }
 
 // engineVersionsHash computes a stable SHA-256 hex digest over the

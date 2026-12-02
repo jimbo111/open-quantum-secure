@@ -264,6 +264,9 @@ Example with data lifetime adjustment for healthcare:
 				ZeekX509Path:           zeekX509Path,
 				SuricataEvePath:        suricataEvePath,
 			}
+			// --no-config means "do not trust repo-supplied scanner settings";
+			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
+			applyNoConfigSuppressionPolicy(&opts, noConfig)
 
 			if incremental && noCache {
 				fmt.Fprintf(os.Stderr, "WARNING: --no-cache overrides --incremental, performing full scan.\n")
