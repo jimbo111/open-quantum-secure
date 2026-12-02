@@ -154,9 +154,13 @@ func TestDeprecatedDraftKyber_NeverVulnerable(t *testing.T) {
 				t.Errorf("ClassifyAlgorithm(%q).Risk = %q, want RiskDeprecated", d, got.Risk)
 			}
 
-			// TERTIARY: must be Critical severity (deprecated = critical)
-			if got.Severity != SeverityCritical {
-				t.Errorf("ClassifyAlgorithm(%q).Severity = %q, want SeverityCritical", d, got.Severity)
+			// TERTIARY: pre-standard PQC is superseded, not classically
+			// broken — medium severity, and no HNDL exposure.
+			if got.Severity != SeverityMedium {
+				t.Errorf("ClassifyAlgorithm(%q).Severity = %q, want SeverityMedium", d, got.Severity)
+			}
+			if got.HNDLRisk != "" {
+				t.Errorf("ClassifyAlgorithm(%q).HNDLRisk = %q, want empty", d, got.HNDLRisk)
 			}
 		})
 	}
@@ -214,7 +218,7 @@ func TestTLSGroup_NamesInPQCSafeFamilies(t *testing.T) {
 }
 
 // TestTLSGroup_DraftKyber_NamesInDeprecated confirms that the two draft Kyber
-// codepoint names are in deprecatedAlgorithms and NOT in pqcSafeFamilies.
+// codepoint names are in preStandardPQC and NOT in pqcSafeFamilies.
 // This is the negative half of the sync check above.
 func TestTLSGroup_DraftKyber_NamesInDeprecated(t *testing.T) {
 	draftCodepoints := []uint16{0x6399, 0x636D}
@@ -225,10 +229,10 @@ func TestTLSGroup_DraftKyber_NamesInDeprecated(t *testing.T) {
 		}
 		if pqcSafeFamilies[info.Name] {
 			t.Errorf("0x%04x (%s): name is in pqcSafeFamilies — "+
-				"draft Kyber must be in deprecatedAlgorithms, not pqcSafeFamilies", id, info.Name)
+				"draft Kyber must be in preStandardPQC, not pqcSafeFamilies", id, info.Name)
 		}
-		if !deprecatedAlgorithms[info.Name] {
-			t.Errorf("0x%04x (%s): name is NOT in deprecatedAlgorithms — "+
+		if !preStandardPQC[info.Name] {
+			t.Errorf("0x%04x (%s): name is NOT in preStandardPQC — "+
 				"draft Kyber must be classified Deprecated, not Safe", id, info.Name)
 		}
 		// ClassifyAlgorithm must return Deprecated, never Vulnerable

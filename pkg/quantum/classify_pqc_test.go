@@ -33,13 +33,9 @@ func TestClassifyPQCSafe(t *testing.T) {
 		{"SLH-DSA-SHA2-192s signature", "SLH-DSA-SHA2-192s", "signature", 0},
 		{"SLH-DSA-SHAKE-256f signature", "SLH-DSA-SHAKE-256f", "signature", 0},
 
-		// --- XMSS (stateful hash-based signature) ---
-		{"XMSS signature", "XMSS", "signature", 0},
-		{"XMSS-SHA2-256 signature", "XMSS-SHA2-256", "signature", 0},
-
-		// --- LMS (stateful hash-based signature) ---
-		{"LMS signature", "LMS", "signature", 0},
-		{"LMS-SHA256 signature", "LMS-SHA256", "signature", 0},
+		// XMSS / LMS (stateful hash-based signatures) are safe too, but carry
+		// the SP 800-208 usage caveat as a recommendation — see
+		// TestClassifyStatefulHashBased below.
 
 		// --- K-PQC Round 4 Finalist: SMAUG-T (KEM) ---
 		{"SMAUG-T-128 kem", "SMAUG-T-128", "kem", 0},
@@ -190,8 +186,6 @@ func TestClassifyPQCFamilyName(t *testing.T) {
 		{"ML-KEM bare", "ML-KEM", "kem"},
 		{"ML-DSA bare", "ML-DSA", "signature"},
 		{"SLH-DSA bare", "SLH-DSA", "signature"},
-		{"XMSS bare", "XMSS", "signature"},
-		{"LMS bare", "LMS", "signature"},
 		{"SMAUG-T bare", "SMAUG-T", "kem"},
 		{"HAETAE bare", "HAETAE", "signature"},
 		{"AIMer bare", "AIMer", "signature"},
@@ -242,8 +236,9 @@ func TestClassifyPQCEdgeCases(t *testing.T) {
 		// "superseded, here's the current name" rather than either
 		// "unrecognized, vulnerable" (the old bug) or a bare "safe" that hides
 		// the naming drift.
-		{"Kyber-768 old name", "Kyber-768", "kem", RiskDeprecated, SeverityCritical},
-		{"Dilithium3 old name", "Dilithium3", "signature", RiskDeprecated, SeverityCritical},
+		// Severity is Medium: superseded, not classically broken.
+		{"Kyber-768 old name", "Kyber-768", "kem", RiskDeprecated, SeverityMedium},
+		{"Dilithium3 old name", "Dilithium3", "signature", RiskDeprecated, SeverityMedium},
 		// Falcon is NIST-selected (IR 8413) and on the FIPS 206 standardisation
 		// path, but FIPS 206 itself is still pending — unlike Kyber/Dilithium/
 		// SPHINCS+ above, there is no already-final standard for Falcon to be
@@ -253,13 +248,15 @@ func TestClassifyPQCEdgeCases(t *testing.T) {
 		// primitive and are both PQC-safe.
 		{"Falcon-512 NIST-selected", "Falcon-512", "signature", RiskSafe, SeverityInfo},
 		{"FN-DSA-512 FIPS 206 name", "FN-DSA-512", "signature", RiskSafe, SeverityInfo},
-		{"SPHINCS+ old name", "SPHINCS+", "signature", RiskDeprecated, SeverityCritical},
+		{"SPHINCS+ old name", "SPHINCS+", "signature", RiskDeprecated, SeverityMedium},
 		{"FrodoKEM unknown kem", "FrodoKEM", "kem", RiskVulnerable, SeverityCritical},
 		{"BIKE unknown kem", "BIKE", "kem", RiskVulnerable, SeverityCritical},
 		// HQC was added as NIST's 5th PQC standard (March 2025) — now RiskSafe.
 		{"HQC nist standard kem", "HQC", "kem", RiskSafe, SeverityInfo},
-		{"CRYSTALS-Kyber old", "CRYSTALS-Kyber", "kem", RiskVulnerable, SeverityCritical},
-		{"CRYSTALS-Dilithium old", "CRYSTALS-Dilithium", "signature", RiskVulnerable, SeverityHigh},
+		// The "CRYSTALS-" submission names embed the round-3 family and get
+		// the same pre-standard treatment as the bare names.
+		{"CRYSTALS-Kyber old", "CRYSTALS-Kyber", "kem", RiskDeprecated, SeverityMedium},
+		{"CRYSTALS-Dilithium old", "CRYSTALS-Dilithium", "signature", RiskDeprecated, SeverityMedium},
 
 		// Completely unrelated names
 		{"FooBarPQC unknown", "FooBarPQC", "", RiskUnknown, SeverityLow},
@@ -291,8 +288,6 @@ func TestClassifyPQCSafeRecommendationEmpty(t *testing.T) {
 		{"ML-DSA-44", "signature"}, {"ML-DSA-65", "signature"}, {"ML-DSA-87", "signature"},
 		{"SLH-DSA-SHA2-128s", "signature"}, {"SLH-DSA-SHA2-128f", "signature"},
 		{"SLH-DSA-SHA2-192s", "signature"}, {"SLH-DSA-SHAKE-256f", "signature"},
-		{"XMSS", "signature"}, {"XMSS-SHA2-256", "signature"},
-		{"LMS", "signature"}, {"LMS-SHA256", "signature"},
 		{"SMAUG-T-128", "kem"}, {"SMAUG-T-192", "kem"}, {"SMAUG-T-256", "kem"},
 		{"HAETAE-2", "signature"}, {"HAETAE-3", "signature"}, {"HAETAE-5", "signature"},
 		{"AIMer-128f", "signature"}, {"AIMer-128s", "signature"},
@@ -350,5 +345,19 @@ func TestClassifyKPQCEliminatedMigrationTarget(t *testing.T) {
 				t.Errorf("%q: Recommendation %q does not mention SMAUG-T or HAETAE", alg.algName, rec)
 			}
 		})
+	}
+}
+
+// TestClassifyStatefulHashBased verifies the stateful hash-based signature
+// families stay quantum-safe and carry the SP 800-208 usage restriction.
+func TestClassifyStatefulHashBased(t *testing.T) {
+	for _, name := range []string{"XMSS", "XMSS-SHA2-256", "XMSS^MT", "LMS", "LMS-SHA256", "HSS", "HSS-LMS"} {
+		got := ClassifyAlgorithm(name, "signature", 0)
+		if got.Risk != RiskSafe || got.Severity != SeverityInfo {
+			t.Errorf("%q: got %q/%q, want %q/%q", name, got.Risk, got.Severity, RiskSafe, SeverityInfo)
+		}
+		if !strings.Contains(got.Recommendation, "SP 800-208") {
+			t.Errorf("%q: Recommendation = %q, want the SP 800-208 caveat", name, got.Recommendation)
+		}
 	}
 }

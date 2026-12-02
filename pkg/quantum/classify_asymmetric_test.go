@@ -203,7 +203,7 @@ func TestClassifyAsymmetric_RSA(t *testing.T) {
 			{
 				algName:   "RSAES-PKCS1-v1_5",
 				primitive: "",
-				wantSev:   SeverityHigh,
+				wantSev:   SeverityCritical,
 				wantRec:   []string{"RSA"},
 			},
 		}
@@ -242,7 +242,7 @@ func TestClassifyAsymmetric_RSA(t *testing.T) {
 			{
 				algName:   "RSAES-OAEP",
 				primitive: "",
-				wantSev:   SeverityHigh,
+				wantSev:   SeverityCritical,
 				wantRec:   []string{"RSA"},
 			},
 		}
@@ -407,7 +407,7 @@ func TestClassifyAsymmetric_ECDH_ECDHE(t *testing.T) {
 			algName:   "ECDH",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -439,7 +439,7 @@ func TestClassifyAsymmetric_ECDH_ECDHE(t *testing.T) {
 			algName:   "ECDHE",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -603,7 +603,7 @@ func TestClassifyAsymmetric_DH(t *testing.T) {
 			algName:   "DH",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -635,7 +635,7 @@ func TestClassifyAsymmetric_DH(t *testing.T) {
 			algName:   "FFDH",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -659,7 +659,7 @@ func TestClassifyAsymmetric_DH(t *testing.T) {
 			algName:   "Diffie-Hellman",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 	}
@@ -709,7 +709,7 @@ func TestClassifyAsymmetric_CurveBased(t *testing.T) {
 			algName:   "X25519",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -741,7 +741,7 @@ func TestClassifyAsymmetric_CurveBased(t *testing.T) {
 			algName:   "X448",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 	}
@@ -784,8 +784,8 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "ElGamal",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"NIST PQC"},
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 
 		// ECIES
@@ -810,8 +810,8 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "ECIES",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"NIST PQC"},
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 
 		// MQV
@@ -836,8 +836,8 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "MQV",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"NIST PQC"},
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 
 		// ECMQV
@@ -862,8 +862,8 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "ECMQV",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"NIST PQC"},
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 
 		// DSA
@@ -1065,7 +1065,7 @@ func TestClassifyAsymmetric_PrimitiveSeverityMatrix(t *testing.T) {
 		{"digital-signature", SeverityHigh}, // normalizePrimitive → "signature"
 		{"pke", SeverityCritical},            // pke now routes to key-agree/kem/pke case
 		{"public-key", SeverityCritical},     // normalizePrimitive → "pke" → Critical
-		{"", SeverityHigh},               // default branch
+		{"", SeverityCritical},               // ECDH is kex-only: routed to key-agree by name
 	}
 
 	// Use ECDH as the representative vulnerable algorithm

@@ -39,8 +39,12 @@ func TestClassifyPreStandardPQC_Bare(t *testing.T) {
 			if got.Risk != RiskDeprecated {
 				t.Errorf("ClassifyAlgorithm(%q, %q, 0).Risk = %q, want %q", tt.algName, tt.primitive, got.Risk, RiskDeprecated)
 			}
-			if got.Severity != SeverityCritical {
-				t.Errorf("ClassifyAlgorithm(%q, %q, 0).Severity = %q, want %q", tt.algName, tt.primitive, got.Severity, SeverityCritical)
+			// Superseded, not classically broken: Medium, never HNDL-exposed.
+			if got.Severity != SeverityMedium {
+				t.Errorf("ClassifyAlgorithm(%q, %q, 0).Severity = %q, want %q", tt.algName, tt.primitive, got.Severity, SeverityMedium)
+			}
+			if got.HNDLRisk != "" {
+				t.Errorf("ClassifyAlgorithm(%q, %q, 0).HNDLRisk = %q, want empty", tt.algName, tt.primitive, got.HNDLRisk)
 			}
 			if got.TargetAlgorithm != tt.wantTgt {
 				t.Errorf("ClassifyAlgorithm(%q, %q, 0).TargetAlgorithm = %q, want %q", tt.algName, tt.primitive, got.TargetAlgorithm, tt.wantTgt)
@@ -134,21 +138,31 @@ func TestClassifyPreStandardPQC_Parameterized(t *testing.T) {
 			if got.Risk != RiskDeprecated {
 				t.Errorf("ClassifyAlgorithm(%q, %q, 0).Risk = %q, want %q", tt.algName, tt.primitive, got.Risk, RiskDeprecated)
 			}
-			if got.Severity != SeverityCritical {
-				t.Errorf("ClassifyAlgorithm(%q, %q, 0).Severity = %q, want %q", tt.algName, tt.primitive, got.Severity, SeverityCritical)
+			// Superseded, not classically broken: Medium, never HNDL-exposed.
+			if got.Severity != SeverityMedium {
+				t.Errorf("ClassifyAlgorithm(%q, %q, 0).Severity = %q, want %q", tt.algName, tt.primitive, got.Severity, SeverityMedium)
+			}
+			if got.HNDLRisk != "" {
+				t.Errorf("ClassifyAlgorithm(%q, %q, 0).HNDLRisk = %q, want empty", tt.algName, tt.primitive, got.HNDLRisk)
 			}
 		})
 	}
 }
 
-// TestPreStandardPQCPrefixes_AllInDeprecatedAlgorithms guards against drift
+// TestPreStandardPQCPrefixes_AllInPreStandardPQC guards against drift
 // between the longest-prefix-match list used for parameterized forms and the
-// exact-match deprecatedAlgorithms table used for bare names — every prefix
-// entry must also be a full deprecatedAlgorithms key.
-func TestPreStandardPQCPrefixes_AllInDeprecatedAlgorithms(t *testing.T) {
+// exact-match preStandardPQC table used for bare names — every prefix entry
+// must also be a full preStandardPQC key, and none of them may sit in the
+// classically-broken deprecatedAlgorithms table.
+func TestPreStandardPQCPrefixes_AllInPreStandardPQC(t *testing.T) {
 	for _, prefix := range preStandardPQCPrefixes {
-		if !deprecatedAlgorithms[prefix] {
-			t.Errorf("preStandardPQCPrefixes contains %q, which is not a key in deprecatedAlgorithms", prefix)
+		if !preStandardPQC[prefix] {
+			t.Errorf("preStandardPQCPrefixes contains %q, which is not a key in preStandardPQC", prefix)
+		}
+	}
+	for name := range preStandardPQC {
+		if deprecatedAlgorithms[name] {
+			t.Errorf("%q is in both preStandardPQC and deprecatedAlgorithms", name)
 		}
 	}
 }
@@ -190,20 +204,22 @@ func TestRegression_HybridAndFinalNamesStillSafe(t *testing.T) {
 // ─── B1/F3: HMAC-composite names → inner-hash risk ──────────────────────────
 
 // TestClassifyHMACComposite_DeprecatedInner verifies HMAC wrapping a
-// deprecated hash (MD5/SHA-1) correctly returns RiskDeprecated/Critical
-// instead of falling into a generic "HMAC" bucket that never reaches the
-// hash-family checks (review finding B1/F3).
+// collision-broken hash (MD5/SHA-1) is flagged instead of falling into a
+// generic "HMAC" bucket that never reaches the hash-family checks (review
+// finding B1/F3). HMAC does not depend on collision resistance, so the
+// finding is RiskWeakened/Medium (legacy construction on a transition
+// clock), not the RiskDeprecated/Critical of the bare hash.
 func TestClassifyHMACComposite_DeprecatedInner(t *testing.T) {
 	tests := []string{"HMAC-MD5", "HmacMD5", "HMAC-SHA1", "HmacSHA1"}
 	for _, alg := range tests {
 		alg := alg
 		t.Run(alg, func(t *testing.T) {
 			got := ClassifyAlgorithm(alg, "mac", 0)
-			if got.Risk != RiskDeprecated {
-				t.Errorf("ClassifyAlgorithm(%q, \"mac\", 0).Risk = %q, want %q", alg, got.Risk, RiskDeprecated)
+			if got.Risk != RiskWeakened {
+				t.Errorf("ClassifyAlgorithm(%q, \"mac\", 0).Risk = %q, want %q", alg, got.Risk, RiskWeakened)
 			}
-			if got.Severity != SeverityCritical {
-				t.Errorf("ClassifyAlgorithm(%q, \"mac\", 0).Severity = %q, want %q", alg, got.Severity, SeverityCritical)
+			if got.Severity != SeverityMedium {
+				t.Errorf("ClassifyAlgorithm(%q, \"mac\", 0).Severity = %q, want %q", alg, got.Severity, SeverityMedium)
 			}
 		})
 	}
@@ -232,8 +248,8 @@ func TestClassifyHMACComposite_ResistantInner(t *testing.T) {
 // isLikelyHash heuristic fallback path), not just when tagged "mac".
 func TestClassifyHMACComposite_UnrecognizedPrimitive(t *testing.T) {
 	got := ClassifyAlgorithm("HmacMD5", "", 0)
-	if got.Risk != RiskDeprecated {
-		t.Errorf(`ClassifyAlgorithm("HmacMD5", "", 0).Risk = %q, want %q`, got.Risk, RiskDeprecated)
+	if got.Risk != RiskWeakened {
+		t.Errorf(`ClassifyAlgorithm("HmacMD5", "", 0).Risk = %q, want %q`, got.Risk, RiskWeakened)
 	}
 }
 

@@ -36,8 +36,9 @@ func TestAuditF1_DraftKyberHybridsReturnDeprecated(t *testing.T) {
 					"(must not be RiskVulnerable via X25519 prefix match)",
 					d, got.Risk, RiskDeprecated)
 			}
-			if got.Severity != SeverityCritical {
-				t.Errorf("%q severity = %q, want %q", d, got.Severity, SeverityCritical)
+			// Pre-standard hybrids are superseded, not broken: medium.
+			if got.Severity != SeverityMedium {
+				t.Errorf("%q severity = %q, want %q", d, got.Severity, SeverityMedium)
 			}
 		})
 	}

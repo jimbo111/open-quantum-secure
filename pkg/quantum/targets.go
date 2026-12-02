@@ -60,6 +60,7 @@ var migrationTargets = map[string]MigrationTarget{
 	"RC4":        {Algorithm: "AES-256-GCM", Standard: ""},
 	"RC5":        {Algorithm: "AES-256-GCM", Standard: ""},
 	"BLOWFISH":   {Algorithm: "AES-256-GCM", Standard: ""},
+	"CAST5":      {Algorithm: "AES-256-GCM", Standard: ""},
 	"HAS-160":    {Algorithm: "SHA-256", Standard: ""},
 	// TLS 1.0/1.1: not a NIST FIPS standard, so Standard is blank like the
 	// other "modern but not PQC" entries above. TLS 1.3 is the precondition
@@ -81,6 +82,11 @@ var migrationTargets = map[string]MigrationTarget{
 	"KYBER":     {Algorithm: "ML-KEM-768", Standard: "FIPS 203"},
 	"SPHINCS+":  {Algorithm: "SLH-DSA-SHA2-128f", Standard: "FIPS 205"},
 	"SPHINCS":   {Algorithm: "SLH-DSA-SHA2-128f", Standard: "FIPS 205"},
+	// Draft Kyber hybrids → the standardized ML-KEM hybrid. Standard names
+	// the PQ component's FIPS, like every other entry in this table.
+	"X25519KYBER768DRAFT00":  {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
+	"X25519KYBER512DRAFT00":  {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
+	"X25519KYBER1024DRAFT00": {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
 	// No "FALCON" entry: Falcon's replacement standard (FIPS 206/FN-DSA) is
 	// still pending finalization — unlike Kyber/Dilithium/SPHINCS+ above,
 	// whose FIPS standards are already final — so Falcon is RiskSafe (HQC
