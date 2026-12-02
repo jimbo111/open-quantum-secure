@@ -188,6 +188,11 @@ func securityLevels(alg *findings.Algorithm) (nist, classical *int) {
 }
 
 func hashLevel(digits string) (*int, *int) {
+	// SHA-512/224 and SHA-512/256 compact to "512224" / "512256"; their
+	// strength follows the truncated output length.
+	if strings.HasPrefix(digits, "512") && len(digits) > 3 {
+		digits = digits[3:]
+	}
 	switch {
 	case strings.HasPrefix(digits, "256"):
 		return ptr(2), nil

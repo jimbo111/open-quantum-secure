@@ -328,3 +328,21 @@ func TestNonFIPSPQCNotLevelZero(t *testing.T) {
 		}
 	}
 }
+
+// SHA-512/t is truncated to t bits, so its category follows the output
+// length (SHA-512/256 like SHA-256), not the SHA-512 internal state.
+func TestTruncatedSHA512Levels(t *testing.T) {
+	cases := map[string]*int{
+		"SHA-512/256": intp(2),
+		"SHA512/256":  intp(2),
+		"SHA-512/224": nil,
+		"SHA-512":     intp(5),
+	}
+	for name, want := range cases {
+		a := findings.Algorithm{Name: name}
+		got, _ := securityLevels(&a)
+		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Errorf("securityLevels(%q) nist = %v, want %v", name, got, want)
+		}
+	}
+}
