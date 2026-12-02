@@ -135,7 +135,7 @@ func TestHNDLFormat_JSONSurfacesHNDLRisk(t *testing.T) {
 func TestHNDLFormat_SARIFSurfacesHNDLRisk(t *testing.T) {
 	result := BuildResult("0.1.0", "/src", []string{"cipherscope"}, testFindings())
 	var buf bytes.Buffer
-	if err := WriteSARIF(&buf, result); err != nil {
+	if err := WriteSARIFWithOptions(&buf, result, SARIFOptions{IncludeSafe: true}); err != nil {
 		t.Fatalf("WriteSARIF error: %v", err)
 	}
 

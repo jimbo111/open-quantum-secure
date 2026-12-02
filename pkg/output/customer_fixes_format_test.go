@@ -213,24 +213,27 @@ func TestSARIF_Rule_NoHelp_WithoutRemediation(t *testing.T) {
 	}
 }
 
-func TestSARIF_PartialFingerprints_FromDedupeKey(t *testing.T) {
+// The v1 fingerprint was the raw DedupeKey (absolute path + line), which
+// changed with the checkout path and on any line shift. v2 is a hash of the
+// target-relative location, rule and occurrence index.
+func TestSARIF_PartialFingerprints_V2(t *testing.T) {
 	f := remediatedFinding()
 	log := sarifFor(t, []findings.UnifiedFinding{f})
 	res := log.Runs[0].Results[0]
 
-	fp, ok := res.PartialFingerprints["oqsDedupeKey/v1"]
-	if !ok {
-		t.Fatalf("partialFingerprints must carry oqsDedupeKey/v1, got %v", res.PartialFingerprints)
+	fp, ok := res.PartialFingerprints["oqsDedupeKey/v2"]
+	if !ok || fp == "" {
+		t.Fatalf("partialFingerprints must carry oqsDedupeKey/v2, got %v", res.PartialFingerprints)
 	}
-	if want := f.DedupeKey(); fp != want {
-		t.Errorf("fingerprint = %q, want DedupeKey %q", fp, want)
+	if strings.Contains(fp, f.Location.File) {
+		t.Errorf("fingerprint %q must not embed the absolute path", fp)
 	}
 }
 
 func TestSARIF_PartialFingerprints_StableAcrossRuns(t *testing.T) {
 	ff := []findings.UnifiedFinding{remediatedFinding()}
-	fp1 := sarifFor(t, ff).Runs[0].Results[0].PartialFingerprints["oqsDedupeKey/v1"]
-	fp2 := sarifFor(t, ff).Runs[0].Results[0].PartialFingerprints["oqsDedupeKey/v1"]
+	fp1 := sarifFor(t, ff).Runs[0].Results[0].PartialFingerprints["oqsDedupeKey/v2"]
+	fp2 := sarifFor(t, ff).Runs[0].Results[0].PartialFingerprints["oqsDedupeKey/v2"]
 	if fp1 == "" || fp1 != fp2 {
 		t.Errorf("fingerprint must be stable, got %q vs %q", fp1, fp2)
 	}

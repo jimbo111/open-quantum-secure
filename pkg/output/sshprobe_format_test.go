@@ -263,7 +263,7 @@ func TestSSHProbeFormat_SARIF_PQCFieldsPresent(t *testing.T) {
 	})
 
 	var buf bytes.Buffer
-	if err := WriteSARIF(&buf, result); err != nil {
+	if err := WriteSARIFWithOptions(&buf, result, SARIFOptions{IncludeSafe: true}); err != nil {
 		t.Fatalf("WriteSARIF: %v", err)
 	}
 

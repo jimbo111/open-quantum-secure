@@ -288,7 +288,7 @@ oqs-scanner scan --path . --format html      # Standalone HTML report
 oqs-scanner scan --path . --format csv       # RFC 4180 CSV for Excel/BI pipelines
 ```
 
-The HTML report and JSON output include migration snippets. SARIF carries them in the `properties` block. The table format shows the summary — use `--format html` when you want the full migration guidance. CSV output is RFC 4180 compliant with CRLF line endings and is hardened against Excel formula injection (values starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'`).
+The HTML report and JSON output include migration snippets. SARIF carries them in the `properties` block. SARIF is tuned for GitHub code scanning: rules carry `security-severity`, fingerprints are independent of the checkout path, quantum-safe and info findings are left out, and at most 5000 results are emitted (most severe first; set `OQS_SARIF_MAX_RESULTS` to change the cap, the dropped counts are recorded in `run.properties`). Use JSON, CSV or CBOM for the complete inventory. The table format shows the summary — use `--format html` when you want the full migration guidance. CSV output is RFC 4180 compliant with CRLF line endings and is hardened against Excel formula injection (values starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'`).
 
 ---
 

@@ -44,7 +44,9 @@ func writeSARIFFor(t *testing.T, ff []findings.UnifiedFinding, target string) by
 	t.Helper()
 	result := BuildResult("0.1.0", target, []string{"test-engine"}, ff)
 	var buf bytes.Buffer
-	if err := WriteSARIF(&buf, result); err != nil {
+	// Rendering helper: keep quantum-safe/info findings, which WriteSARIF
+	// drops by default (see TestWriteSARIF_DropsSafeAndInfoByDefault).
+	if err := WriteSARIFWithOptions(&buf, result, SARIFOptions{IncludeSafe: true}); err != nil {
 		t.Fatalf("WriteSARIF error: %v", err)
 	}
 	return buf
@@ -266,7 +268,7 @@ func TestWriteSARIF_AlgorithmRule_PrimitiveProperty(t *testing.T) {
 		{
 			Location:  findings.Location{File: "/x.go", Line: 1},
 			Algorithm: &findings.Algorithm{Name: "AES-256-GCM", Primitive: "ae"},
-			Severity:  findings.SevInfo,
+			Severity:  findings.SevLow,
 		},
 	}
 	buf := writeSARIFFor(t, ff, "/")
@@ -817,7 +819,12 @@ func TestWriteSARIF_QuantumRiskProperties_AllRiskLevels(t *testing.T) {
 					Severity:    findings.SevMedium,
 				},
 			}
-			buf := writeSARIFFor(t, ff, "/")
+			// Safe/resistant findings are dropped from SARIF by default;
+			// this test checks property rendering, so include them.
+			var buf bytes.Buffer
+			if err := WriteSARIFWithOptions(&buf, BuildResult("0.1.0", "/", nil, ff), SARIFOptions{IncludeSafe: true}); err != nil {
+				t.Fatal(err)
+			}
 			log := sarifLogFrom(t, &buf)
 
 			res := log.Runs[0].Results[0]
