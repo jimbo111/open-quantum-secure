@@ -150,6 +150,18 @@ func TestCrossFramework_ViolationsWellFormed(t *testing.T) {
 	}
 }
 
+// TestCrossFramework_ClassicalPublicKeyAlwaysReported: no framework may stay
+// silent about quantum-vulnerable public-key cryptography.
+func TestCrossFramework_ClassicalPublicKeyAlwaysReported(t *testing.T) {
+	for _, fw := range All() {
+		for _, name := range []string{"X25519", "ECDSA", "RSA-2048"} {
+			if vs := xfEval(t, fw.ID(), name); len(vs) == 0 {
+				t.Errorf("%s: no violation for quantum-vulnerable %s", fw.ID(), name)
+			}
+		}
+	}
+}
+
 // TestCrossFramework_ApprovedBaselineClean: algorithms every framework accepts
 // must not produce a blocking violation anywhere.
 func TestCrossFramework_ApprovedBaselineClean(t *testing.T) {
