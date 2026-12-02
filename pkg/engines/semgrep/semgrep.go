@@ -91,7 +91,41 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		return nil, nil
 	}
 
-	return parseSARIF(data)
+	// Rule metadata comes from the YAML of the rules that were actually run.
+	yamlMeta := embeddedRuleMeta()
+	if e.rulesDir != "" {
+		yamlMeta = loadRuleMetaFromFS(os.DirFS(e.rulesDir), ".")
+	}
+	return parseSARIFWithMeta(data, yamlMeta)
+}
+
+// warnf reports a condition that makes the semgrep result incomplete. A
+// variable so tests can capture it.
+var warnf = func(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "WARNING: semgrep: "+format+"\n", args...)
+}
+
+// reportRuleErrors warns about error-level semgrep notifications. A rule
+// with a pattern semgrep cannot parse is silently skipped by semgrep, so
+// without this a broken rule (embedded or from an engines-dir semgrep-rules pack) looks the
+// same as a rule that found nothing. The scan still succeeds with the
+// remaining rules.
+func reportRuleErrors(invs []sarifInputInvocation) {
+	for _, inv := range invs {
+		for _, n := range inv.Notifications {
+			if n.Level != "error" {
+				continue
+			}
+			msg := strings.TrimSpace(n.Message.Text)
+			if i := strings.IndexByte(msg, '\n'); i >= 0 {
+				msg = msg[:i]
+			}
+			if len(msg) > 300 {
+				msg = msg[:300] + "..."
+			}
+			warnf("%s (results from this rule are missing)", msg)
+		}
+	}
 }
 
 // semgrepDefaultMaxTargetBytes is semgrep's built-in --max-target-bytes
@@ -175,8 +209,16 @@ func extractEmbeddedRules() (string, func(), error) {
 	return tmp, cleanup, nil
 }
 
-// parseSARIF decodes SARIF bytes and normalizes them into UnifiedFindings.
+// parseSARIF decodes SARIF produced with the embedded rules and normalizes it
+// into UnifiedFindings.
 func parseSARIF(data []byte) ([]findings.UnifiedFinding, error) {
+	return parseSARIFWithMeta(data, embeddedRuleMeta())
+}
+
+// parseSARIFWithMeta decodes SARIF bytes and normalizes them into
+// UnifiedFindings. yamlMeta is the metadata declared by the rule files that
+// produced the SARIF (rule id -> algorithm/primitive); see rule_meta.go.
+func parseSARIFWithMeta(data []byte, yamlMeta map[string]ruleMetadata) ([]findings.UnifiedFinding, error) {
 	var sarif sarifInput
 	if err := json.Unmarshal(data, &sarif); err != nil {
 		return nil, fmt.Errorf("semgrep: parse sarif: %w", err)
@@ -184,15 +226,17 @@ func parseSARIF(data []byte) ([]findings.UnifiedFinding, error) {
 
 	var result []findings.UnifiedFinding
 	for _, run := range sarif.Runs {
-		// Build a lookup for rule metadata (algorithm, primitive).
-		ruleMeta := buildRuleMetaLookup(run.Tool.Driver.Rules)
-		result = append(result, normalize(run.Results, ruleMeta)...)
+		reportRuleErrors(run.Invocations)
+		// semgrep normally drops custom rule metadata from SARIF; keep
+		// whatever the descriptors do carry and fill the rest from yamlMeta.
+		sarifMeta := buildRuleMetaLookup(run.Tool.Driver.Rules)
+		result = append(result, normalize(run.Results, sarifMeta, yamlMeta)...)
 	}
 	return result, nil
 }
 
 // normalize converts SARIF results into UnifiedFindings.
-func normalize(results []sarifInputResult, ruleMeta map[string]ruleMetadata) []findings.UnifiedFinding {
+func normalize(results []sarifInputResult, sarifMeta, yamlMeta map[string]ruleMetadata) []findings.UnifiedFinding {
 	out := make([]findings.UnifiedFinding, 0, len(results))
 
 	for _, r := range results {
@@ -218,15 +262,22 @@ func normalize(results []sarifInputResult, ruleMeta map[string]ruleMetadata) []f
 			}
 		}
 
-		// Algorithm and primitive from rule metadata, with fallback to ruleID inference.
-		meta := ruleMeta[r.RuleID]
+		// Algorithm and primitive: a name captured from the matched code
+		// (message marker) is the most specific; otherwise rule metadata,
+		// with fallback to ruleID inference.
+		meta := resolveRuleMeta(r.RuleID, sarifMeta, yamlMeta)
 		algName := meta.Algorithm
-		if algName == "" {
-			algName = inferAlgorithmFromRuleID(r.RuleID)
-		}
 		primitive := meta.Primitive
-		if primitive == "" {
-			primitive = primitiveFromRuleID(r.RuleID)
+		if captured := algorithmFromMessage(r.Message.Text); captured != "" {
+			algName = captured
+			primitive = primitiveForCapturedAlgorithm(captured)
+		} else {
+			if algName == "" {
+				algName = inferAlgorithmFromRuleID(r.RuleID)
+			}
+			if primitive == "" {
+				primitive = primitiveFromRuleID(r.RuleID)
+			}
 		}
 
 		if algName != "" {
@@ -428,8 +479,23 @@ type sarifInput struct {
 }
 
 type sarifInputRun struct {
-	Results []sarifInputResult `json:"results"`
-	Tool    sarifInputTool     `json:"tool"`
+	Results     []sarifInputResult     `json:"results"`
+	Tool        sarifInputTool         `json:"tool"`
+	Invocations []sarifInputInvocation `json:"invocations"`
+}
+
+// sarifInputInvocation carries semgrep's own diagnostics. A rule that fails
+// to parse is reported here as an error-level notification and then dropped
+// from the run, while semgrep still produces output for the other rules.
+type sarifInputInvocation struct {
+	Notifications []sarifInputNotification `json:"toolExecutionNotifications"`
+}
+
+type sarifInputNotification struct {
+	Level   string `json:"level"`
+	Message struct {
+		Text string `json:"text"`
+	} `json:"message"`
 }
 
 type sarifInputTool struct {
