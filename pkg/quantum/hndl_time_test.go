@@ -2,15 +2,15 @@ package quantum
 
 // hndl_time_test.go — time-travel tests for defaultTimeToCRQC.
 //
-// Addresses the code-reviewer's "silent clamp after 2031" concern:
-//   - At year 2031: crqcYear (2031) - 2031 = 0, return 0 (threshold year, not clamped).
-//   - At year 2032+: crqcYear - year = negative → clamped to 0.
+// The default horizon counts down to CRQCYear() (DefaultCRQCYear = 2033
+// unless overridden with SetCRQCYear):
+//   - Before the CRQC year: CRQCYear() - year.
+//   - In or after the CRQC year: held at MinCRQCHorizonYears (1), with
+//     PastCRQCHorizon() true and CRQCHorizonMessage() non-empty.
 //
-// We override the package-level nowFn variable (added alongside this test) to inject
-// a fake clock. This is the cleanest approach: no build tags, no go:linkname, no
-// interface wrapping. The variable is documented as test-only in hndl.go.
-//
-// Academic basis: Mosca, IEEE S&P 2018. crqcYear = moscaReferenceYear(2022) + moscaCRQCWindow(9) = 2031.
+// We override the package-level nowFn variable to inject a fake clock. This
+// is the cleanest approach: no build tags, no go:linkname, no interface
+// wrapping. The variable is documented as test-only in hndl.go.
 
 import (
 	"fmt"
