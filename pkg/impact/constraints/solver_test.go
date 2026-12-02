@@ -1,6 +1,7 @@
 package constraints
 
 import (
+	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 	"testing"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/impact"
@@ -28,12 +29,12 @@ func TestCheck(t *testing.T) {
 	}
 
 	tests := []struct {
-		name           string
-		profile        AlgorithmSizeProfile
-		constraint     impact.ConstraintHit
-		wantViolation  bool
-		wantProjected  int
-		wantOverflow   int
+		name          string
+		profile       AlgorithmSizeProfile
+		constraint    impact.ConstraintHit
+		wantViolation bool
+		wantProjected int
+		wantOverflow  int
 	}{
 		{
 			name:    "ML-DSA-65 base64 signature vs 4096B limit — violation",
@@ -152,5 +153,79 @@ func TestCheck(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Check must size the artifact the constrained location holds. ML-KEM-768
+// has a 1184-byte encapsulation key and a 1088-byte ciphertext.
+func TestCheck_ArtifactKind(t *testing.T) {
+	mlkem, _ := Lookup("ML-KEM-768")
+	mldsa, _ := Lookup("ML-DSA-65")
+	tests := []struct {
+		name      string
+		profile   AlgorithmSizeProfile
+		artifact  string
+		max       int
+		wantBytes int // 0 = no violation
+	}{
+		{"kem unknown kind uses larger public key", mlkem, "", 1100, 1184},
+		{"kem ciphertext fits 1100", mlkem, impact.ArtifactCiphertext, 1100, 0},
+		{"kem public key overflows 1100", mlkem, impact.ArtifactPublicKey, 1100, 1184},
+		{"sig public key fits 2048", mldsa, impact.ArtifactPublicKey, 2048, 0},
+		{"sig signature overflows 2048", mldsa, impact.ArtifactSignature, 2048, 3309},
+		{"sig unknown kind uses max(pk, sig)", mldsa, "", 2048, 3309},
+		{"kind absent from profile falls back to largest", mlkem, impact.ArtifactSignature, 1100, 1184},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v := Check(tc.profile, impact.ConstraintHit{MaxBytes: tc.max, EffectiveMax: tc.max, Artifact: tc.artifact})
+			if tc.wantBytes == 0 {
+				if v != nil {
+					t.Fatalf("unexpected violation: %+v", v)
+				}
+				return
+			}
+			if v == nil {
+				t.Fatalf("expected violation with %d projected bytes", tc.wantBytes)
+			}
+			if v.ProjectedBytes != tc.wantBytes {
+				t.Errorf("ProjectedBytes = %d, want %d", v.ProjectedBytes, tc.wantBytes)
+			}
+		})
+	}
+}
+
+func TestDetectFromPath_ArtifactKind(t *testing.T) {
+	tests := []struct {
+		msg  string
+		want string
+	}{
+		{"sigBuf := make([]byte, 256)", impact.ArtifactSignature},
+		{"public_key VARCHAR(512)", impact.ArtifactPublicKey},
+		{"ciphertext := make([]byte, 256)", impact.ArtifactCiphertext},
+		{"buf := make([]byte, 256)", ""},
+	}
+	for _, tc := range tests {
+		hits := DetectFromPath([]findings.FlowStep{{File: "a.go", Line: 1, Message: tc.msg}})
+		if len(hits) != 1 {
+			t.Fatalf("%q: hits = %d, want 1", tc.msg, len(hits))
+		}
+		if hits[0].Artifact != tc.want {
+			t.Errorf("%q: Artifact = %q, want %q", tc.msg, hits[0].Artifact, tc.want)
+		}
+	}
+}
+
+func TestMigrationTargets_NoPathForHybridOrAlreadyStrong(t *testing.T) {
+	for _, id := range []string{"X25519MLKEM768", "mlkem768x25519-sha256", "AES-256-GCM", "AES-256", "sntrup761x25519-sha512"} {
+		if got := MigrationTargets(id); len(got) != 0 {
+			t.Errorf("MigrationTargets(%q) = %v, want none", id, got)
+		}
+	}
+	if got := MigrationTargets("AES-128-CBC"); len(got) != 1 || got[0] != "AES-256" {
+		t.Errorf("MigrationTargets(AES-128-CBC) = %v, want [AES-256]", got)
+	}
+	if got := MigrationTargets("X25519"); len(got) != 1 || got[0] != "ML-KEM-768" {
+		t.Errorf("MigrationTargets(X25519) = %v, want [ML-KEM-768]", got)
 	}
 }
