@@ -156,15 +156,15 @@ func (e *Engine) scanArtifact(ctx context.Context, path string) ([]findings.Unif
 		if dotnet.IsDotNetAssembly(path) {
 			return dotnet.Scan(ctx, path)
 		}
-		return native.Scan(ctx, path)
+		return scanNativeBinary(ctx, path)
 	case strings.HasSuffix(lower, ".exe"):
 		// .exe may be a .NET assembly or a native Windows binary.
 		if dotnet.IsDotNetAssembly(path) {
 			return dotnet.Scan(ctx, path)
 		}
-		return native.Scan(ctx, path)
+		return scanNativeBinary(ctx, path)
 	case strings.HasSuffix(lower, ".so") || strings.HasSuffix(lower, ".dylib"):
-		return native.Scan(ctx, path)
+		return scanNativeBinary(ctx, path)
 	}
 
 	// Magic-byte routing for extensionless files.
@@ -177,24 +177,42 @@ func (e *Engine) scanArtifact(ctx context.Context, path string) ([]findings.Unif
 
 	switch {
 	case isELFMagic(magic):
-		// Try Go binary first; fall back to native scanner.
-		if goFindings, goErr := gobinary.Scan(ctx, path); goErr == nil && len(goFindings) > 0 {
-			return goFindings, nil
-		}
-		return native.Scan(ctx, path)
+		return scanNativeBinary(ctx, path)
 	case isPEMagic(magic):
 		// Check for .NET CLI header before falling back to native PE scanner.
 		if dotnet.IsDotNetAssembly(path) {
 			return dotnet.Scan(ctx, path)
 		}
-		return native.Scan(ctx, path)
-	case native.IsMachOMagic(magic):
-		return native.Scan(ctx, path)
-	case native.IsFatMachOMagic(magic):
-		return native.ScanFatMachO(ctx, path)
+		return scanNativeBinary(ctx, path)
+	case native.IsMachOMagic(magic), native.IsFatMachOMagic(magic):
+		return scanNativeBinary(ctx, path)
 	}
 
 	return nil, nil
+}
+
+// scanNativeBinary scans an ELF, PE (without a CLI header), Mach-O or fat
+// Mach-O binary. Whatever the file name or format, a binary carrying Go
+// build information is additionally scanned as a Go binary, and the two
+// result sets are merged: the Go scan sees the packages linked in (standard
+// library included), the native scan sees crypto constants, strings and,
+// for cgo binaries, the C libraries linked. Neither replaces the other.
+func scanNativeBinary(ctx context.Context, path string) ([]findings.UnifiedFinding, error) {
+	// A gobinary error only means "not usable as a Go binary"; the native
+	// scan still applies.
+	goFindings, _ := gobinary.Scan(ctx, path)
+	if err := ctx.Err(); err != nil {
+		return goFindings, err
+	}
+
+	nativeFindings, err := native.Scan(ctx, path)
+	if err != nil {
+		if len(goFindings) > 0 && ctx.Err() == nil {
+			return goFindings, nil
+		}
+		return goFindings, err
+	}
+	return append(goFindings, nativeFindings...), nil
 }
 
 // isBinaryArtifact returns true if path looks like a binary artifact worth scanning.
@@ -239,7 +257,6 @@ func isELFMagic(magic []byte) bool {
 func isPEMagic(magic []byte) bool {
 	return len(magic) >= 2 && magic[0] == 'M' && magic[1] == 'Z'
 }
-
 
 // readMagicBytes reads up to n bytes from the start of the file.
 func readMagicBytes(path string, n int) ([]byte, error) {
