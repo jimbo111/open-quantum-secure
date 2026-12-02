@@ -374,7 +374,9 @@ func beforeLang(lang string) string {
 // when no specific example exists (never an example of a different algorithm).
 func beforeFor(lang, kind, classicalAlg, family string) string {
 	if blocks, ok := beforeBlocks[beforeLang(lang)]; ok {
-		if b, ok := blocks[kind]; ok {
+		// The EdDSA and Montgomery examples are written for Ed25519/X25519;
+		// an Ed448 or X448 finding gets the placeholder naming its curve.
+		if b, ok := blocks[kind]; ok && !(strings.Contains(classicalAlg, "448") && strings.Contains(b, "25519")) {
 			return jvmStyle(lang, b)
 		}
 	}
