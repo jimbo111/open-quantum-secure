@@ -1,6 +1,7 @@
 package compliance
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -52,11 +53,16 @@ func TestANSSI_PureMLKEMKEX_Flagged(t *testing.T) {
 				QuantumRisk: findings.QRSafe,
 			}
 			v := anssi.Evaluate([]findings.UnifiedFinding{f})
-			if len(v) != 1 {
-				t.Fatalf("pure ML-KEM KEM %q should have 1 ANSSI violation, got %d", name, len(v))
+			if !xfHasRule(v, "anssi-hybrid-kem-required") {
+				t.Errorf("pure ML-KEM KEM %q should get anssi-hybrid-kem-required, got %s", name, xfRules(v))
 			}
-			if v[0].Rule != "anssi-hybrid-kem-required" {
-				t.Errorf("rule = %q, want anssi-hybrid-kem-required", v[0].Rule)
+			// ML-KEM-512 additionally gets the parameter-level advisory.
+			wantLevel := name == "ML-KEM-512"
+			if xfHasRule(v, "anssi-ml-kem-level") != wantLevel {
+				t.Errorf("%q: anssi-ml-kem-level present = %v, want %v", name, !wantLevel, wantLevel)
+			}
+			if errs := xfErrors(v); len(errs) != 0 {
+				t.Errorf("%q: PQC KEM advisories must be warn-level, got %s", name, xfRules(errs))
 			}
 		})
 	}
@@ -77,6 +83,9 @@ func TestANSSI_SLHDSAPasses(t *testing.T) {
 	}
 }
 
+// TestANSSI_MLDSAAllLevelsPasses: no ML-DSA parameter set is a blocking
+// violation. (It used to assert zero violations; standalone ML-DSA now gets
+// the warn-level hybrid-signature advisory, and ML-DSA-44 the level advisory.)
 func TestANSSI_MLDSAAllLevelsPasses(t *testing.T) {
 	for _, name := range []string{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"} {
 		t.Run(name, func(t *testing.T) {
@@ -85,8 +94,8 @@ func TestANSSI_MLDSAAllLevelsPasses(t *testing.T) {
 				QuantumRisk: findings.QRSafe,
 			}
 			v := anssi.Evaluate([]findings.UnifiedFinding{f})
-			if len(v) != 0 {
-				t.Errorf("%q should pass ANSSI; got: %+v", name, v)
+			if errs := xfErrors(v); len(errs) != 0 {
+				t.Errorf("%q should pass ANSSI; got: %+v", name, errs)
 			}
 		})
 	}
@@ -183,5 +192,118 @@ func TestANSSI_RegistrationAndID(t *testing.T) {
 	}
 	if fw.Name() != "ANSSI Guide PQC" {
 		t.Errorf("Name = %q, want ANSSI Guide PQC", fw.Name())
+	}
+}
+
+func anssiFinding(name, prim string, qr findings.QuantumRisk) findings.UnifiedFinding {
+	return findings.UnifiedFinding{
+		Algorithm:   &findings.Algorithm{Name: name, Primitive: prim},
+		QuantumRisk: qr,
+	}
+}
+
+// TestANSSI_MessageFollowsPrimitive: every quantum-vulnerable finding used to
+// be told to adopt a hybrid KEM, including signatures and broken hashes.
+func TestANSSI_MessageFollowsPrimitive(t *testing.T) {
+	sig := anssi.Evaluate([]findings.UnifiedFinding{anssiFinding("RSA-2048", "signature", findings.QRVulnerable)})
+	if len(sig) != 1 || sig[0].Rule != "anssi-quantum-vulnerable" {
+		t.Fatalf("RSA signature: want one anssi-quantum-vulnerable violation, got %+v", sig)
+	}
+	if !strings.Contains(sig[0].Message+sig[0].Remediation, "ML-DSA") {
+		t.Errorf("RSA signature guidance should mention ML-DSA, got %+v", sig[0])
+	}
+	if strings.Contains(sig[0].Remediation, "hybrid KEM") {
+		t.Errorf("RSA signature must not be told to use a hybrid KEM: %q", sig[0].Remediation)
+	}
+
+	kex := anssi.Evaluate([]findings.UnifiedFinding{anssiFinding("ECDH", "key-agree", findings.QRVulnerable)})
+	if len(kex) != 1 || !strings.Contains(kex[0].Remediation, "hybrid KEM") {
+		t.Errorf("ECDH guidance should recommend a hybrid KEM, got %+v", kex)
+	}
+
+	for _, name := range []string{"MD5", "SHA-1"} {
+		h := anssi.Evaluate([]findings.UnifiedFinding{anssiFinding(name, "hash", findings.QRDeprecated)})
+		if len(h) != 1 || h[0].Rule != "anssi-deprecated" {
+			t.Fatalf("%s: want one anssi-deprecated violation, got %+v", name, h)
+		}
+		text := h[0].Message + " " + h[0].Remediation
+		if strings.Contains(text, "quantum-vulnerable") || strings.Contains(text, "KEM") {
+			t.Errorf("%s is a deprecated hash, not a quantum-vulnerable key exchange: %+v", name, h[0])
+		}
+		if !strings.Contains(h[0].Remediation, "SHA-256") {
+			t.Errorf("%s remediation should name SHA-256 or stronger, got %q", name, h[0].Remediation)
+		}
+	}
+}
+
+// TestANSSI_ParameterLevelAdvisories: ML-KEM below 768 and ML-DSA below 65
+// get warn-level advisories.
+func TestANSSI_ParameterLevelAdvisories(t *testing.T) {
+	tests := []struct {
+		name, prim, rule string
+		want             bool
+	}{
+		{"ML-KEM-512", "kem", "anssi-ml-kem-level", true},
+		{"X25519MLKEM512", "key-agree", "anssi-ml-kem-level", true},
+		{"ML-KEM-768", "kem", "anssi-ml-kem-level", false},
+		{"X25519MLKEM768", "key-agree", "anssi-ml-kem-level", false},
+		{"mlkem768x25519-sha256", "kex", "anssi-ml-kem-level", false},
+		{"ML-KEM-1024", "kem", "anssi-ml-kem-level", false},
+		{"ML-DSA-44", "signature", "anssi-ml-dsa-level", true},
+		{"MLDSA44", "signature", "anssi-ml-dsa-level", true},
+		{"ML-DSA-65", "signature", "anssi-ml-dsa-level", false},
+		{"ML-DSA-87", "signature", "anssi-ml-dsa-level", false},
+	}
+	for _, tt := range tests {
+		v := anssi.Evaluate([]findings.UnifiedFinding{anssiFinding(tt.name, tt.prim, findings.QRSafe)})
+		if got := xfHasRule(v, tt.rule); got != tt.want {
+			t.Errorf("%s: %s present = %v, want %v (got %s)", tt.name, tt.rule, got, tt.want, xfRules(v))
+		}
+		if errs := xfErrors(v); len(errs) != 0 {
+			t.Errorf("%s: parameter-level advisories must be warn-level, got %s", tt.name, xfRules(errs))
+		}
+	}
+}
+
+// TestANSSI_HybridSignatureAdvisory: non-hash-based PQC signatures should be
+// hybridised; hash-based signatures (SLH-DSA, XMSS, LMS) are exempt.
+func TestANSSI_HybridSignatureAdvisory(t *testing.T) {
+	const rule = "anssi-hybrid-signature-recommended"
+	warn := []string{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87", "FN-DSA-512"}
+	for _, name := range warn {
+		v := anssi.Evaluate([]findings.UnifiedFinding{anssiFinding(name, "signature", findings.QRSafe)})
+		if !xfHasRule(v, rule) {
+			t.Errorf("%s: standalone PQC signature should get %s, got %s", name, rule, xfRules(v))
+		}
+	}
+	clean := []string{
+		"SLH-DSA-SHA2-128s", "slhdsa-shake-256f", "XMSS", "XMSS^MT", "LMS", "HSS",
+		"MLDSA65-ECDSA-P256-SHA512", "p256_mldsa44",
+	}
+	for _, name := range clean {
+		v := anssi.Evaluate([]findings.UnifiedFinding{anssiFinding(name, "signature", findings.QRSafe)})
+		if xfHasRule(v, rule) {
+			t.Errorf("%s: hash-based or hybrid signature must not get %s", name, rule)
+		}
+	}
+	// SLH-DSA without a hybrid is fully clean.
+	if v := anssi.Evaluate([]findings.UnifiedFinding{anssiFinding("SLH-DSA-SHA2-128s", "signature", findings.QRSafe)}); len(v) != 0 {
+		t.Errorf("SLH-DSA should produce no violation, got %s", xfRules(v))
+	}
+}
+
+// TestANSSI_MilestonesAndSource: 2027 qualification and 2030 procurement
+// milestones, and the cited documents.
+func TestANSSI_MilestonesAndSource(t *testing.T) {
+	var dates []string
+	for _, d := range anssi.Deadlines() {
+		dates = append(dates, d.Date)
+	}
+	if got := strings.Join(dates, ","); got != "2027-01-01,2030-12-31" {
+		t.Errorf("Deadlines() dates = %s, want 2027-01-01,2030-12-31", got)
+	}
+	desc := anssi.Description()
+	if !strings.Contains(desc, "ANSSI views on the Post-Quantum Cryptography transition") || !strings.Contains(desc, "FAQ") {
+		t.Errorf("Description() should cite the ANSSI views papers and the PQC FAQ, got %q", desc)
 	}
 }

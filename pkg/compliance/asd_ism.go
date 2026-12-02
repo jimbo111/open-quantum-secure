@@ -3,25 +3,37 @@ package compliance
 // asdISMFramework implements Framework for the Australian Signals Directorate
 // Information Security Manual (ASD ISM).
 //
-// Source: ASD Information Security Manual (ISM) — Cryptography section, 2024 edition.
-// https://www.cyber.gov.au/resources-business-and-government/essential-cyber-security/ism
+// Sources:
+//   - ASD Information Security Manual (ISM), Guidelines for Cryptography:
+//     https://www.cyber.gov.au/resources-business-and-government/essential-cyber-security/ism
+//   - ASD, "Planning for post-quantum cryptography" (September 2025):
+//     https://www.cyber.gov.au/business-government/secure-design/planning-post-quantum-cryptography
+//
+// Timeline: ASD has a single end date. Traditional asymmetric cryptography
+// (RSA, DH, ECDH, ECDSA), AES-128/192 and SHA-224/256 cease to be approved
+// after the END OF 2030 — there is no separate 2035 tier. Planning milestones:
+// a refined transition plan by end-2026, transition under way by end-2028,
+// transition complete by end-2030.
 //
 // Key properties:
 //   - SLH-DSA IS approved (unlike CNSA 2.0).
-//   - Strict minimum grades: ML-KEM-1024 only (512/768 fail), ML-DSA-87 only (44/65 fail).
-//   - AES-256 required (AES-128/192 insufficient for Australian government systems).
-//   - SHA-384/512 required (SHA-256 insufficient).
-//   - No hybrid requirement (unlike BSI/ANSSI), but hybrid is permitted.
-//   - Quantum-vulnerable algorithms trigger violations with ASD deadlines.
+//   - ML-KEM-1024 and ML-DSA-87 are the long-term parameter sets. ML-KEM-768
+//     and ML-DSA-65 are approved until the end of 2030 only, so they are
+//     reported as warnings with the 2030 deadline. ML-KEM-512 and ML-DSA-44
+//     are not approved and are errors.
+//   - AES-256 and SHA-384/512 are the long-term symmetric/hash choices.
+//   - ASD neither recommends nor prohibits PQ/T hybrids.
 //   - Default-deny: any KEM/signature primitive not explicitly approved above
 //     (FrodoKEM, HQC, Classic McEliece, Falcon/FN-DSA, etc.) is a violation.
 //
-// NOTE: ISM-1917 Rev.3 transitional allowance for ML-KEM-768/ML-DSA-65 (until
-// 2030) unconfirmed against primary PDF — revisit before hardening/softening.
-// The grade checks below (asd-hybrid-sub-1024, asd-ml-kem-grade,
-// asd-ml-dsa-grade) currently reject sub-1024/sub-87 unconditionally; if the
-// transitional allowance is confirmed against the primary ISM text, those
-// checks would need a date-gated carve-out.
+// SOURCE CAVEAT: cyber.gov.au was unreachable when this was written (2026-12).
+// The 2030 end date and planning milestones come from search-result summaries
+// of the ASD pages above; the ML-KEM-768 / ML-DSA-65 "approved until 2030"
+// allowance (ISM-1995) comes from a secondary reproduction of the ISM table
+// (Queensland Government "Planning for quantum computing impacts on
+// encryption" factsheet). This settles the earlier open note about a
+// transitional allowance in favour of warn-until-2030; re-check against the
+// primary ISM text when it is reachable.
 
 import (
 	"strings"
@@ -30,20 +42,26 @@ import (
 )
 
 const (
-	asdDeadlineKEX  = "2030-01-01"
-	asdDeadlineFull = "2035-12-31"
+	asdDeadlinePlan  = "2026-12-31" // refined PQC transition plan
+	asdDeadlineBegin = "2028-12-31" // transition started
+	// asdDeadline is ASD's single end date: traditional asymmetric cryptography,
+	// AES-128/192, SHA-224/256 and the ML-KEM-768 / ML-DSA-65 interim parameter
+	// sets all cease to be approved after it.
+	asdDeadline = "2030-12-31"
 )
 
 type asdISMFramework struct{}
 
-func (asdISMFramework) ID() string          { return "asd-ism" }
-func (asdISMFramework) Name() string        { return "ASD ISM" }
-func (asdISMFramework) Description() string { return "ASD Information Security Manual (2024), Australia" }
+func (asdISMFramework) ID() string   { return "asd-ism" }
+func (asdISMFramework) Name() string { return "ASD ISM" }
+func (asdISMFramework) Description() string {
+	return "ASD Information Security Manual (ISM) and ASD 'Planning for post-quantum cryptography' (Sep 2025), Australia"
+}
 
 func (asdISMFramework) ApprovedAlgos() []ApprovedAlgoRef {
 	return []ApprovedAlgoRef{
-		{"Key Exchange", "ML-KEM-1024", "FIPS 203"},
-		{"Digital Signatures", "ML-DSA-87, SLH-DSA (all)", "FIPS 204, FIPS 205"},
+		{"Key Exchange", "ML-KEM-1024 (ML-KEM-768 approved until end of 2030)", "FIPS 203"},
+		{"Digital Signatures", "ML-DSA-87 (ML-DSA-65 approved until end of 2030), SLH-DSA (all)", "FIPS 204, FIPS 205"},
 		{"Symmetric Encryption", "AES-256", "FIPS 197"},
 		{"Hashing", "SHA-384, SHA-512", "FIPS 180-4"},
 	}
@@ -51,9 +69,20 @@ func (asdISMFramework) ApprovedAlgos() []ApprovedAlgoRef {
 
 func (asdISMFramework) Deadlines() []DeadlineRef {
 	return []DeadlineRef{
-		{"2030-01-01", "Quantum-safe key exchange required for all Australian government systems"},
-		{"2035-12-31", "Full migration to post-quantum cryptography complete"},
+		{asdDeadlinePlan, "Refined post-quantum cryptography transition plan in place"},
+		{asdDeadlineBegin, "Transition to post-quantum cryptography started"},
+		{asdDeadline, "Cease use of traditional asymmetric cryptography (RSA, DH, ECDH, ECDSA), AES-128/192, SHA-224/256, ML-KEM-768 and ML-DSA-65; transition complete"},
 	}
+}
+
+// asdGradeSeverity returns the severity for a sub-maximum ML-KEM / ML-DSA
+// parameter set: the interim sets (ML-KEM-768, ML-DSA-65) are approved until
+// the end of 2030 and only warrant a warning; anything lower is not approved.
+func asdGradeSeverity(variant, interim int) string {
+	if variant >= interim {
+		return "warn"
+	}
+	return "error"
 }
 
 // Evaluate checks each finding in ff against ASD ISM cryptography requirements.
@@ -66,7 +95,7 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 		if f.Algorithm == nil {
 			if v := depViolation(f, "asd-quantum-vulnerable",
 				"quantum-vulnerable dependency must be replaced; ASD ISM requires PQC migration for Australian government systems",
-				asdDeadlineKEX,
+				asdDeadline,
 				"Migrate to an ASD ISM approved PQC library (ML-KEM-1024 for key exchange, ML-DSA-87 for signatures)"); v != nil {
 				violations = append(violations, *v)
 			}
@@ -79,19 +108,26 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 
 		// --- Rule: quantum-vulnerable or deprecated ---
 		if quantumVulnerableOrDeprecated(f) {
-			violations = append(violations, Violation{
+			v := Violation{
 				Algorithm:   name,
 				Rule:        "asd-quantum-vulnerable",
 				Message:     name + " is " + riskDescriptor(f) + "; ASD ISM requires migration to ML-KEM-1024 or ML-DSA-87",
-				Deadline:    asdDeadlineKEX,
+				Deadline:    asdDeadline,
 				Remediation: "Replace with ML-KEM-1024 (key exchange) or ML-DSA-87 (signatures) per ASD ISM",
-			})
+			}
+			if f.QuantumRisk == findings.QRDeprecated && !isPreStandardPQCName(upper) {
+				// MD5, SHA-1, DES, RC4, TLS 1.0 ...: not approved on classical
+				// grounds; PQC algorithms are not the replacement.
+				v.Message = name + " is deprecated and is not an ASD ISM approved algorithm"
+				v.Remediation = classicalRemediation(upper) + "; ASD ISM long-term choices are AES-256 and SHA-384/SHA-512"
+			}
+			violations = append(violations, v)
 			continue
 		}
 
 		// --- Rule: hybrid KEM with sub-1024 ML-KEM grade ---
-		// ASD ISM mandates ML-KEM-1024 even within hybrid combinations. A hybrid
-		// like X25519MLKEM768 uses ML-KEM-768 (insufficient grade) and must fail.
+		// ASD ISM's grade requirement applies inside hybrid combinations too. A
+		// hybrid like X25519MLKEM768 uses ML-KEM-768: a warning until 2030.
 		// This branch runs BEFORE isMLKEMName so hybrids are caught first.
 		// Mirrors CNSA 2.0's cnsa2-hybrid-sub-1024 pattern (cnsa2.go:136).
 		if isHybridKEM(f) {
@@ -100,9 +136,10 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 				violations = append(violations, Violation{
 					Algorithm:   name,
 					Rule:        "asd-hybrid-sub-1024",
-					Message:     "ASD ISM requires ML-KEM-1024; " + name + " is a hybrid KEM using a sub-1024 ML-KEM variant",
-					Deadline:    asdDeadlineKEX,
-					Remediation: "Use a hybrid with ML-KEM-1024 (e.g. X25519MLKEM1024, SecP384r1MLKEM1024) or pure ML-KEM-1024",
+					Severity:    asdGradeSeverity(variant, 768),
+					Message:     "ASD ISM requires ML-KEM-1024 beyond 2030; " + name + " is a hybrid KEM using a sub-1024 ML-KEM variant (ML-KEM-768 is approved until the end of 2030 only)",
+					Deadline:    asdDeadline,
+					Remediation: "Use a hybrid with ML-KEM-1024 (e.g. SecP384r1MLKEM1024) or pure ML-KEM-1024",
 				})
 			}
 			continue
@@ -117,9 +154,10 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 				violations = append(violations, Violation{
 					Algorithm:   name,
 					Rule:        "asd-ml-kem-grade",
-					Message:     "ASD ISM requires ML-KEM-1024; " + name + " does not meet the minimum grade",
-					Deadline:    asdDeadlineKEX,
-					Remediation: "Upgrade to ML-KEM-1024; ASD ISM does not accept ML-KEM-512 or ML-KEM-768",
+					Severity:    asdGradeSeverity(variant, 768),
+					Message:     "ASD ISM requires ML-KEM-1024 beyond 2030; " + name + " does not meet that grade (ML-KEM-768 is approved until the end of 2030 only, ML-KEM-512 is not approved)",
+					Deadline:    asdDeadline,
+					Remediation: "Upgrade to ML-KEM-1024; ASD ISM does not approve ML-KEM-512, and ML-KEM-768 only until the end of 2030",
 				})
 			}
 			continue
@@ -134,9 +172,10 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 				violations = append(violations, Violation{
 					Algorithm:   name,
 					Rule:        "asd-ml-dsa-grade",
-					Message:     "ASD ISM requires ML-DSA-87; " + name + " does not meet the minimum grade",
-					Deadline:    asdDeadlineFull,
-					Remediation: "Upgrade to ML-DSA-87; ASD ISM does not accept ML-DSA-44 or ML-DSA-65",
+					Severity:    asdGradeSeverity(variant, 65),
+					Message:     "ASD ISM requires ML-DSA-87 beyond 2030; " + name + " does not meet that grade (ML-DSA-65 is approved until the end of 2030 only, ML-DSA-44 is not approved)",
+					Deadline:    asdDeadline,
+					Remediation: "Upgrade to ML-DSA-87; ASD ISM does not approve ML-DSA-44, and ML-DSA-65 only until the end of 2030",
 				})
 			}
 			continue
@@ -167,7 +206,7 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 				Algorithm:   name,
 				Rule:        "asd-kem-not-approved",
 				Message:     name + " is not an ASD ISM approved KEM; ASD ISM approves only ML-KEM-1024 for key exchange",
-				Deadline:    asdDeadlineKEX,
+				Deadline:    asdDeadline,
 				Remediation: "Replace with ML-KEM-1024; ASD ISM does not approve FrodoKEM, Classic McEliece, HQC, or other non-ML-KEM quantum-safe KEMs",
 			})
 			continue
@@ -191,7 +230,7 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 				Algorithm:   name,
 				Rule:        "asd-signature-not-approved",
 				Message:     name + " is not an ASD ISM approved signature; ASD ISM approves only ML-DSA-87 and SLH-DSA (all parameter sets)",
-				Deadline:    asdDeadlineFull,
+				Deadline:    asdDeadline,
 				Remediation: "Replace with ML-DSA-87 or SLH-DSA; ASD ISM does not approve Falcon/FN-DSA or other non-approved signature schemes",
 			})
 			continue
@@ -210,7 +249,7 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 				Algorithm:   name,
 				Rule:        "asd-symmetric-unapproved",
 				Message:     name + " is not an ASD ISM approved symmetric cipher; only AES-256 is approved",
-				Deadline:    asdDeadlineFull,
+				Deadline:    asdDeadline,
 				Remediation: "Replace with AES-256",
 			})
 			continue
@@ -224,7 +263,7 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 					Algorithm:   name,
 					Rule:        "asd-aes-key-size",
 					Message:     "ASD ISM requires AES-256 for Australian government systems; " + name + " has insufficient key size",
-					Deadline:    asdDeadlineFull,
+					Deadline:    asdDeadline,
 					Remediation: "Upgrade to AES-256; ASD ISM does not permit AES-128 or AES-192",
 				})
 			}
@@ -233,31 +272,22 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 
 		// --- Rule: SHA-384/512 (SHA-2 family) required ---
 		if isHashFamily(upper) {
-			// Distinguish SHA-2 from SHA-3 and BLAKE. ASD ISM approves only SHA-2.
-			// SHA-3 variants use prefix "SHA-3-" or "SHA3-" or are bare "SHA-3"/"SHA3".
-			// "SHA-384" starts with "SHA-3" letter-wise, so the SHA-3 check needs the trailing dash.
-			isSHA3 := strings.HasPrefix(upper, "SHA3-") || strings.HasPrefix(upper, "SHA-3-") ||
-				upper == "SHA3" || upper == "SHA-3"
-			isSHA2 := (strings.HasPrefix(upper, "SHA-") || strings.HasPrefix(upper, "SHA2") ||
-				upper == "SHA256" || upper == "SHA384" || upper == "SHA512") && !isSHA3
-			isHMACSHA2 := strings.HasPrefix(upper, "HMAC-SHA") && !strings.Contains(upper, "SHA3")
-			if !isSHA2 && !isHMACSHA2 {
+			// ASD ISM approves only the SHA-2 family; see sha2StrictVerdict.
+			switch sha2StrictVerdict(upper, keySize) {
+			case sha2Unapproved:
 				violations = append(violations, Violation{
 					Algorithm:   name,
 					Rule:        "asd-hash-unapproved",
 					Message:     name + " is not an ASD ISM approved hash; only SHA-384 and SHA-512 (SHA-2 family) are approved",
-					Deadline:    asdDeadlineFull,
+					Deadline:    asdDeadline,
 					Remediation: "Replace with SHA-384 or SHA-512 (SHA-2 family); SHA-3 and BLAKE are not approved",
 				})
-				continue
-			}
-			size := resolveHashOutputSize(upper, keySize)
-			if size > 0 && size < 384 {
+			case sha2TooShort:
 				violations = append(violations, Violation{
 					Algorithm:   name,
 					Rule:        "asd-hash-output-size",
 					Message:     "ASD ISM requires SHA-384 or SHA-512; " + name + " has insufficient output size",
-					Deadline:    asdDeadlineFull,
+					Deadline:    asdDeadline,
 					Remediation: "Upgrade to SHA-384 or SHA-512 per ASD ISM requirements",
 				})
 			}
