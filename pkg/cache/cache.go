@@ -17,7 +17,17 @@ import (
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
 
-const cacheFormatVersion = "2"
+const cacheFormatVersion = "3"
+
+// FormatVersion is the on-disk cache format this package reads and writes.
+// A cache with any other version is discarded and rebuilt.
+//
+// Version 3: an engine's entries cover every file it reported a finding in,
+// not only files matching its language extensions, and an entry with an empty
+// ContentHash marks a location that cannot be hashed (see PutEngineEntries).
+// Version 2 caches silently lacked findings in files such as nginx.conf, so
+// they must not be served.
+const FormatVersion = cacheFormatVersion
 
 // ScanCache is the top-level cache structure persisted to disk as JSON.
 //
@@ -371,6 +381,38 @@ func (sc *ScanCache) UpdateEngine(engineName string, changedFindings map[string]
 				delete(engineFiles, path)
 			}
 		}
+	}
+}
+
+// EngineFiles returns the cached entries for an engine, keyed by path. The
+// returned map is the cache's own: callers must treat it as read-only and
+// must not hold it across a PutEngineEntries call for the same engine.
+func (sc *ScanCache) EngineFiles(engineName string) map[string]*CacheEntry {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	return sc.EngineEntries[engineName]
+}
+
+// PutEngineEntries stores entries for an engine. With replace, entries
+// becomes the engine's complete state (files no longer present are dropped);
+// otherwise entries are merged over the existing ones.
+//
+// An entry whose ContentHash is empty records findings at a location that has
+// no content to hash — a directory, an engine-made label. Such an entry can
+// never be proven unchanged, so its presence tells the caller to re-run the
+// engine.
+func (sc *ScanCache) PutEngineEntries(engineName string, entries map[string]*CacheEntry, replace bool) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if sc.EngineEntries == nil {
+		sc.EngineEntries = make(map[string]map[string]*CacheEntry)
+	}
+	if replace || sc.EngineEntries[engineName] == nil {
+		sc.EngineEntries[engineName] = make(map[string]*CacheEntry, len(entries))
+	}
+	dst := sc.EngineEntries[engineName]
+	for path, e := range entries {
+		dst[path] = e
 	}
 }
 

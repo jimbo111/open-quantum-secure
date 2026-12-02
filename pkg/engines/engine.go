@@ -80,6 +80,11 @@ type ScanOptions struct {
 
 	// Suppression options (Phase 13).
 	NoSuppress bool // disable oqs:ignore and .oqs-ignore filtering (for audits)
+	// IgnoreRepoSuppressions skips <TargetPath>/.oqs-ignore. That file is
+	// supplied by the scanned repository and can hide every finding; a caller
+	// that does not trust repository-supplied configuration sets this. Inline
+	// oqs:ignore directives still apply unless NoSuppress is also set.
+	IgnoreRepoSuppressions bool
 
 	// TLS probe options (Phase: TLS Network Scan).
 	TLSTargets     []string // host:port targets to probe (empty = skip tls-probe engine)
