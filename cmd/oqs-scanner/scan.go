@@ -520,7 +520,7 @@ Overrides --sector when both are provided.`)
 	// HNDL Mosca sector preset flag
 	cmd.Flags().StringVar(&sector, "sector", "",
 		`Industry sector preset for Mosca HNDL shelf-life (case-insensitive).
-Presets: medical=30y, finance=7y, state=50y, infra=20y, code=5y, generic=10y.
+Presets: medical=30y, finance=7y, state=50y, gov=25y, infra=20y, telecom=10y, code=5y, generic=10y.
 --data-lifetime-years takes precedence when both are set.`)
 
 	return cmd

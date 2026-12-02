@@ -38,7 +38,7 @@ frameworks. It is a single Go binary with no backend. Only the probes you
 enable, and the optional CT lookup, touch the network.
 
 <p align="center">
-  <img alt="Animated terminal: oqs-scanner scan --path . finds RSA-2048, X25519, ECDHE and TLS 1.2 in an nginx.conf and a private key and prints a Quantum Readiness Score of 89/100" src="docs/assets/demo-terminal.svg" width="100%">
+  <img alt="Animated terminal: oqs-scanner scan --path . finds RSA-2048, X25519, ECDHE and TLS 1.2 in an nginx.conf and a private key and prints a Quantum Readiness Score of 65/100" src="docs/assets/demo-terminal.svg" width="100%">
 </p>
 
 <sub>The animation replays a real capture (<a href="docs/assets/demo-scan.ansi"><code>docs/assets/demo-scan.ansi</code></a>) of a run on a directory holding an <code>nginx.conf</code> and a 2048-bit RSA key. Only the default embedded engines were available.</sub>
@@ -119,7 +119,7 @@ flowchart LR
         O3["cbom (CycloneDX 1.7)"]
     end
 
-    COMP["Compliance (--compliance)<br/>cnsa-2.0 · nist-ir-8547 · pci-dss-4.0<br/>bsi-tr-02102 · ncsc-uk · asd-ism · anssi-guide-pqc"] --> EXIT["Exit code<br/>0 clean · 1 policy · 2 error"]
+    COMP["Compliance (--compliance)<br/>cnsa-2.0 · nist-ir-8547 · pci-dss-4.0<br/>bsi-tr-02102 · ncsc-uk · asd-ism · anssi-guide-pqc<br/>eu-pqc-roadmap · canada-cccs"] --> EXIT["Exit code<br/>0 clean · 1 policy · 2 error"]
 ```
 
 The orchestrator runs every selected engine, merges their findings, and
@@ -178,9 +178,11 @@ snippets** for Go, Python, Java, Rust, Swift, JavaScript, TypeScript, C, C++
 and C#, and for nginx, Apache and HAProxy configs.
 
 **Quantum Readiness Score (QRS).** A 0–100 score with a letter grade
-(A+ ≥ 95, A ≥ 85, B ≥ 70, C ≥ 50, D ≥ 30, otherwise F). It penalizes
-vulnerable and deprecated algorithms and rewards PQC-safe ones. Set
-`--data-lifetime-years N` or `--sector medical|finance|state|infra|code|generic`
+(A+ ≥ 95, A ≥ 85, B ≥ 70, C ≥ 50, D ≥ 30, otherwise F). It counts each
+(algorithm, file) once, so it scales with codebase size instead of collapsing
+to 0 on large repos. Any critical quantum-vulnerable finding caps the score at
+84 (B), and any vulnerable one at 94 (A); PQC-safe usage earns a small bonus. Set
+`--data-lifetime-years N` or `--sector medical|finance|state|gov|infra|telecom|code|generic`
 to weigh harvest-now-decrypt-later risk for long-lived data.
 
 **Compliance gates.** Running with `--compliance` adds a pass/fail section
@@ -190,7 +192,7 @@ directory checked against CNSA 2.0 (real output, trimmed):
 ```text
 $ oqs-scanner scan --path . --compliance cnsa-2.0
 ...
-CNSA 2.0 Compliance: FAIL (8 violation(s))
+CNSA 2.0 Compliance: FAIL (8 violations)
   [cnsa2-quantum-vulnerable] RSA-2048 is quantum-vulnerable and not approved for CNSA 2.0; migrate to an approved PQC algorithm (server.key:1)
   [cnsa2-quantum-vulnerable] X25519 is quantum-vulnerable and not approved for CNSA 2.0; migrate to an approved PQC algorithm (nginx.conf:7)
   ...
@@ -243,6 +245,7 @@ oqs-scanner scan --path . --format html      # standalone HTML report
 | `--path DIR` | Directory to scan (required) |
 | `--scan-type source\|binary\|all` | `source` (default) runs the file engines. `binary` runs only the binary scanner, and `all` runs everything. |
 | `--binary-path PATH` | Binary artifacts to scan (repeatable; needs `--scan-type binary` or `all`) |
+| `--quick` | Fast pass: only the Tier 1 pattern/AST engines (skips taint, SBOM, binary engines and the impact graph) |
 | `--engine a,b` | Run only the named engines |
 | `--exclude "vendor/**"` | Glob patterns to skip |
 | `--max-file-mb 50` | Skip files larger than this |
@@ -250,7 +253,7 @@ oqs-scanner scan --path . --format html      # standalone HTML report
 | `--incremental` / `--no-cache` / `--cache-path` | Re-scan only changed files using a local cache, or force a full scan |
 | `--impact-graph` / `--impact-max-hops` | Forward impact analysis (on by default) |
 | `--data-lifetime-years N` | Data shelf life for HNDL and QRS weighting (must be > 0 when set) |
-| `--sector NAME` | Shelf-life preset: `medical`=30y, `finance`=7y, `state`=50y, `infra`=20y, `code`=5y, `generic`=10y |
+| `--sector NAME` | Shelf-life preset: `medical`=30y, `finance`=7y, `state`=50y, `gov`=25y, `infra`=20y, `telecom`=10y, `code`=5y, `generic`=10y |
 | `--no-config` | Ignore `.oqs-scanner.yaml` in the scanned repo (use in CI) |
 | `--offline` / `--no-network` | Turn off the TLS probe, SSH probe and CT lookup. `--webhook-url`, `--upload` and `--remote-cache` still connect if you set them. |
 | `--verbose` | Detailed progress on stderr |
@@ -336,11 +339,13 @@ needs.
 |---|---|---|
 | `cnsa-2.0` | NSA (US NSS) | ML-KEM-1024 and ML-DSA-87 only. SLH-DSA, HashML-DSA and HQC excluded. AES-256 and SHA-384/512 minimums. Hybrid below ML-KEM-1024 rejected. |
 | `nist-ir-8547` | NIST (US federal) | Quantum-vulnerable public-key algorithms flagged for the 2030 deprecation / 2035 disallow transition |
-| `pci-dss-4.0` | PCI SSC | Req. 12.3.3 cryptographic-inventory evidence |
+| `pci-dss-4.0` (alias `pci-dss-4.0.1`) | PCI SSC | Req. 4.2.1 strong cryptography (broken/weak algorithms fail) and Req. 12.3.3 cryptographic-inventory evidence |
 | `bsi-tr-02102` | BSI (Germany) | Accepts FrodoKEM, Classic McEliece and HQC alongside NIST PQC. Warns when a KEM is not hybrid. |
 | `ncsc-uk` | NCSC (UK) | FIPS 203/204/205 approved, classical public-key flagged |
 | `asd-ism` | ASD (Australia) | Highest grade only (ML-KEM-1024, ML-DSA-87). AES-256 and SHA-384+ minimums. |
 | `anssi-guide-pqc` | ANSSI (France) | Hybrid PQC + classical expected for key establishment (warn) |
+| `eu-pqc-roadmap` | NIS Cooperation Group (EU) | Coordinated Implementation Roadmap: inventory and first steps by end-2026, high-risk systems by 2030, the rest by 2035 as far as feasible |
+| `canada-cccs` | CCCS (Canada) | ITSM.40.001: departmental plans by April 2026, high-priority systems by end-2031, remaining systems by end-2035 |
 
 ```bash
 oqs-scanner scan --path . --compliance all

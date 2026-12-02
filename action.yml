@@ -40,7 +40,7 @@ inputs:
     required: false
     default: 'false'
   compliance:
-    description: 'Compliance framework(s) to enforce, comma-separated: anssi-guide-pqc, asd-ism, bsi-tr-02102, cnsa-2.0, ncsc-uk, nist-ir-8547, pci-dss-4.0, or all. Empty = disabled.'
+    description: 'Compliance framework(s) to enforce, comma-separated: anssi-guide-pqc, asd-ism, bsi-tr-02102, canada-cccs, cnsa-2.0, eu-pqc-roadmap, ncsc-uk, nist-ir-8547, pci-dss-4.0, or all. Empty = disabled.'
     required: false
     default: ''
   ci-mode:

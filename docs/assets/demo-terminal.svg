@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1131" height="697" viewBox="0 0 1131 697" role="img" aria-labelledby="t d" xml:space="preserve">
+<svg xmlns="http://www.w3.org/2000/svg" width="1131" height="731" viewBox="0 0 1131 731" role="img" aria-labelledby="t d" xml:space="preserve">
 <title id="t">oqs-scanner scan demo</title>
 <desc id="d">Animated terminal replaying a real run of oqs-scanner scan --path . on a directory with an nginx.conf and an RSA private key.</desc>
 <style>
@@ -66,14 +66,16 @@ text { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mon
 @keyframes a52{0%,40.45%{opacity:0}40.46%,95%{opacity:1}98%,100%{opacity:0}}.a52{animation:a52 20.0s linear infinite}
 @keyframes a53{0%,41.55%{opacity:0}41.56%,95%{opacity:1}98%,100%{opacity:0}}.a53{animation:a53 20.0s linear infinite}
 @keyframes a54{0%,42.65%{opacity:0}42.66%,95%{opacity:1}98%,100%{opacity:0}}.a54{animation:a54 20.0s linear infinite}
-@keyframes a55{0%,45.25%{opacity:0}45.26%,95%{opacity:1}98%,100%{opacity:0}}.a55{animation:a55 20.0s linear infinite}
+@keyframes a55{0%,43.75%{opacity:0}43.76%,95%{opacity:1}98%,100%{opacity:0}}.a55{animation:a55 20.0s linear infinite}
+@keyframes a56{0%,44.85%{opacity:0}44.86%,95%{opacity:1}98%,100%{opacity:0}}.a56{animation:a56 20.0s linear infinite}
+@keyframes a57{0%,47.45%{opacity:0}47.46%,95%{opacity:1}98%,100%{opacity:0}}.a57{animation:a57 20.0s linear infinite}
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; }
   .cur { opacity: 0; }
 }
 </style>
-<rect width="1131" height="697" rx="12" fill="#0d1117"/>
-<rect x=".5" y=".5" width="1130" height="696" rx="12" fill="none" stroke="#30363d"/>
+<rect width="1131" height="731" rx="12" fill="#0d1117"/>
+<rect x=".5" y=".5" width="1130" height="730" rx="12" fill="none" stroke="#30363d"/>
 <path d="M0 12a12 12 0 0 1 12-12h1107a12 12 0 0 1 12 12v18H0z" fill="#161b22"/>
 <circle cx="22" cy="15" r="6" fill="#ff5f57"/>
 <circle cx="42" cy="15" r="6" fill="#febc2e"/>
@@ -86,30 +88,32 @@ text { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mon
 <text class="a27" x="22" y="114">  • keyfile (tier pattern, (artifacts))</text>
 <text class="a28" x="22" y="131">Note: 8 engine(s) unavailable (cipherscope, cryptoscan, astgrep, semgrep, cryptodeps, cdxgen, syft, cbomkit-theia) — run &#x27;oqs-scanner engines doctor&#x27;.</text>
 <text class="a29" x="22" y="148"> Missing coverage: source AST analysis, dependency/SBOM inventory</text>
-<text class="a30" x="22" y="165">Scan completed in 2ms — 11 findings</text>
-<text class="a31" x="22" y="199">OQS Scanner v0.1.0 — /tmp/myapp</text>
-<text class="a32" x="22" y="216">Engines: config-scanner, keyfile</text>
-<text class="a33" x="22" y="233">────────────────────────────────────────────────────────────────────────────────</text>
-<text class="a34" x="22" y="250"><tspan class="dim">Legend: [QV]=Vulnerable [QW]=Weakened [QS]=Safe [QR]=Resistant [DEP]=Deprecated [HNDL:IMM/DEF]=Harvest-Now-Decrypt-Later [PQC]=PQC-negotiated [EFFORT:</tspan></text>
-<text class="a35" x="22" y="267"><tspan class="dim">S/M/C]=Migration effort (Simple/Moderate/Complex)</tspan></text>
-<text class="a36" x="22" y="301">TYPE         IDENTIFIER                   FILE                           LINE     DETAILS</text>
-<text class="a37" x="22" y="318">────────────────────────────────────────────────────────────────────────────────</text>
-<text class="a38" x="22" y="335">algorithm    RSA-2048                     /tmp/myapp/deploy/server.key   1        asymmetric, 2048-bit → ML-DSA-65 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] <tspan class="r bd">[EFFORT:C]</tspan></text>
-<text class="a39" x="22" y="352">algorithm    X25519                       /tmp/myapp/deploy/nginx.conf   7        key-exchange → ML-KEM-768 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] <tspan class="y">[EFFORT:M]</tspan></text>
-<text class="a40" x="22" y="369">algorithm    ECDH                         /tmp/myapp/deploy/nginx.conf   7        key-exchange, 256-bit → ML-KEM-768 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] <tspan class="y">[EFFORT:M]</tspan></text>
-<text class="a41" x="22" y="386">algorithm    ECDHE                        /tmp/myapp/deploy/nginx.conf   8        key-exchange → ML-KEM-768 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] <tspan class="y">[EFFORT:M]</tspan></text>
-<text class="a42" x="22" y="403">algorithm    RSA                          /tmp/myapp/deploy/nginx.conf   8        asymmetric → ML-DSA-65 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] <tspan class="r bd">[EFFORT:C]</tspan></text>
-<text class="a43" x="22" y="420">algorithm    TLSv1.2                      /tmp/myapp/deploy/nginx.conf   6        protocol → TLS 1.3 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] <tspan class="r bd">[EFFORT:C]</tspan></text>
-<text class="a44" x="22" y="437">algorithm    AES-128-GCM                  /tmp/myapp/deploy/nginx.conf   8        symmetric, 128-bit, GCM → AES-256 <tspan class="y">[QW]</tspan> [CFG] <tspan class="g">[EFFORT:S]</tspan></text>
-<text class="a45" x="22" y="454">algorithm    TLSv1.3                      /tmp/myapp/deploy/nginx.conf   6        protocol <tspan class="bl">[QR]</tspan> [CFG]</text>
-<text class="a46" x="22" y="471">algorithm    SHA-256                      /tmp/myapp/deploy/nginx.conf   8        hash <tspan class="bl">[QR]</tspan> [CFG]</text>
-<text class="a47" x="22" y="488">algorithm    AES-256-GCM                  /tmp/myapp/deploy/nginx.conf   8        symmetric, 256-bit, GCM <tspan class="bl">[QR]</tspan> [CFG]</text>
-<text class="a48" x="22" y="505">algorithm    SHA-384                      /tmp/myapp/deploy/nginx.conf   8        hash <tspan class="bl">[QR]</tspan> [CFG]</text>
-<text class="a49" x="22" y="539">────────────────────────────────────────────────────────────────────────────────</text>
-<text class="a50" x="22" y="556">Total: 11 findings (11 algorithms, 0 dependencies)</text>
-<text class="a51" x="22" y="573">Quantum: 6 vulnerable, 1 weakened, 4 safe/resistant, 0 deprecated</text>
-<text class="a52" x="22" y="590">HNDL Risk: <tspan class="r bd">6</tspan> immediate (key exchange, by 2030), <tspan class="y">0</tspan> deferred (signatures, by 2035)</text>
-<text class="a53" x="22" y="607">Quantum Readiness Score: <tspan class="g bd">89/100</tspan> (Grade: <tspan class="g bd">A</tspan>)</text>
-<text class="a54" x="22" y="641"><tspan class="dim">Tip: run with --format html for a detailed report, or --compliance cnsa-2.0 to evaluate CNSA 2.0 posture.</tspan></text>
-<g class="a55"><text x="22" y="675"><tspan class="g bd">/tmp/myapp $</tspan></text><rect class="blink" x="115.9" y="664" width="7.2" height="15"/></g>
+<text class="a30" x="22" y="165">  ✓ keyfile done in 0s (1 raw finding(s))</text>
+<text class="a31" x="22" y="182">  ✓ config-scanner done in 0s (10 raw finding(s))</text>
+<text class="a32" x="22" y="199">Scan completed in 3ms — 11 findings</text>
+<text class="a33" x="22" y="233">OQS Scanner v0.1.0 — /tmp/myapp</text>
+<text class="a34" x="22" y="250">Engines: config-scanner, keyfile</text>
+<text class="a35" x="22" y="267">────────────────────────────────────────────────────────────────────────────────</text>
+<text class="a36" x="22" y="284">Legend: [QV]=Vulnerable [QW]=Weakened [QS]=Safe [QR]=Resistant [DEP]=Deprecated [HNDL:IMM/DEF]=Harvest-Now-Decrypt-Later [PQC]=PQC-negotiated [EFFORT:</text>
+<text class="a37" x="22" y="301">S/M/C]=Migration effort (Simple/Moderate/Complex)</text>
+<text class="a38" x="22" y="335">TYPE         IDENTIFIER                   FILE                           LINE     DETAILS</text>
+<text class="a39" x="22" y="352">────────────────────────────────────────────────────────────────────────────────</text>
+<text class="a40" x="22" y="369">algorithm    RSA-2048                     /tmp/myapp/deploy/server.key   1        asymmetric, 2048-bit → ML-DSA-65 [QV] [HNDL:IMM] [EFFORT:C]</text>
+<text class="a41" x="22" y="386">algorithm    X25519                       /tmp/myapp/deploy/nginx.conf   7        key-exchange → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]</text>
+<text class="a42" x="22" y="403">algorithm    ECDH                         /tmp/myapp/deploy/nginx.conf   7        key-exchange, 256-bit → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]</text>
+<text class="a43" x="22" y="420">algorithm    ECDHE                        /tmp/myapp/deploy/nginx.conf   8        key-exchange → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]</text>
+<text class="a44" x="22" y="437">algorithm    RSA                          /tmp/myapp/deploy/nginx.conf   8        asymmetric → ML-DSA-65 [QV] [HNDL:IMM] [CFG] [EFFORT:C]</text>
+<text class="a45" x="22" y="454">algorithm    TLSv1.2                      /tmp/myapp/deploy/nginx.conf   6        protocol → TLS 1.3 [QV] [HNDL:IMM] [CFG] [EFFORT:C]</text>
+<text class="a46" x="22" y="471">algorithm    AES-128-GCM                  /tmp/myapp/deploy/nginx.conf   8        symmetric, 128-bit, GCM → AES-256 [QW] [CFG] [EFFORT:S]</text>
+<text class="a47" x="22" y="488">algorithm    TLSv1.3                      /tmp/myapp/deploy/nginx.conf   6        protocol [QR] [CFG]</text>
+<text class="a48" x="22" y="505">algorithm    SHA-256                      /tmp/myapp/deploy/nginx.conf   8        hash [QR] [CFG]</text>
+<text class="a49" x="22" y="522">algorithm    AES-256-GCM                  /tmp/myapp/deploy/nginx.conf   8        symmetric, 256-bit, GCM [QR] [CFG]</text>
+<text class="a50" x="22" y="539">algorithm    SHA-384                      /tmp/myapp/deploy/nginx.conf   8        hash [QR] [CFG]</text>
+<text class="a51" x="22" y="573">────────────────────────────────────────────────────────────────────────────────</text>
+<text class="a52" x="22" y="590">Total: 11 findings (11 algorithms, 0 dependencies)</text>
+<text class="a53" x="22" y="607">Quantum: 6 vulnerable, 1 weakened, 4 safe/resistant, 0 deprecated</text>
+<text class="a54" x="22" y="624">HNDL Risk: 6 immediate (key exchange, by 2030), 0 deferred (signatures, by 2035)</text>
+<text class="a55" x="22" y="641">Quantum Readiness Score: 65/100 (Grade: C)</text>
+<text class="a56" x="22" y="675">Tip: run with --format html for a detailed report, or --compliance cnsa-2.0 to evaluate CNSA 2.0 posture.</text>
+<g class="a57"><text x="22" y="709"><tspan class="g bd">/tmp/myapp $</tspan></text><rect class="blink" x="115.9" y="698" width="7.2" height="15"/></g>
 </svg>
