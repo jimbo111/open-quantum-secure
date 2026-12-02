@@ -6,6 +6,7 @@ package configscanner
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,7 +69,7 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 			return nil
 		}
 
-		if !isConfigFile(path) {
+		if !isConfigFile(path) && !(needsContentSniff(path) && sniffFile(path)) {
 			return nil
 		}
 
@@ -87,6 +88,19 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		return result, err
 	}
 	return result, nil
+}
+
+// sniffFile reads the first sniffLen bytes of path and reports whether they
+// look like a deployment or TLS config (see looksLikeCryptoConfig).
+func sniffFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, sniffLen)
+	n, _ := io.ReadFull(f, buf)
+	return looksLikeCryptoConfig(buf[:n])
 }
 
 // scanConfigFile reads a single config file, parses it into key-value pairs,
@@ -108,8 +122,10 @@ func (e *Engine) scanConfigFile(path string) ([]findings.UnifiedFinding, error) 
 	// dispatch: sshd_config/ssh_config have no extension at all, and .conf
 	// is not a recognised extension (only well-known .conf basenames are
 	// ingested — see detect.go).
-	case directiveConfigs[base]:
+	case directiveConfigs[base] || isDirectivePath(path):
 		kvPairs, err = parseDirectives(data)
+	case base == "java.security":
+		kvPairs, err = parseProperties(data)
 	case iniStyleConfConfigs[base]:
 		kvPairs, err = parseINI(data)
 	case ext == ".yaml" || ext == ".yml":

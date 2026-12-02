@@ -157,19 +157,10 @@ var cryptoParams = []CryptoParam{
 	{KeyPattern: "cipher-suite", ValueHints: []string{"rsa"}, Algorithm: "RSA", Primitive: "asymmetric"},
 	{KeyPattern: "cipher_suite", ValueHints: []string{"rsa"}, Algorithm: "RSA", Primitive: "asymmetric"},
 
-	// --- TLS SupportedGroups / named-group / key-exchange keys (PQC-aware) ---
-	// Modern TLS 1.3 configs name groups directly (e.g. groups=X25519MLKEM768).
+	// --- key-exchange keys (PQC-aware) ---
+	// "groups" / "curves" keys are list directives (see listValueKeyPatterns)
+	// and are decomposed token by token instead.
 	// Longer hints first; pure ML-KEM and hybrids classify as RiskSafe via pqcSafeFamilies.
-	{KeyPattern: "groups", ValueHints: []string{"x25519mlkem768", "x25519-mlkem-768"}, Algorithm: "X25519MLKEM768", Primitive: "kem"},
-	{KeyPattern: "groups", ValueHints: []string{"secp256r1mlkem768", "secp256r1-mlkem-768"}, Algorithm: "SecP256r1MLKEM768", Primitive: "kem"},
-	{KeyPattern: "groups", ValueHints: []string{"secp384r1mlkem1024", "secp384r1-mlkem-1024"}, Algorithm: "SecP384r1MLKEM1024", Primitive: "kem"},
-	{KeyPattern: "groups", ValueHints: []string{"mlkem768", "ml-kem-768"}, Algorithm: "ML-KEM-768", Primitive: "kem"},
-	{KeyPattern: "groups", ValueHints: []string{"mlkem1024", "ml-kem-1024"}, Algorithm: "ML-KEM-1024", Primitive: "kem"},
-	{KeyPattern: "groups", ValueHints: []string{"mlkem512", "ml-kem-512"}, Algorithm: "ML-KEM-512", Primitive: "kem"},
-	{KeyPattern: "groups", ValueHints: []string{"kyber"}, Algorithm: "Kyber", Primitive: "kem"},
-	{KeyPattern: "groups", ValueHints: []string{"x25519"}, Algorithm: "X25519", Primitive: "key-exchange"},
-	{KeyPattern: "groups", ValueHints: []string{"secp256r1", "p-256"}, Algorithm: "ECDH", Primitive: "key-exchange"},
-	{KeyPattern: "groups", ValueHints: []string{"secp384r1", "p-384"}, Algorithm: "ECDH", Primitive: "key-exchange"},
 	{KeyPattern: "kex", ValueHints: []string{"x25519mlkem768", "x25519-mlkem-768"}, Algorithm: "X25519MLKEM768", Primitive: "kem"},
 	{KeyPattern: "kex", ValueHints: []string{"mlkem"}, Algorithm: "ML-KEM", Primitive: "kem"},
 	{KeyPattern: "kex", ValueHints: []string{"ecdhe"}, Algorithm: "ECDHE", Primitive: "key-exchange"},
@@ -837,8 +828,8 @@ func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFi
 		// generic substring pass over the whole value would report SSLv3 as
 		// enabled. A value whose tokens are all unknown/excluded correctly
 		// yields nothing.
-		if probe.isListValueKey() {
-			for _, a := range decomposeListValue(kv.Value) {
+		if kind, ok := probe.listValueKind(); ok {
+			for _, a := range decomposeListKeyValue(kind, kv.Value) {
 				result = append(result, newConfigFinding(filePath, kv, findings.Algorithm{
 					Name:      a.Name,
 					Primitive: a.Primitive,
