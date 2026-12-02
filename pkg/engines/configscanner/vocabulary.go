@@ -405,12 +405,81 @@ func isASCIIDigit(r rune) bool { return r >= '0' && r <= '9' }
 // to segment "algorithms") must NOT match. Gating the plural tolerance on
 // "pattern contains its own separator" cleanly distinguishes the two cases.
 func keyMatchesPattern(key, pattern string) bool {
+	return newKeyProbe(key).matches(pattern)
+}
+
+// keyProbe is a config key prepared for repeated pattern matching. A key is
+// tested against every distinct KeyPattern in the vocabulary plus the
+// list-directive patterns, so the camelCase segmentation, lowering and
+// segment split are done once per key instead of once per (key, pattern)
+// pair — the latter made matching O(vocabulary) allocations per key and
+// dominated scan time on large configs.
+type keyProbe struct {
+	segmented string   // lowercased key with camelCase boundaries as '.'
+	glued     string   // segmented with every separator removed
+	segs      []string // segmented split on separators (lazy)
+	segsReady bool
+}
+
+func isKeySeparator(r rune) bool {
+	return r == '.' || r == '[' || r == ']' || r == '_' || r == '-'
+}
+
+func newKeyProbe(key string) *keyProbe {
 	segmented := strings.ToLower(insertCamelCaseBoundaries(key))
-	if containsWordBoundary(segmented, pattern) {
+	return &keyProbe{segmented: segmented, glued: glueKey(segmented)}
+}
+
+// glueKey removes every key separator from s.
+func glueKey(s string) string {
+	if !strings.ContainsAny(s, ".[]_-") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '.', '[', ']', '_', '-':
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+// mayMatchAny is a cheap pre-filter: it reports false only when the key
+// cannot match ANY vocabulary or list-directive pattern. Every way a pattern
+// can match (bounded substring of the segmented key, or equality with a
+// re-joined run of segments) implies the separator-free pattern is a
+// substring of the separator-free key, so a key containing none of the
+// patterns' leading stems is rejected without running the matcher at all.
+// Real configs are overwhelmingly non-crypto keys, which exit here.
+func (p *keyProbe) mayMatchAny() bool {
+	for _, stem := range patternStems {
+		if strings.Contains(p.glued, stem) {
+			return true
+		}
+	}
+	return false
+}
+
+// segments returns the key's separator-delimited segments (computed once).
+func (p *keyProbe) segments() []string {
+	if !p.segsReady {
+		p.segs = strings.FieldsFunc(p.segmented, isKeySeparator)
+		p.segsReady = true
+	}
+	return p.segs
+}
+
+// matches reports whether pattern matches a whole segment (run) of the key.
+// See keyMatchesPattern for the matching rules.
+func (p *keyProbe) matches(pattern string) bool {
+	if containsWordBoundary(p.segmented, pattern) {
 		return true
 	}
 	if strings.ContainsAny(pattern, "-_.") {
-		return containsWordBoundary(segmented, pattern+"s")
+		return containsWordBoundary(p.segmented, pattern+"s")
 	}
 	// Glued compound patterns ("ciphersuite", "keylength") vs camelCase
 	// keys: "cipherSuite" segments to "cipher.suite", which no longer
@@ -420,9 +489,10 @@ func keyMatchesPattern(key, pattern string) bool {
 	// must not match "algorithm" (that is the B7 fix) — but a ≥2-segment
 	// join like "ciphersuites" cannot be a B7-style glued compound of an
 	// unrelated word, so the plural is safe there (wave-2 review V12).
-	segs := strings.FieldsFunc(segmented, func(r rune) bool {
-		return r == '.' || r == '[' || r == ']' || r == '_' || r == '-'
-	})
+	if !strings.Contains(p.glued, pattern) {
+		return false // no run of segments can re-join to the pattern
+	}
+	segs := p.segments()
 	for i := 0; i < len(segs); i++ {
 		join := segs[i]
 		for j := i + 1; j < len(segs) && j-i < 4; j++ {
@@ -433,6 +503,64 @@ func keyMatchesPattern(key, pattern string) bool {
 		}
 	}
 	return false
+}
+
+// Vocabulary index, built once at init:
+//
+//   - distinctPatterns: every distinct CryptoParam.KeyPattern, so a key is
+//     tested once per distinct pattern (a couple of dozen) rather than once
+//     per vocabulary entry (~200).
+//   - paramPatternID: cryptoParams[i] → index into distinctPatterns.
+//   - patternStems: leading stems of all vocabulary and list-directive
+//     patterns, for keyProbe.mayMatchAny.
+var (
+	distinctPatterns []string
+	paramPatternID   []int
+	patternStems     []string
+)
+
+// patternStemLen is the stem length used by the pre-filter. Three bytes is
+// the length of the shortest patterns ("alg", "kex", "ike", "esp").
+const patternStemLen = 3
+
+// preferServerCiphersKey is the nginx cipher-order policy directive.
+const preferServerCiphersKey = "ssl_prefer_server_ciphers"
+
+func init() { buildVocabularyIndex() }
+
+func buildVocabularyIndex() {
+	distinctPatterns = nil
+	paramPatternID = make([]int, len(cryptoParams))
+	ids := map[string]int{}
+	for i, p := range cryptoParams {
+		id, ok := ids[p.KeyPattern]
+		if !ok {
+			id = len(distinctPatterns)
+			ids[p.KeyPattern] = id
+			distinctPatterns = append(distinctPatterns, p.KeyPattern)
+		}
+		paramPatternID[i] = id
+	}
+
+	stemSeen := map[string]bool{}
+	patternStems = nil
+	addStem := func(pattern string) {
+		stem := glueKey(pattern)
+		if len(stem) > patternStemLen {
+			stem = stem[:patternStemLen]
+		}
+		if stem != "" && !stemSeen[stem] {
+			stemSeen[stem] = true
+			patternStems = append(patternStems, stem)
+		}
+	}
+	for _, p := range distinctPatterns {
+		addStem(p)
+	}
+	for _, p := range listValueKeyPatterns {
+		addStem(p)
+	}
+	addStem(preferServerCiphersKey)
 }
 
 // KeyValue represents a parsed config key-value pair with its source location.
@@ -488,13 +616,19 @@ func newConfigFinding(filePath string, kv KeyValue, alg findings.Algorithm) find
 //     collapse to one finding).
 func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFinding {
 	var result []findings.UnifiedFinding
+	patternHit := make([]bool, len(distinctPatterns))
 	for _, kv := range kvPairs {
+		probe := newKeyProbe(kv.Key)
+		if !probe.mayMatchAny() {
+			continue
+		}
+
 		// Layer 1: cipher-order policy directive (nginx). Checked BEFORE the
 		// list-key layer — "ssl_prefer_server_ciphers" ends in the segment
 		// "ciphers" and would otherwise be swallowed by the "ciphers" list
 		// pattern (whose "on"/"off" value decomposes to nothing). Not a
 		// crypto algorithm — surfaced as an info-level configuration note.
-		if keyMatchesPattern(kv.Key, "ssl_prefer_server_ciphers") {
+		if probe.matches(preferServerCiphersKey) {
 			f := newConfigFinding(filePath, kv, findings.Algorithm{
 				Name:      "ssl_prefer_server_ciphers",
 				Primitive: "config-directive",
@@ -512,7 +646,7 @@ func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFi
 		// generic substring pass over the whole value would report SSLv3 as
 		// enabled. A value whose tokens are all unknown/excluded correctly
 		// yields nothing.
-		if isListValueKey(kv.Key) {
+		if probe.isListValueKey() {
 			for _, a := range decomposeListValue(kv.Value) {
 				result = append(result, newConfigFinding(filePath, kv, findings.Algorithm{
 					Name:      a.Name,
@@ -525,14 +659,24 @@ func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFi
 		}
 
 		// Layer 3: generic vocabulary, first match wins per value part.
+		// Each distinct key pattern is evaluated once for this key.
+		anyHit := false
+		for id, pattern := range distinctPatterns {
+			patternHit[id] = probe.matches(pattern)
+			anyHit = anyHit || patternHit[id]
+		}
+		if !anyHit {
+			continue
+		}
 		seen := map[string]bool{}
 		for _, part := range splitCompoundValue(kv.Value) {
 			lowerVal := strings.ToLower(part)
 
-			for _, param := range cryptoParams {
-				if !keyMatchesPattern(kv.Key, param.KeyPattern) {
+			for i := range cryptoParams {
+				if !patternHit[paramPatternID[i]] {
 					continue
 				}
+				param := &cryptoParams[i]
 
 				// If value hints are specified the value must contain one of them.
 				if len(param.ValueHints) > 0 {

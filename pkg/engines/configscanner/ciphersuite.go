@@ -47,8 +47,12 @@ var listValueKeyPatterns = []string{
 
 // isListValueKey reports whether key names an algorithm-list directive.
 func isListValueKey(key string) bool {
-	for _, p := range listValueKeyPatterns {
-		if keyMatchesPattern(key, p) {
+	return newKeyProbe(key).isListValueKey()
+}
+
+func (p *keyProbe) isListValueKey() bool {
+	for _, pattern := range listValueKeyPatterns {
+		if p.matches(pattern) {
 			return true
 		}
 	}
