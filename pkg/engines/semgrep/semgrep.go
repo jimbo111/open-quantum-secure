@@ -94,14 +94,22 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 	return parseSARIF(data)
 }
 
+// semgrepDefaultMaxTargetBytes is semgrep's built-in --max-target-bytes
+// (DEFAULT_MAX_TARGET_SIZE = 1000000 in cli/src/semgrep/constants.py, v1.113.0).
+// The scanner's --max-file-mb defaults to 50 MB; forwarding that verbatim would
+// make semgrep parse the multi-megabyte minified bundles and generated files it
+// skips by default, which can run the whole semgrep pass past the scan timeout.
+const semgrepDefaultMaxTargetBytes int64 = 1_000_000
+
 // scanArgs builds the semgrep command line.
 //
 //   - --metrics=off and --disable-version-check: the scanner runs on private
 //     code, often in CI without egress; semgrep must not report usage metrics
 //     or contact its update server.
 //   - ExcludePatterns become --exclude so excluded trees are not parsed.
-//   - MaxFileMB becomes --max-target-bytes (semgrep's own default applies
-//     when it is zero).
+//   - MaxFileMB becomes --max-target-bytes, capped at semgrep's own default
+//     (semgrepDefaultMaxTargetBytes): it may lower semgrep's limit but never
+//     raise it. Nothing is passed when MaxFileMB is zero or negative.
 //
 // The target path is always the final argument.
 func scanArgs(rulesDir, sarifPath string, opts engines.ScanOptions) []string {
@@ -119,7 +127,8 @@ func scanArgs(rulesDir, sarifPath string, opts engines.ScanOptions) []string {
 		}
 	}
 	if opts.MaxFileMB > 0 {
-		args = append(args, "--max-target-bytes", strconv.Itoa(opts.MaxFileMB*1024*1024))
+		limit := min(int64(opts.MaxFileMB)*1024*1024, semgrepDefaultMaxTargetBytes)
+		args = append(args, "--max-target-bytes", strconv.FormatInt(limit, 10))
 	}
 	return append(args, opts.TargetPath)
 }

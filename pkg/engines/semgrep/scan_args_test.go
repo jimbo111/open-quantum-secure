@@ -54,7 +54,7 @@ func TestScanArgs_ExcludesAndMaxFileSize(t *testing.T) {
 		"--output", "/tmp/out.sarif",
 		"--exclude", "vendor/**",
 		"--exclude", "*.min.js",
-		"--max-target-bytes", "2097152",
+		"--max-target-bytes", "1000000",
 		"/src",
 	}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
@@ -71,6 +71,21 @@ func TestScanArgs_NonPositiveMaxFileMBKeepsSemgrepDefault(t *testing.T) {
 		got := scanArgs("/r", "/o", engines.ScanOptions{TargetPath: "/src", MaxFileMB: mb})
 		if strings.Contains(strings.Join(got, " "), "--max-target-bytes") {
 			t.Errorf("MaxFileMB=%d: unexpected --max-target-bytes in %q", mb, got)
+		}
+	}
+}
+
+// MaxFileMB may only lower semgrep's per-file limit, never raise it. The CLI
+// default is --max-file-mb 50; passing that through as 52428800 bytes would
+// make semgrep parse multi-megabyte minified bundles and generated sources it
+// skips by default (1000000 bytes), which can push the whole semgrep run past
+// the scan timeout and lose every semgrep finding.
+func TestScanArgs_MaxFileMBNeverRaisesSemgrepDefault(t *testing.T) {
+	for _, mb := range []int{1, 2, 50, 1024} {
+		got := scanArgs("/r", "/o", engines.ScanOptions{TargetPath: "/src", MaxFileMB: mb})
+		joined := strings.Join(got, " ")
+		if !strings.Contains(joined, "--max-target-bytes 1000000 ") {
+			t.Errorf("MaxFileMB=%d: want --max-target-bytes capped at semgrep's default 1000000, got %q", mb, got)
 		}
 	}
 }
