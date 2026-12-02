@@ -3,10 +3,10 @@
 // Purpose: verify that every documented OpenSSH default KEX advertisement
 // (versions 7.4 through 10.0) is correctly parsed and classified. Each version
 // fixture asserts:
-//   1. The first PQC method detected is the expected one (or none for pre-8.5).
-//   2. Total finding count == total method count.
-//   3. RiskSafe count (PQC-capable KEX methods) matches expected value.
-//   4. RiskVulnerable count (classical methods) matches expected value.
+//  1. The first PQC method detected is the expected one (or none for pre-8.5).
+//  2. Total finding count == total method count.
+//  3. RiskSafe count (PQC-capable KEX methods) matches expected value.
+//  4. RiskVulnerable count (classical methods) matches expected value.
 //
 // Source: OpenSSH release notes + RFC 4253 §7.1 + IETF draft-ietf-crypto-sshpq-kem.
 // KEX lists reflect each version's compiled-in defaults before host-based filtering.
@@ -32,10 +32,8 @@ type opensshVersion struct {
 	// wantRiskSafe is the expected count of PQC-safe findings (QuantumRisk == QRSafe).
 	wantRiskSafe int
 	// wantNotSafe is the expected count of findings that are NOT QRSafe.
-	// This includes QRVulnerable, QRUnknown, QRDeprecated, etc.
-	// Note: curve25519-sha256 and curve25519-sha256@libssh.org are classified as
-	// QRUnknown (not QRVulnerable) by ClassifyAlgorithm because the generic
-	// classifier does not map SSH-specific method names to curve families.
+	// Every classical method, the Curve25519/Curve448 exchanges included, is
+	// QRVulnerable (or QRDeprecated); see TestClassicalCurveKex_Vulnerable.
 	wantNotSafe int
 }
 
@@ -44,8 +42,8 @@ var opensshMatrix = []opensshVersion{
 		name:     "OpenSSH 7.4",
 		serverID: "SSH-2.0-OpenSSH_7.4",
 		// Released 2016-12-19. No PQC KEX. Classical only.
-		// curve25519-sha256 and curve25519-sha256@libssh.org → QRUnknown (2)
-		// ecdh-sha2-nistp{256,384,521} + 5× DH → QRVulnerable (8)
+		// curve25519-sha256, curve25519-sha256@libssh.org,
+		// ecdh-sha2-nistp{256,384,521} + 5× DH → QRVulnerable (10)
 		kexMethods: []string{
 			"curve25519-sha256",
 			"curve25519-sha256@libssh.org",
@@ -169,7 +167,7 @@ var opensshMatrix = []opensshVersion{
 		name:     "Dropbear 2020.80",
 		serverID: "SSH-2.0-dropbear_2020.80",
 		// Common embedded SSH server. Classical only, minimal method set.
-		// curve25519-sha256 → QRUnknown; 4 ECDH/DH → QRVulnerable.
+		// curve25519-sha256 + 5 ECDH/DH → QRVulnerable.
 		kexMethods: []string{
 			"curve25519-sha256",
 			"ecdh-sha2-nistp256",
@@ -186,7 +184,7 @@ var opensshMatrix = []opensshVersion{
 		name:     "Vendor_PQC_experimental",
 		serverID: "SSH-2.0-VendorSSH_3.0",
 		// Hypothetical vendor advertising multiple PQC methods alongside classical.
-		// mlkem768 + sntrup761 + kyber-768 → 3 QRSafe; curve25519 (QRUnknown) +
+		// mlkem768 + sntrup761 + kyber-768 → 3 QRSafe; curve25519 (QRVulnerable) +
 		// ecdh-sha2-nistp256 (QRVulnerable) + diffie-hellman-group14 (QRVulnerable) → 3 not-safe.
 		kexMethods: []string{
 			"mlkem768x25519-sha256",
@@ -233,15 +231,17 @@ func TestKEXMatrix(t *testing.T) {
 			}
 
 			// 3. RiskSafe count and not-safe count must match.
-			// Note: classical methods map to QRVulnerable or QRUnknown (curve25519-sha256
-			// is classified as QRUnknown by ClassifyAlgorithm since it doesn't recognise
-			// the SSH-specific method name format). wantNotSafe covers both.
+			// No finding may be left QRUnknown: every method in the matrix is
+			// either a known PQC hybrid or a classical (EC)DH exchange.
 			var gotSafe, gotNotSafe int
 			for _, f := range ff {
 				if f.QuantumRisk == findings.QRSafe {
 					gotSafe++
 				} else {
 					gotNotSafe++
+				}
+				if f.QuantumRisk == findings.QRUnknown {
+					t.Errorf("method %q left QRUnknown", f.Algorithm.Name)
 				}
 			}
 			if gotSafe != v.wantRiskSafe {

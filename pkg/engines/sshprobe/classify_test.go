@@ -57,9 +57,9 @@ func TestKexInitToFindings_NMethodsYieldNFindings(t *testing.T) {
 
 func TestKexInitToFindings_QuantumRiskMapping(t *testing.T) {
 	cases := []struct {
-		method      string
-		wantPQC     bool
-		wantSafe    bool
+		method   string
+		wantPQC  bool
+		wantSafe bool
 	}{
 		{"mlkem768x25519-sha256", true, true},
 		{"sntrup761x25519-sha512@openssh.com", true, true},
@@ -86,6 +86,24 @@ func TestKexInitToFindings_QuantumRiskMapping(t *testing.T) {
 				t.Errorf("QuantumRisk = %q; wantSafe=%v", f.QuantumRisk, tc.wantSafe)
 			}
 		})
+	}
+}
+
+// The Curve25519/Curve448 exchanges are ECDH and must be reported as
+// quantum-vulnerable. They used to come out as "unknown" because the generic
+// classifier does not know the SSH spellings.
+func TestClassicalCurveKex_Vulnerable(t *testing.T) {
+	for _, m := range []string{"curve25519-sha256", "curve25519-sha256@libssh.org", "curve448-sha512"} {
+		ff := kexInitToFindings(ProbeResult{Target: "203.0.113.1:22", KEXMethods: []string{m}})
+		if len(ff) != 1 {
+			t.Fatalf("%s: got %d findings", m, len(ff))
+		}
+		if ff[0].QuantumRisk != findings.QRVulnerable {
+			t.Errorf("%s: QuantumRisk = %q; want %q", m, ff[0].QuantumRisk, findings.QRVulnerable)
+		}
+		if ff[0].Severity == findings.SevLow || ff[0].Severity == findings.SevInfo || ff[0].Severity == "" {
+			t.Errorf("%s: Severity = %q; want at least medium", m, ff[0].Severity)
+		}
 	}
 }
 
