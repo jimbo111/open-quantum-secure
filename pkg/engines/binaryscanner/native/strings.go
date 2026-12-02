@@ -67,7 +67,18 @@ var pqcStrings = []pqcString{
 // opensslVersionRE matches the version banner every OpenSSL libcrypto embeds
 // (OPENSSL_VERSION_TEXT, e.g. "OpenSSL 3.0.13 30 Jan 2024"), and that
 // applications embed when they print the version they were built against.
-var opensslVersionRE = regexp.MustCompile(`OpenSSL (\d{1,2})\.(\d{1,2})\.(\d{1,3})[a-z]{0,2}[ -]`)
+//
+// The banner is "OpenSSL <version> <release date>". A release (including
+// an alpha or beta) carries a "D Mon YYYY" date; a development build has a
+// pre-release suffix and either no date or the "xx XXX xxxx" placeholder.
+// Requiring one of those shapes keeps a version merely named in a message
+// ("requires OpenSSL 3.5.0 or later") or BoringSSL's compatibility string
+// ("OpenSSL 1.1.1 (compatible; BoringSSL)") from being taken for the
+// banner of the linked library.
+var opensslVersionRE = regexp.MustCompile(
+	`OpenSSL (\d{1,2})\.(\d{1,2})\.(\d{1,3})[a-z]{0,2}` +
+		`(?:(?:-[0-9A-Za-z]+)? +\d{1,2} [A-Z][a-z]{2} \d{4}` +
+		`|-[0-9A-Za-z]+ *(?:xx XXX xxxx)?(?:\x00|$))`)
 
 // opensslPQCAlgorithms are the algorithm families OpenSSL provides natively
 // from 3.5.0 on (ML-KEM, ML-DSA and SLH-DSA in the default provider).

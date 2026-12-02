@@ -105,6 +105,13 @@ func TestScanStrings(t *testing.T) {
 		{"openssl 1.1.1 letter suffix", "OpenSSL 1.1.1w  11 Sep 2023", nil, []string{"ML-KEM"}, "1.1.1"},
 		{"openssl 3.5 banner", "OpenSSL 3.5.0 8 Apr 2025", []string{"ML-KEM", "ML-DSA", "SLH-DSA"}, nil, "3.5.0"},
 		{"openssl 4", "OpenSSL 4.0.0-dev ", []string{"ML-KEM"}, nil, "4.0.0"},
+		{"openssl dev date placeholder", "OpenSSL 3.6.0-dev  xx XXX xxxx\x00", []string{"ML-KEM"}, nil, "3.6.0"},
+		{"openssl pre-release", "OpenSSL 3.5.0-alpha1 20 Feb 2025\x00", []string{"ML-KEM"}, nil, "3.5.0"},
+		// A version named in a message is not the banner of a linked
+		// library: it must neither claim PQC nor become the version.
+		{"requirement message", "error: requires OpenSSL 3.5.0 or later\x00", nil, []string{"ML-KEM", "ML-DSA", "SLH-DSA"}, ""},
+		{"boringssl compat string", "OpenSSL 1.1.1 (compatible; BoringSSL)\x00", nil, nil, ""},
+		{"message before banner", "needs OpenSSL 3.5.0 or newer\x00OpenSSL 3.0.13 30 Jan 2024\x00", nil, []string{"ML-KEM"}, "3.0.13"},
 		{"hybrid group", "X25519MLKEM768", []string{"X25519MLKEM768", "ML-KEM-768"}, nil, ""},
 		{"ml-dsa and slh-dsa", "ML-DSA-65\x00SLH-DSA-SHA2-128s", []string{"ML-DSA-65", "SLH-DSA"}, []string{"ML-KEM-768"}, ""},
 		{"boringssl spelling", "MLDSA65 MLKEM1024", []string{"ML-DSA-65", "ML-KEM-1024"}, nil, ""},
