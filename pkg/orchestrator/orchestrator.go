@@ -561,8 +561,6 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	if err != nil {
 		return nil, nil, metrics, err
 	}
-	available := append(append([]engines.Engine(nil), fileEngines...), networkEngines...)
-
 	var allFindings []findings.UnifiedFinding
 
 	// -- File engines: incremental cache path or parallel full-scan path --
@@ -630,10 +628,11 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	normalizeFindings(allFindings)
 	metrics.NormalizeDur = time.Since(normStart)
 
+	// Dedupe always runs: a single engine can report the same algorithm at
+	// the same location more than once (overlapping rules), and same-engine
+	// duplicates no longer affect confidence.
 	dedupeStart := time.Now()
-	if len(available) > 1 {
-		allFindings = dedupe(allFindings)
-	}
+	allFindings = dedupe(allFindings)
 	metrics.DedupeDur = time.Since(dedupeStart)
 
 	// Apply suppression filtering AFTER normalization and dedup so algorithm names
@@ -763,7 +762,8 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 		if existing, ok := seen[key]; ok {
 			// Merge: record corroboration
 			winner := existing.finding
-			if !contains(winner.CorroboratedBy, f.SourceEngine) && f.SourceEngine != winner.SourceEngine {
+			newEngine := f.SourceEngine != winner.SourceEngine && !contains(winner.CorroboratedBy, f.SourceEngine)
+			if newEngine {
 				winner.CorroboratedBy = append(winner.CorroboratedBy, f.SourceEngine)
 			}
 
@@ -779,8 +779,17 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 				winner.DataFlowPath = f.DataFlowPath
 			}
 
-			// Boost confidence when corroborated
-			if len(winner.CorroboratedBy) > 0 && winner.Confidence != findings.ConfidenceHigh {
+			// A dependency merged across SCA engines keeps whichever version
+			// was reported.
+			if winner.Dependency != nil && f.Dependency != nil && winner.Dependency.Version == "" {
+				winner.Dependency.Version = f.Dependency.Version
+			}
+
+			// Boost confidence once per distinct corroborating engine. A
+			// repeat from an engine already counted (or from the winner's own
+			// engine) is not new evidence; boosting on it made the result
+			// depend on the order duplicates arrived in.
+			if newEngine {
 				winner.Confidence = boostConfidence(winner.Confidence)
 			}
 		} else {
@@ -992,6 +1001,17 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 				}
 			}
 			c := quantum.ClassifyAlgorithm(f.Algorithm.Name, f.Algorithm.Primitive, keySize)
+			if keepEngineVerdict(f) && f.QuantumRisk != findings.QuantumRisk(c.Risk) {
+				// The engine knows something the generic classifier does not
+				// (an SSH-specific hybrid KEX name, a negotiated PQC group).
+				// Keep its verdict and fill only what it left empty; the
+				// classifier's migration target and HNDL rating describe a
+				// different verdict and must not be attached to this one.
+				if f.Severity == "" {
+					f.Severity = findings.SevInfo
+				}
+				continue
+			}
 			f.QuantumRisk = findings.QuantumRisk(c.Risk)
 			f.Severity = findings.Severity(c.Severity)
 			f.Recommendation = c.Recommendation
@@ -1006,6 +1026,33 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 			f.Severity = findings.SevInfo
 		}
 	}
+}
+
+// networkEngineNames are the Tier-5 engines that classify what they observe
+// on the wire with protocol-specific tables.
+var networkEngineNames = map[string]bool{
+	"tls-probe":    true,
+	"ssh-probe":    true,
+	"zeek-log":     true,
+	"suricata-log": true,
+	"ct-lookup":    true,
+}
+
+// keepEngineVerdict reports whether a finding arrives with an engine-assigned
+// QuantumRisk that re-classification must not overwrite: the engine flagged a
+// post-quantum component (PQCPresent), or a network engine already judged the
+// finding safe. Without an engine verdict there is nothing to keep —
+// tls-probe sets PQCPresent on every finding of a PQC session, including the
+// classical certificate signature, and those are classified normally.
+func keepEngineVerdict(f *findings.UnifiedFinding) bool {
+	if f.QuantumRisk == "" {
+		return false
+	}
+	if f.PQCPresent {
+		return true
+	}
+	safe := f.QuantumRisk == findings.QRSafe || f.QuantumRisk == findings.QRResistant
+	return safe && networkEngineNames[f.SourceEngine]
 }
 
 // attachMigrationSnippets generates language-specific PQC migration code for each finding.

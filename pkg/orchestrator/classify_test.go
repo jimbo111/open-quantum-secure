@@ -1,0 +1,224 @@
+package orchestrator
+
+import (
+	"context"
+	"testing"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/engines"
+	"github.com/jimbo111/open-quantum-secure/pkg/findings"
+)
+
+// findByName returns the first finding whose algorithm name matches.
+func findByName(ff []findings.UnifiedFinding, name string) *findings.UnifiedFinding {
+	for i := range ff {
+		if ff[i].Algorithm != nil && ff[i].Algorithm.Name == name {
+			return &ff[i]
+		}
+	}
+	return nil
+}
+
+// An nginx "ssl_ecdh_curve X25519MLKEM768:X25519" line yields two findings at
+// the same file:line. Normalization used to rewrite the hybrid to its
+// classical prefix, after which dedupe merged the pair into a single
+// "X25519 quantum-vulnerable" finding and the PQC hybrid vanished.
+func TestPipeline_HybridGroupSurvivesNormalizeAndDedupe(t *testing.T) {
+	dir := t.TempDir()
+	conf := dir + "/nginx.conf"
+	eng := &mockEngine{
+		name: "config-scanner", tier: engines.Tier1Pattern, available: true,
+		results: []findings.UnifiedFinding{
+			{
+				Location:     loc(conf, 3),
+				Algorithm:    alg("X25519MLKEM768", "kem", 0),
+				Confidence:   findings.ConfidenceHigh,
+				SourceEngine: "config-scanner",
+				PQCPresent:   true,
+			},
+			{
+				Location:     loc(conf, 3),
+				Algorithm:    alg("X25519", "key-agree", 0),
+				Confidence:   findings.ConfidenceHigh,
+				SourceEngine: "config-scanner",
+			},
+		},
+	}
+	got, err := New(eng).Scan(context.Background(), engines.ScanOptions{TargetPath: dir, Mode: engines.ModeFull})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d findings, want 2 (hybrid + classical): %+v", len(got), got)
+	}
+	hybrid := findByName(got, "X25519MLKEM768")
+	if hybrid == nil {
+		t.Fatalf("hybrid finding lost; names: %q, %q", got[0].Algorithm.Name, got[1].Algorithm.Name)
+	}
+	if hybrid.QuantumRisk != findings.QRSafe {
+		t.Errorf("hybrid risk = %q, want %q", hybrid.QuantumRisk, findings.QRSafe)
+	}
+	classical := findByName(got, "X25519")
+	if classical == nil || classical.QuantumRisk != findings.QRVulnerable {
+		t.Errorf("classical X25519 finding = %+v, want quantum-vulnerable", classical)
+	}
+}
+
+// The generic classifier does not know every engine-specific PQC name; an
+// engine verdict backed by PQCPresent must survive re-classification.
+func TestClassifyFindings_KeepsEnginePQCVerdict(t *testing.T) {
+	ff := []findings.UnifiedFinding{{
+		Location:       findings.Location{File: "(ssh-probe)/host:22#kex"},
+		Algorithm:      alg("x25519-kyber-512-sha256@ietf.org", "kex", 0),
+		SourceEngine:   "ssh-probe",
+		QuantumRisk:    findings.QRSafe,
+		Severity:       findings.SevInfo,
+		Recommendation: "PQC-capable KEX method advertised. No migration required.",
+		PQCPresent:     true,
+		PQCMaturity:    "draft",
+	}}
+	normalizeFindings(ff)
+	classifyFindings(ff)
+	f := ff[0]
+	if f.Algorithm.Name != "x25519-kyber-512-sha256@ietf.org" {
+		t.Errorf("name rewritten to %q", f.Algorithm.Name)
+	}
+	if f.QuantumRisk != findings.QRSafe || f.Severity != findings.SevInfo {
+		t.Errorf("risk/severity = %q/%q, want quantum-safe/info", f.QuantumRisk, f.Severity)
+	}
+	if f.Recommendation != "PQC-capable KEX method advertised. No migration required." {
+		t.Errorf("recommendation overwritten: %q", f.Recommendation)
+	}
+	if f.HNDLRisk != "" || f.TargetAlgorithm != "" {
+		t.Errorf("safe finding got HNDL=%q target=%q", f.HNDLRisk, f.TargetAlgorithm)
+	}
+}
+
+// A network engine that already judged a finding safe keeps that verdict even
+// without PQCPresent; other engines are still classified normally.
+func TestClassifyFindings_NetworkSafeVerdictKept_FileEngineReclassified(t *testing.T) {
+	ff := []findings.UnifiedFinding{
+		{
+			Location:     findings.Location{File: "(zeek-log)/h:443#curve"},
+			Algorithm:    alg("some-future-pq-group", "key-agree", 0),
+			SourceEngine: "zeek-log",
+			QuantumRisk:  findings.QRSafe,
+			Severity:     findings.SevInfo,
+		},
+		{
+			Location:     findings.Location{File: "/a.go", Line: 1},
+			Algorithm:    alg("RSA", "signature", 2048),
+			SourceEngine: "cipherscope",
+			QuantumRisk:  findings.QRSafe, // a file engine's own verdict is not authoritative
+		},
+		{
+			// PQCPresent is session-level on tls-probe findings: with no engine
+			// verdict there is nothing to keep, so the classifier decides.
+			Location:     findings.Location{File: "(tls-probe)/h:443#sig"},
+			Algorithm:    alg("RSA", "signature", 2048),
+			SourceEngine: "tls-probe",
+			PQCPresent:   true,
+		},
+	}
+	classifyFindings(ff)
+	if ff[0].QuantumRisk != findings.QRSafe {
+		t.Errorf("network safe verdict overwritten: %q", ff[0].QuantumRisk)
+	}
+	if ff[1].QuantumRisk != findings.QRVulnerable {
+		t.Errorf("file-engine RSA = %q, want quantum-vulnerable", ff[1].QuantumRisk)
+	}
+	if ff[2].QuantumRisk != findings.QRVulnerable {
+		t.Errorf("tls-probe RSA without engine verdict = %q, want quantum-vulnerable", ff[2].QuantumRisk)
+	}
+}
+
+// Confidence is boosted once per distinct corroborating engine, so the result
+// cannot depend on the order duplicates arrive in.
+func TestDedupe_ConfidenceIndependentOfOrder(t *testing.T) {
+	mk := func(engine string) findings.UnifiedFinding {
+		return findings.UnifiedFinding{
+			Location:     loc("/a.go", 10),
+			Algorithm:    alg("RSA", "", 0),
+			Confidence:   findings.ConfidenceLow,
+			SourceEngine: engine,
+		}
+	}
+	a, b := "cipherscope", "cryptoscan"
+	r1 := dedupe([]findings.UnifiedFinding{mk(a), mk(b), mk(a), mk(a)})
+	r2 := dedupe([]findings.UnifiedFinding{mk(a), mk(a), mk(a), mk(b)})
+	if len(r1) != 1 || len(r2) != 1 {
+		t.Fatalf("len = %d, %d; want 1, 1", len(r1), len(r2))
+	}
+	if r1[0].Confidence != r2[0].Confidence {
+		t.Errorf("confidence depends on order: %q vs %q", r1[0].Confidence, r2[0].Confidence)
+	}
+	if r1[0].Confidence != findings.ConfidenceMediumLow {
+		t.Errorf("confidence = %q, want one boost (%q)", r1[0].Confidence, findings.ConfidenceMediumLow)
+	}
+	// Same-engine duplicates alone are not corroboration.
+	r3 := dedupe([]findings.UnifiedFinding{mk(a), mk(a), mk(a)})
+	if len(r3) != 1 || r3[0].Confidence != findings.ConfidenceLow || len(r3[0].CorroboratedBy) != 0 {
+		t.Errorf("same-engine duplicates: %+v", r3)
+	}
+}
+
+// Exact duplicates collapse even when only one engine ran.
+func TestPipeline_SingleEngineDuplicatesCollapse(t *testing.T) {
+	dir := t.TempDir()
+	dup := findings.UnifiedFinding{
+		Location:     loc(dir+"/a.go", 7),
+		Algorithm:    alg("RSA", "signature", 2048),
+		Confidence:   findings.ConfidenceMedium,
+		SourceEngine: "cipherscope",
+	}
+	eng := &mockEngine{name: "cipherscope", tier: engines.Tier1Pattern, available: true,
+		results: []findings.UnifiedFinding{dup, dup, dup}}
+	got, err := New(eng).Scan(context.Background(), engines.ScanOptions{TargetPath: dir, Mode: engines.ModeFull})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d findings, want 1", len(got))
+	}
+	if got[0].Confidence != findings.ConfidenceMedium {
+		t.Errorf("confidence = %q, want unchanged medium", got[0].Confidence)
+	}
+}
+
+// SCA engines report the same package against different files (syft: the
+// scan root, cdxgen: the manifest). The package identity is the PURL.
+func TestDedupe_DependenciesMergeAcrossSCAEngines(t *testing.T) {
+	const purl = "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.78"
+	all := []findings.UnifiedFinding{
+		{
+			Location:      loc("/repo", 0),
+			Dependency:    &findings.Dependency{Library: "org.bouncycastle:bcprov-jdk18on"},
+			Confidence:    findings.ConfidenceLow,
+			SourceEngine:  "syft",
+			RawIdentifier: purl,
+		},
+		{
+			Location:      loc("/repo/pom.xml", 0),
+			Dependency:    &findings.Dependency{Library: "org.bouncycastle:bcprov-jdk18on"},
+			Confidence:    findings.ConfidenceLow,
+			SourceEngine:  "cdxgen",
+			RawIdentifier: purl + "?type=jar",
+		},
+		{
+			Location:      loc("/repo", 0),
+			Dependency:    &findings.Dependency{Library: "org.bouncycastle:bcprov-jdk18on"},
+			Confidence:    findings.ConfidenceLow,
+			SourceEngine:  "syft",
+			RawIdentifier: "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.70",
+		},
+	}
+	got := dedupe(all)
+	if len(got) != 2 {
+		t.Fatalf("got %d findings, want 2 (1.78 merged, 1.70 separate)", len(got))
+	}
+	if len(got[0].CorroboratedBy) != 1 || got[0].CorroboratedBy[0] != "cdxgen" {
+		t.Errorf("CorroboratedBy = %v, want [cdxgen]", got[0].CorroboratedBy)
+	}
+	if got[0].Confidence != findings.ConfidenceMediumLow {
+		t.Errorf("confidence = %q, want boosted to medium-low", got[0].Confidence)
+	}
+}
