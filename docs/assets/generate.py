@@ -15,12 +15,16 @@ The terminal replays demo-scan.ansi byte for byte (ANSI colours are mapped
 to CSS classes, long lines are soft-wrapped the way a terminal of COLS
 columns would wrap them). To refresh it, re-capture a real run:
 
+    REPO=$PWD
     go build -o /tmp/oqs ./cmd/oqs-scanner
-    mkdir -p /tmp/myapp/deploy && cd /tmp/myapp
+    mkdir -p /tmp/myapp/deploy
     #   deploy/nginx.conf: ssl_protocols TLSv1.2 TLSv1.3; ssl_ecdh_curve
     #   X25519:prime256v1; ssl_ciphers ECDHE-RSA-AES128-GCM-SHA256:...
     #   deploy/server.key: openssl genrsa 2048
-    /tmp/oqs scan --path . > docs/assets/demo-scan.ansi 2>&1
+    # A minimal PATH hides any locally installed external engines, so the
+    # capture shows only the embedded defaults, as the README caption says.
+    (cd /tmp/myapp && env PATH=/usr/bin:/bin /tmp/oqs scan --path . \
+        > "$REPO/docs/assets/demo-scan.ansi" 2>&1)
 
 GitHub renders SVGs referenced from <img> without scripts, external
 resources or web fonts, so everything here is pure SVG + CSS @keyframes.

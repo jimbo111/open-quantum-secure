@@ -77,7 +77,7 @@ oqs-scanner scan --path . --format html --output report.html          # shareabl
 oqs-scanner scan --path . --format cbom --output cbom.json             # CycloneDX 1.7 CBOM
 oqs-scanner scan --path . --compliance cnsa-2.0,ncsc-uk                # policy check, exit 1 on violations
 oqs-scanner scan --path . --tls-targets api.example.com:443 --deep-probe   # does the server offer ML-KEM?
-oqs-scanner scan --path . --scan-type all --binary-path ./dist/app     # source + binaries + network tiers
+oqs-scanner scan --path . --scan-type all --binary-path ./dist/app     # source files + binary artifacts
 ```
 
 ## 🧭 How it works
@@ -167,7 +167,8 @@ to a replacement, and the mapping is key-size aware:
 |---|---|---|
 | RSA-2048/3072 signatures, ECDSA P-256/P-384 | ML-DSA-65 | FIPS 204 |
 | RSA-4096+ signatures, ECDSA P-521 | ML-DSA-87 | FIPS 204 |
-| ECDH / X25519 / DH key exchange | ML-KEM-768 (hybrid X25519MLKEM768 in TLS) | FIPS 203 |
+| ECDH P-256 / X25519 / DH key exchange | ML-KEM-768 (hybrid X25519MLKEM768 in TLS) | FIPS 203 |
+| ECDH P-384+ / X448 key exchange | ML-KEM-1024 | FIPS 203 |
 | MD5, SHA-1 | SHA-256 or stronger | — |
 | DES, 3DES, RC4 | AES-256-GCM | — |
 | AES-128 | AES-256 | — |
@@ -241,7 +242,7 @@ oqs-scanner scan --path . --format html      # standalone HTML report
 | `--data-lifetime-years N` | Data shelf life for HNDL and QRS weighting (must be > 0 when set) |
 | `--sector NAME` | Shelf-life preset: `medical`=30y, `finance`=7y, `state`=50y, `infra`=20y, `code`=5y, `generic`=10y |
 | `--no-config` | Ignore `.oqs-scanner.yaml` in the scanned repo (use in CI) |
-| `--offline` / `--no-network` | Disable all outbound network calls |
+| `--offline` / `--no-network` | Turn off the TLS probe, SSH probe and CT lookup. `--webhook-url`, `--upload` and `--remote-cache` still connect if you set them. |
 | `--verbose` | Detailed progress on stderr |
 
 </details>
@@ -421,7 +422,7 @@ oqs-scanner dashboard                            # local dashboard on http://127
 oqs-scanner trends  --project my-org/my-repo     # QRS trend over recent scans
 oqs-scanner history --project my-org/my-repo     # scan history (~/.oqs/history/)
 oqs-scanner engines list | doctor                # engine availability and health
-oqs-scanner engines install <name> | update      # manage downloadable engine binaries
+oqs-scanner engines install <name> | update      # downloadable engines (manifest checksums not yet published)
 oqs-scanner config init | show | set             # .oqs-scanner.yaml / ~/.oqs/config.yaml
 oqs-scanner login | logout | whoami | apikey     # optional OQS platform account
 oqs-scanner upload --cbom cbom.json              # upload a CBOM to the platform
@@ -460,7 +461,7 @@ scanner treats it as PQC. Some frameworks still want ML-KEM-1024 (CNSA 2.0,
 ASD), and `--compliance` shows where it falls short.
 
 **What is the CBOM good for?**
-CycloneDX 1.7 is an ECMA standard (ECMA-424). A CBOM gives auditors and
+CycloneDX is standardized by Ecma as ECMA-424. A CBOM gives auditors and
 CBOM-aware tools a machine-readable inventory of every
 algorithm, key, certificate and protocol, with its location and
 quantum-security level.
