@@ -14,27 +14,31 @@ func TestMatchLibrary_KnownCryptoLibraries(t *testing.T) {
 		wantMatch bool
 		wantAlg   string
 	}{
-		// Linux versioned shared objects
+		// Linux versioned shared objects. Only protocol libraries imply an
+		// algorithm; general-purpose crypto libraries are dependencies.
 		{input: "libssl.so.3", wantMatch: true, wantAlg: "TLS"},
 		{input: "libssl.so.1.1", wantMatch: true, wantAlg: "TLS"},
-		{input: "libcrypto.so.3", wantMatch: true, wantAlg: "AES"},
-		{input: "libcrypto.so.1.1", wantMatch: true, wantAlg: "AES"},
-		{input: "libgcrypt.so.20", wantMatch: true, wantAlg: "AES"},
+		{input: "libcrypto.so.3", wantMatch: true, wantAlg: ""},
+		{input: "libcrypto.so.1.1", wantMatch: true, wantAlg: ""},
+		{input: "libgcrypt.so.20", wantMatch: true, wantAlg: ""},
 		{input: "libgnutls.so.30", wantMatch: true, wantAlg: "TLS"},
-		{input: "libmbedcrypto.so.7", wantMatch: true, wantAlg: "AES"},
-		{input: "libnss3.so", wantMatch: true, wantAlg: "RSA"},
-		{input: "libnspr4.so", wantMatch: true, wantAlg: "RSA"},
-		{input: "libk5crypto.so.3", wantMatch: true, wantAlg: "AES"},
-		{input: "libsodium.so.23", wantMatch: true, wantAlg: "ChaCha20"},
+		{input: "libmbedcrypto.so.7", wantMatch: true, wantAlg: ""},
+		{input: "libnss3.so", wantMatch: true, wantAlg: ""},
+		// NSPR is a portable runtime (threads, I/O), not a crypto library.
+		{input: "libnspr4.so", wantMatch: false},
+		{input: "libk5crypto.so.3", wantMatch: true, wantAlg: ""},
+		{input: "libsodium.so.23", wantMatch: true, wantAlg: ""},
 		// Windows DLLs
-		{input: "bcrypt.dll", wantMatch: true, wantAlg: "AES"},
-		{input: "BCRYPT.DLL", wantMatch: true, wantAlg: "AES"}, // case-insensitive
-		{input: "ncrypt.dll", wantMatch: true, wantAlg: "RSA"},
-		{input: "advapi32.dll", wantMatch: true, wantAlg: "AES"},
+		{input: "bcrypt.dll", wantMatch: true, wantAlg: ""},
+		{input: "BCRYPT.DLL", wantMatch: true, wantAlg: ""}, // case-insensitive
+		{input: "ncrypt.dll", wantMatch: true, wantAlg: ""},
+		// advapi32 is imported by nearly every Windows binary; CryptoAPI use
+		// is detected from Crypt* imports instead.
+		{input: "advapi32.dll", wantMatch: false},
 		// macOS
-		{input: "/System/Library/Frameworks/Security.framework/Security", wantMatch: true, wantAlg: "AES"},
+		{input: "/System/Library/Frameworks/Security.framework/Security", wantMatch: true, wantAlg: ""},
 		// BoringSSL (embedded, referenced by soname in some builds)
-		{input: "libboringssl.so", wantMatch: true, wantAlg: "AES"},
+		{input: "libboringssl.so", wantMatch: true, wantAlg: ""},
 	}
 
 	for _, tc := range tests {
@@ -94,9 +98,9 @@ func TestMatchLibrary_NonCryptoLibraries(t *testing.T) {
 
 func TestMatchLibraryList_MixedInput(t *testing.T) {
 	libs := []string{
-		"libssl.so.3",    // crypto
-		"libc.so.6",      // not crypto
-		"libcrypto.so.3", // crypto
+		"libssl.so.3",     // crypto
+		"libc.so.6",       // not crypto
+		"libcrypto.so.3",  // crypto
 		"libpthread.so.0", // not crypto
 	}
 
@@ -112,8 +116,8 @@ func TestMatchLibraryList_MixedInput(t *testing.T) {
 	if !algSet["TLS"] {
 		t.Error("expected TLS match from libssl.so.3")
 	}
-	if !algSet["AES"] {
-		t.Error("expected AES match from libcrypto.so.3")
+	if !algSet[""] {
+		t.Error("expected algorithm-less dependency match from libcrypto.so.3")
 	}
 }
 

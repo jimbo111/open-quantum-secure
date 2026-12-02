@@ -1,7 +1,5 @@
 package native
 
-import "bytes"
-
 // cryptoConstant describes a known byte sequence found in binary implementations
 // of cryptographic algorithms.
 type cryptoConstant struct {
@@ -201,58 +199,4 @@ var cryptoConstants = []cryptoConstant{
 			0xAA, 0x44, 0x13, 0x26, 0x49, 0x86, 0x06, 0x99,
 		},
 	},
-}
-
-// ScanConstants searches data for known cryptographic byte constant patterns.
-// It returns one ConstantMatch per unique occurrence found.
-func ScanConstants(data []byte) []ConstantMatch {
-	if len(data) == 0 {
-		return nil
-	}
-
-	var matches []ConstantMatch
-	for _, cc := range cryptoConstants {
-		offset := 0
-		for {
-			idx := bytes.Index(data[offset:], cc.pattern)
-			if idx < 0 {
-				break
-			}
-			matches = append(matches, ConstantMatch{
-				Algorithm:   cc.algorithm,
-				Primitive:   cc.primitive,
-				Offset:      offset + idx,
-				PatternName: cc.name,
-			})
-			// Advance past this match to find additional occurrences.
-			offset += idx + len(cc.pattern)
-			if offset >= len(data) {
-				break
-			}
-		}
-	}
-
-	return deduplicateMatches(matches)
-}
-
-// deduplicateMatches collapses multiple matches for the same algorithm into
-// a single entry. The entry with the lowest offset is kept.
-func deduplicateMatches(matches []ConstantMatch) []ConstantMatch {
-	if len(matches) == 0 {
-		return nil
-	}
-
-	// Track which algorithms have already been emitted.
-	seen := make(map[string]struct{}, len(matches))
-	out := make([]ConstantMatch, 0, len(matches))
-
-	for _, m := range matches {
-		if _, ok := seen[m.Algorithm]; ok {
-			continue
-		}
-		seen[m.Algorithm] = struct{}{}
-		out = append(out, m)
-	}
-
-	return out
 }
