@@ -428,7 +428,7 @@ Example with data lifetime adjustment for healthcare:
 	cmd.Flags().StringSliceVar(&complianceFlags, "compliance", nil, "Compliance framework(s) to enforce (comma-separated or repeated flag; e.g. cnsa-2.0,bsi-tr-02102). Supported: "+strings.Join(compliance.SupportedIDs(), ", ")+".")
 	cmd.Flags().StringVar(&ciMode, "ci-mode", "blocking", "CI behavior: blocking (exit 1 on violations), advisory (warn only, exit 0), silent (no policy/compliance output, exit 0)")
 	cmd.Flags().StringVar(&webhookURL, "webhook-url", "", "POST scan results to this HTTPS URL on completion (JSON payload)")
-	cmd.Flags().BoolVar(&signCBOM, "sign-cbom", false, "Sign the CBOM output with an ephemeral Ed25519 key pair (only applies when --format cbom)")
+	cmd.Flags().BoolVar(&signCBOM, "sign-cbom", false, "Wrap the CBOM in an envelope signed with an ephemeral Ed25519 key: integrity checksum only (no provenance); only applies when --format cbom")
 	cmd.Flags().IntVar(&dataLifetimeYears, "data-lifetime-years", 0,
 		`Expected data retention period in years. Used for both QRS penalty adjustment and
 the Mosca HNDL inequality calculation (surplus = shelf_life + migration_lag - time_to_CRQC).

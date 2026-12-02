@@ -427,9 +427,13 @@ All data stored locally in `~/.oqs/history/`. No cloud, no telemetry.
 ```bash
 oqs-scanner scan --path . --format cbom --output cbom.json
 
-# With Ed25519 signing for provenance
+# Wrapped in an envelope signed with an ephemeral Ed25519 key
 oqs-scanner scan --path . --format cbom --sign-cbom --output signed-cbom.json
 ```
+
+`--sign-cbom` is an integrity checksum only (no provenance): the key is generated per scan and its public half is embedded in the envelope, so anyone who edits the CBOM can re-sign it. It detects accidental corruption, not tampering. The envelope wraps the BOM (`{"cbom": ...}`), so CycloneDX tools need the plain `--format cbom` output.
+
+The CBOM `serialNumber` is a random UUID per scan. Set `SOURCE_DATE_EPOCH` for reproducible output: the timestamp is fixed to that instant and the serial number is derived from the BOM content.
 
 ---
 
@@ -441,7 +445,7 @@ oqs-scanner scan --path . --format cbom --sign-cbom --output signed-cbom.json
 | `--ci-mode advisory` | Non-blocking CI |
 | `--no-config` | Skip loading `.oqs-scanner.yaml` from the scanned repo (use in CI to prevent policy bypass) |
 | `--offline` / `--no-network` | Disable all outbound network calls (TLS/SSH probe + CT lookup) |
-| `--sign-cbom` | Ed25519 CBOM signing |
+| `--sign-cbom` | Ephemeral-key Ed25519 envelope: integrity checksum only (no provenance) |
 | `--data-lifetime-years 30` | Amplify HNDL urgency for long-lived data |
 | `--sector medical` | Industry preset for HNDL shelf-life (`medical`/`finance`/`state`/`infra`/`code`/`generic`; overridden by `--data-lifetime-years`) |
 | `--webhook-url https://...` | POST results to Jira, ServiceNow, etc. |
