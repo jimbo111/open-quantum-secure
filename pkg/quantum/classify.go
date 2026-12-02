@@ -496,11 +496,23 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 	// codepoints, SSH KEX / host-key names, JCA-style "<digest>with<scheme>"
 	// signature names and the PBKDF2With<prf> wrapper.
 	var sigDigestNote string
+	var brokenSigDigest string
 	if resolved, ok := resolveTLSGroupName(upperName, primitive); ok {
 		name = resolved
 		upperName = strings.ToUpper(name)
 	}
-	if family, bits, ok := resolveSSHName(upperName); ok {
+	if kex, ok := resolveWeakSSHKex(upperName); ok {
+		return classifyWeakSSHKex(kex)
+	}
+	if sig, ok := goX509SignatureNames[upperName]; ok {
+		// Go's x509.SignatureAlgorithm.String() spelling ("SHA256-RSA",
+		// "ECDSA-SHA384"): always a certificate signature, whatever the
+		// engine tagged it as.
+		name = sig.family
+		upperName = strings.ToUpper(name)
+		primitive = "signature"
+		brokenSigDigest = sig.brokenDigest
+	} else if family, bits, ok := resolveSSHName(upperName); ok {
 		name = family
 		upperName = strings.ToUpper(name)
 		if keySize == 0 {
@@ -678,6 +690,15 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 		c := classifyVulnerable(baseName, primitive, keySize)
 		if sigDigestNote != "" {
 			c.Recommendation += " " + sigDigestNote
+		}
+		if brokenSigDigest != "" {
+			// A signature over a collision-broken digest is forgeable today,
+			// before any quantum computer: classically broken, like the bare
+			// digest. The target stays the signature scheme's ML-DSA level —
+			// re-signing with SHA-256 fixes only the classical half.
+			c.Risk = RiskDeprecated
+			c.Severity = SeverityCritical
+			c.Recommendation = "The " + brokenSigDigest + " digest in this signature is classically broken (collisions): signatures over it can be forged today. Reissue with SHA-256 or stronger now. " + c.Recommendation
 		}
 		return c
 	}
@@ -1799,4 +1820,95 @@ func resolveCompoundSignature(name, upper string) (family, note string, ok bool)
 		note = "The SHA-1 digest in this signature is also classically broken (collisions): reissue with SHA-256 or stronger now."
 	}
 	return family, note, true
+}
+
+// goX509Signature is the resolution of one Go x509.SignatureAlgorithm name.
+type goX509Signature struct {
+	family       string // key of quantumVulnerableFamilies / migrationTargets
+	brokenDigest string // display name of a classically broken digest, or ""
+}
+
+// goX509SignatureNames maps the names Go's x509.SignatureAlgorithm.String()
+// produces (uppercased) to their signature family. tls-probe and keyfile put
+// these on certificate-signature findings. They lead with the digest
+// ("SHA256-RSA"), so the family prefix scan cannot reach them: the SHA-2
+// names fell through to "unrecognized signature algorithm" with no migration
+// target, and the MD5 / SHA-1 names were reported as a bare hash to be
+// replaced with SHA-256. "ED25519" needs no entry — it is the family name.
+var goX509SignatureNames = map[string]goX509Signature{
+	"MD2-RSA":       {"RSASSA-PKCS1", "MD2"},
+	"MD5-RSA":       {"RSASSA-PKCS1", "MD5"},
+	"SHA1-RSA":      {"RSASSA-PKCS1", "SHA-1"},
+	"SHA256-RSA":    {"RSASSA-PKCS1", ""},
+	"SHA384-RSA":    {"RSASSA-PKCS1", ""},
+	"SHA512-RSA":    {"RSASSA-PKCS1", ""},
+	"SHA256-RSAPSS": {"RSASSA-PSS", ""},
+	"SHA384-RSAPSS": {"RSASSA-PSS", ""},
+	"SHA512-RSAPSS": {"RSASSA-PSS", ""},
+	"DSA-SHA1":      {"DSA", "SHA-1"},
+	"DSA-SHA256":    {"DSA", ""},
+	"ECDSA-SHA1":    {"ECDSA", "SHA-1"},
+	"ECDSA-SHA256":  {"ECDSA", ""},
+	"ECDSA-SHA384":  {"ECDSA", ""},
+	"ECDSA-SHA512":  {"ECDSA", ""},
+}
+
+// weakSSHKex describes an SSH key-exchange method that is broken or
+// disallowed today, independent of any quantum computer.
+type weakSSHKex struct {
+	family   string   // underlying key-establishment family
+	bits     int      // group / modulus size, 0 when negotiated
+	severity Severity // critical when the group itself is breakable
+	why      string
+}
+
+var (
+	sshKexGroup1 = weakSSHKex{"DH", 1024, SeverityCritical,
+		"uses the 1024-bit Oakley group 2 with a SHA-1 exchange hash: a 1024-bit group is within reach of a precomputation attack (Logjam), and it is SHOULD NOT in RFC 9142 and removed from OpenSSH defaults"}
+	sshKexRSA1024 = weakSSHKex{"RSAES-PKCS1", 1024, SeverityCritical,
+		"transports the session secret under a 1024-bit RSA key with a SHA-1 exchange hash (RFC 4432): 1024-bit RSA is classically breakable, and it is MUST NOT in RFC 9142"}
+	sshKexGexSHA1 = weakSSHKex{"DH", 0, SeverityHigh,
+		"uses a SHA-1 exchange hash, which is collision-broken (handshake transcript collisions), and may negotiate a group below 2048 bits: it is SHOULD NOT in RFC 9142"}
+	sshKexGroup14SHA1 = weakSSHKex{"DH", 2048, SeverityHigh,
+		"uses a SHA-1 exchange hash, which is collision-broken (handshake transcript collisions): RFC 9142 keeps it only as a MAY for legacy interoperability, and OpenSSH has removed it from its defaults"}
+)
+
+// resolveWeakSSHKex recognises the SSH key-exchange methods whose group size
+// or SHA-1 exchange hash makes them weak today (RFC 9142): the group1,
+// group14-sha1 and group-exchange-sha1 Diffie-Hellman methods, their GSS-API
+// forms (RFC 8732, "gss-<method>-<base64 mechanism OID>") and the RFC 4432
+// "rsa1024-sha1". The SHA-2 methods (group14-sha256, group16/18-sha512,
+// group-exchange-sha256, rsa2048-sha256) are not matched. Input must be
+// uppercase.
+func resolveWeakSSHKex(upper string) (weakSSHKex, bool) {
+	switch upper {
+	case "DIFFIE-HELLMAN-GROUP1-SHA1":
+		return sshKexGroup1, true
+	case "DIFFIE-HELLMAN-GROUP14-SHA1":
+		return sshKexGroup14SHA1, true
+	case "DIFFIE-HELLMAN-GROUP-EXCHANGE-SHA1":
+		return sshKexGexSHA1, true
+	case "RSA1024-SHA1":
+		return sshKexRSA1024, true
+	}
+	switch {
+	case strings.HasPrefix(upper, "GSS-GROUP1-SHA1-"):
+		return sshKexGroup1, true
+	case strings.HasPrefix(upper, "GSS-GROUP14-SHA1-"):
+		return sshKexGroup14SHA1, true
+	case strings.HasPrefix(upper, "GSS-GEX-SHA1-"):
+		return sshKexGexSHA1, true
+	}
+	return weakSSHKex{}, false
+}
+
+// classifyWeakSSHKex rates a weak SSH key exchange as deprecated (classically
+// broken). It is still a classical key exchange, so it keeps the
+// HNDL-immediate tag and the ML-KEM target of its family.
+func classifyWeakSSHKex(k weakSSHKex) Classification {
+	c := classifyVulnerable(k.family, "key-agree", k.bits)
+	c.Risk = RiskDeprecated
+	c.Severity = k.severity
+	c.Recommendation = "This SSH key exchange " + k.why + ". Disable it now. Like every classical key exchange it is also HNDL-exposed: migrate to a hybrid ML-KEM method (mlkem768x25519-sha256; FIPS 203)."
+	return c
 }
