@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
@@ -66,13 +67,7 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 	tmpFile.Close()
 	defer os.Remove(tmpPath)
 
-	args := []string{
-		"scan",
-		"--config", rulesDir,
-		"--sarif",
-		"--output", tmpPath,
-		opts.TargetPath,
-	}
+	args := scanArgs(rulesDir, tmpPath, opts)
 
 	// Semgrep exits 1 when findings are present — tolerate non-zero exit.
 	// But propagate context cancellation and detect real failures.
@@ -97,6 +92,36 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 	}
 
 	return parseSARIF(data)
+}
+
+// scanArgs builds the semgrep command line.
+//
+//   - --metrics=off and --disable-version-check: the scanner runs on private
+//     code, often in CI without egress; semgrep must not report usage metrics
+//     or contact its update server.
+//   - ExcludePatterns become --exclude so excluded trees are not parsed.
+//   - MaxFileMB becomes --max-target-bytes (semgrep's own default applies
+//     when it is zero).
+//
+// The target path is always the final argument.
+func scanArgs(rulesDir, sarifPath string, opts engines.ScanOptions) []string {
+	args := []string{
+		"scan",
+		"--metrics=off",
+		"--disable-version-check",
+		"--config", rulesDir,
+		"--sarif",
+		"--output", sarifPath,
+	}
+	for _, pattern := range opts.ExcludePatterns {
+		if pattern = strings.TrimSpace(pattern); pattern != "" {
+			args = append(args, "--exclude", pattern)
+		}
+	}
+	if opts.MaxFileMB > 0 {
+		args = append(args, "--max-target-bytes", strconv.Itoa(opts.MaxFileMB*1024*1024))
+	}
+	return append(args, opts.TargetPath)
 }
 
 // resolveRulesDir returns the directory of YAML rules to pass to semgrep.
