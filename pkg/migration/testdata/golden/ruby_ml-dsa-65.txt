@@ -1,0 +1,18 @@
+Language: ruby
+
+--- Before ---
+require "openssl"
+
+key = OpenSSL::PKey::RSA.generate(2048)
+signature = key.sign("SHA256", message)
+
+--- After ---
+# Requires Ruby's openssl gem linked against OpenSSL 3.5+.
+require "openssl"
+
+key = OpenSSL::PKey.generate_key("ML-DSA-65")
+signature = key.sign(nil, message)
+valid = key.verify(nil, signature, message)
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via Ruby's openssl gem on OpenSSL 3.5+.

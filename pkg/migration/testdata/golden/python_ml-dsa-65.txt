@@ -1,0 +1,20 @@
+Language: python
+
+--- Before ---
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+
+private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+signature = private_key.sign(message, padding.PKCS1v15(), hashes.SHA256())
+
+--- After ---
+# pip install "cryptography>=48"  (ML-DSA is built in; OpenSSL 3.5+ wheels)
+# API reference: cryptography.hazmat.primitives.asymmetric.mldsa
+# Other algorithms (e.g. SLH-DSA): liboqs-python (oqs.Signature).
+from cryptography.hazmat.primitives.asymmetric import mldsa
+
+private_key = mldsa.MLDSA65PrivateKey.generate()
+signature = private_key.sign(message)
+private_key.public_key().verify(signature, message)  # raises InvalidSignature on failure
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via pyca/cryptography 48+ (liboqs-python as fallback).

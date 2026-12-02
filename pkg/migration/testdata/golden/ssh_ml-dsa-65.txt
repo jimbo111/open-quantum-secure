@@ -1,0 +1,16 @@
+Language: config
+
+--- Before ---
+# Classical host / user key signature algorithm
+# e.g. HostKeyAlgorithms rsa-sha2-512,ecdsa-sha2-nistp256
+
+--- After ---
+# OpenSSH has no standardised post-quantum signature algorithm for host or user
+# keys (as of OpenSSH 10.0), so there is no ML-DSA-65 key type to configure yet.
+# Signatures are not exposed to harvest-now-decrypt-later. Protect sessions now with
+# hybrid post-quantum key exchange and keep Ed25519 keys until PQ signatures ship:
+KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com
+# mlkem768x25519-sha256 needs OpenSSH 9.9+: validate with "sshd -t" before reload.
+
+--- Explanation ---
+OpenSSH has no post-quantum signature algorithm yet (planned target: ML-DSA-65 (FIPS 204)); enable hybrid post-quantum key exchange now and migrate host and user keys when OpenSSH adds one.

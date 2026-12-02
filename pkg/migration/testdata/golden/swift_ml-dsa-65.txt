@@ -1,0 +1,22 @@
+Language: swift
+
+--- Before ---
+import Security
+
+let attributes: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+                                 kSecAttrKeySizeInBits as String: 2048]
+let privateKey = SecKeyCreateRandomKey(attributes as CFDictionary, nil)!
+let signature = SecKeyCreateSignature(privateKey, .rsaSignatureMessagePKCS1v15SHA256, data as CFData, nil)
+
+--- After ---
+// iOS 26+ / macOS 26+: CryptoKit has native ML-DSA signing.
+// Older OS or Linux: use swift-crypto (CryptoKit-API-compatible) or liboqs.
+import CryptoKit
+
+let signingKey = try MLDSA65.PrivateKey()
+let signature = try signingKey.signature(for: data)
+let isValid = signingKey.publicKey.isValidSignature(signature, for: data)
+// Target algorithm: ML-DSA-65 (FIPS 204)
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via Apple CryptoKit (iOS 26+/macOS 26+).

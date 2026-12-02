@@ -1,0 +1,17 @@
+Language: config
+
+--- Before ---
+# sshd_config / ssh_config (classical key exchange only)
+KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256
+
+--- After ---
+# "^" prepends to the default list instead of replacing it, so classical
+# key exchange stays available as a fallback for older peers.
+# mlkem768x25519-sha256: OpenSSH 9.9+ (default since 10.0), ML-KEM-768 hybrid (FIPS 203).
+# sntrup761x25519-sha512@openssh.com: OpenSSH 8.5+ (default since 9.0).
+KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com
+# An OpenSSH older than 9.9 rejects the unknown mlkem768x25519-sha256 name and
+# refuses to start: validate with "sshd -t" before reload.
+
+--- Explanation ---
+Prepend the hybrid post-quantum key exchanges mlkem768x25519-sha256 (OpenSSH 9.9+, FIPS 203) and sntrup761x25519-sha512@openssh.com (OpenSSH 8.5+) to KexAlgorithms; validate with sshd -t before reload.

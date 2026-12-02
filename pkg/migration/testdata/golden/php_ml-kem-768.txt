@@ -1,0 +1,17 @@
+Language: php
+
+--- Before ---
+// Existing ECDH key agreement code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+// PHP's openssl extension has no KEM API. For TLS, let the web server or proxy
+// negotiate X25519MLKEM768 (OpenSSL 3.5+); for application-level key establishment
+// drive OpenSSL 3.5+ directly:
+$key = '/etc/app/keys/ml-kem-768.key';
+exec('openssl genpkey -algorithm ML-KEM-768 -out ' . escapeshellarg($key));
+exec('openssl pkey -in ' . escapeshellarg($key) . ' -pubout -out ' . escapeshellarg($key . '.pub'));
+exec('openssl pkeyutl -encap -inkey ' . escapeshellarg($key . '.pub') . ' -pubin'
+    . ' -out ' . escapeshellarg($ciphertextFile) . ' -secret ' . escapeshellarg($secretFile));
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via the OpenSSL 3.5+ command line (PHP's openssl extension has no KEM API). For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.

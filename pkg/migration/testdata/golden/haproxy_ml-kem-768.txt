@@ -1,0 +1,10 @@
+Language: config
+
+--- Before ---
+bind *:443 ssl crt /etc/haproxy/certs/ curves secp256r1:secp384r1
+
+--- After ---
+bind *:443 ssl crt /etc/haproxy/certs/ curves X25519MLKEM768:secp256r1:secp384r1
+
+--- Explanation ---
+Add X25519MLKEM768 to HAProxy TLS curve list to enable PQC hybrid key exchange (FIPS 203).

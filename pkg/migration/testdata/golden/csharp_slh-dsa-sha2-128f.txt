@@ -1,0 +1,19 @@
+Language: csharp
+
+--- Before ---
+// Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+// .NET 10+: System.Security.Cryptography.SlhDsa is built in but marked [Experimental]
+// (diagnostic SYSLIB5006): opt in with <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>.
+// Requires Linux with OpenSSL 3.5+ or Windows with CNG PQC support; not available on macOS.
+// Pre-.NET-10 or macOS: use BouncyCastle.Cryptography instead
+// (Org.BouncyCastle.Crypto.Signers.SlhDsaSigner / SlhDsaParameters).
+using System.Security.Cryptography;
+
+using SlhDsa key = SlhDsa.GenerateKey(SlhDsaAlgorithm.SlhDsaSha2_128f);
+byte[] signature = key.SignData(message);
+bool isValid = key.VerifyData(message, signature);
+
+--- Explanation ---
+Replace SPHINCS+ signing with SLH-DSA-SHA2-128f (FIPS 205) via .NET 10's native SlhDsa class.

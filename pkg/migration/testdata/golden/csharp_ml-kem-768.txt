@@ -1,0 +1,22 @@
+Language: csharp
+
+--- Before ---
+using var ecdh = ECDiffieHellman.Create();
+byte[] publicKey = ecdh.PublicKey.ExportSubjectPublicKeyInfo();
+byte[] sharedSecret = ecdh.DeriveKeyFromHash(
+    peerPublicKey, HashAlgorithmName.SHA256);
+
+--- After ---
+// .NET 10+: System.Security.Cryptography.MLKem is built in and stable
+// (Linux+OpenSSL 3.5+ or Windows with CNG PQC support; not macOS yet).
+// Pre-.NET-10 or macOS: use BouncyCastle.Cryptography instead
+// (Org.BouncyCastle.Pqc.Crypto.MLKem / MLKemParameters.ml_kem_768).
+using System.Security.Cryptography;
+
+using MLKem privateKey = MLKem.GenerateKey(MLKemAlgorithm.MLKem768);
+using MLKem publicKey = MLKem.ImportEncapsulationKey(MLKemAlgorithm.MLKem768, privateKey.ExportEncapsulationKey());
+publicKey.Encapsulate(out byte[] ciphertext, out byte[] sharedSecret);
+byte[] sharedSecret2 = privateKey.Decapsulate(ciphertext);
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via .NET 10's native MLKem class. For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.

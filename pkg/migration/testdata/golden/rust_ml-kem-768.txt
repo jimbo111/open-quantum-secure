@@ -1,0 +1,15 @@
+Language: rust
+
+--- Before ---
+// Existing ECDH key agreement code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+use oqs::kem::{Kem, Algorithm};
+
+let kem = Kem::new(Algorithm::MlKem768)?;
+let (pk, sk) = kem.keypair()?;
+let (ciphertext, shared_secret) = kem.encapsulate(&pk)?;
+let recovered = kem.decapsulate(&sk, &ciphertext)?;
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via the oqs crate. For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.
