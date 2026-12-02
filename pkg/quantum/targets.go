@@ -84,9 +84,13 @@ var migrationTargets = map[string]MigrationTarget{
 	"SPHINCS":   {Algorithm: "SLH-DSA-SHA2-128f", Standard: "FIPS 205"},
 	// Draft Kyber hybrids → the standardized ML-KEM hybrid. Standard names
 	// the PQ component's FIPS, like every other entry in this table.
-	"X25519KYBER768DRAFT00":  {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
-	"X25519KYBER512DRAFT00":  {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
-	"X25519KYBER1024DRAFT00": {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
+	"X25519KYBER768DRAFT00":    {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
+	"X25519KYBER512DRAFT00":    {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
+	"X25519KYBER1024DRAFT00":   {Algorithm: "X25519MLKEM768", Standard: "FIPS 203"},
+	"SECP256R1KYBER768DRAFT00": {Algorithm: "SecP256r1MLKEM768", Standard: "FIPS 203"},
+	// HAWK was withdrawn from NIST's additional-signature process; the
+	// approved lattice signature is ML-DSA.
+	"HAWK": {Algorithm: "ML-DSA-65", Standard: "FIPS 204"},
 	// No "FALCON" entry: Falcon's replacement standard (FIPS 206/FN-DSA) is
 	// still pending finalization — unlike Kyber/Dilithium/SPHINCS+ above,
 	// whose FIPS standards are already final — so Falcon is RiskSafe (HQC

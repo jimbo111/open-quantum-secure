@@ -169,8 +169,9 @@ func TestDeprecatedDraftKyber_NeverVulnerable(t *testing.T) {
 // ─── 4. pqcSafeFamilies ↔ ClassifyTLSGroup name sync ────────────────────────
 
 // TestTLSGroup_NamesInPQCSafeFamilies walks the TLS codepoint registry and
-// asserts that every PQCPresent=true, Maturity="final" group name is also
-// present in pqcSafeFamilies (the name-based classification map).
+// asserts that every PQCPresent=true group name over a final FIPS KEM
+// (Maturity "final" or "standardizing") is also present in pqcSafeFamilies
+// (the name-based classification map).
 //
 // If a codepoint name drifts from the map, ClassifyAlgorithm(name) and
 // ClassifyTLSGroup(codepoint) would return inconsistent risk assessments for
@@ -196,8 +197,8 @@ func TestTLSGroup_NamesInPQCSafeFamilies(t *testing.T) {
 			t.Errorf("0x%04x: expected known codepoint, got ok=false", id)
 			continue
 		}
-		if info.Maturity != "final" {
-			t.Errorf("0x%04x (%s): Maturity=%q, want \"final\"", id, info.Name, info.Maturity)
+		if info.Maturity != MaturityFinal && info.Maturity != MaturityStandardizing {
+			t.Errorf("0x%04x (%s): Maturity=%q, want \"final\" or \"standardizing\"", id, info.Name, info.Maturity)
 			continue
 		}
 		// The name from the TLS registry must be in pqcSafeFamilies so that

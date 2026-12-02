@@ -500,15 +500,16 @@ func TestAuditProperty_RiskIsBounded(t *testing.T) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Property: TLS registry is internally consistent — PQCPresent↔Maturity.
-// Every PQC-present codepoint must have Maturity in {"final","draft"}; every
+// Every PQC-present codepoint must have Maturity in
+// {"final","standardizing","draft"}; every
 // classical codepoint must have Maturity == "".
 // ─────────────────────────────────────────────────────────────────────────────
 
 func TestAuditProperty_TLSRegistryConsistency(t *testing.T) {
 	for id, info := range tlsGroupRegistry {
 		if info.PQCPresent {
-			if info.Maturity != "final" && info.Maturity != "draft" {
-				t.Errorf("0x%04x %q: PQCPresent=true but Maturity=%q (want final|draft)",
+			if info.Maturity != MaturityFinal && info.Maturity != MaturityStandardizing && info.Maturity != MaturityDraft {
+				t.Errorf("0x%04x %q: PQCPresent=true but Maturity=%q (want final|standardizing|draft)",
 					id, info.Name, info.Maturity)
 			}
 		} else {

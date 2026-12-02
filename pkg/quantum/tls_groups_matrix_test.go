@@ -27,18 +27,24 @@ func TestTLSGroupMatrix_AllKnownCodepoints(t *testing.T) {
 		id   uint16
 		want wantTuple
 	}{
-		// ── Hybrid KEMs: classical ECDH + ML-KEM (IETF draft-ietf-tls-hybrid-design)
+		// ── Hybrid KEMs: classical ECDH + ML-KEM (RFC 10024)
 		{0x11EB, wantTuple{"SecP256r1MLKEM768", true, "final"}},
 		{0x11EC, wantTuple{"X25519MLKEM768", true, "final"}},
 		{0x11ED, wantTuple{"SecP384r1MLKEM1024", true, "final"}},
-		{0x11EE, wantTuple{"curveSM2MLKEM768", true, "final"}},
-		// ── Pure ML-KEM (FIPS 203)
-		{0x0200, wantTuple{"MLKEM512", true, "final"}},
-		{0x0201, wantTuple{"MLKEM768", true, "final"}},
-		{0x0202, wantTuple{"MLKEM1024", true, "final"}},
+		// ── SM2 hybrid: separate Internet-Draft, not RFC 10024
+		{0x11EE, wantTuple{"curveSM2MLKEM768", true, "standardizing"}},
+		// ── Pure ML-KEM (FIPS 203; draft-ietf-tls-mlkem not yet an RFC)
+		{0x0200, wantTuple{"MLKEM512", true, "standardizing"}},
+		{0x0201, wantTuple{"MLKEM768", true, "standardizing"}},
+		{0x0202, wantTuple{"MLKEM1024", true, "standardizing"}},
 		// ── Deprecated draft Kyber (pre-FIPS 203)
 		{0x6399, wantTuple{"X25519Kyber768Draft00", true, "draft"}},
+		{0x639A, wantTuple{"SecP256r1Kyber768Draft00", true, "draft"}},
 		{0x636D, wantTuple{"X25519Kyber768Draft00", true, "draft"}},
+		// ── TLS 1.3 brainpool (RFC 8734)
+		{0x001F, wantTuple{"brainpoolP256r1tls13", false, ""}},
+		{0x0020, wantTuple{"brainpoolP384r1tls13", false, ""}},
+		{0x0021, wantTuple{"brainpoolP512r1tls13", false, ""}},
 		// ── Classical ECDH
 		{0x0017, wantTuple{"secp256r1", false, ""}},
 		{0x0018, wantTuple{"secp384r1", false, ""}},

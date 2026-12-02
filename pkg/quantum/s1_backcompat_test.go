@@ -182,12 +182,12 @@ func TestS1Backcompat_CategoryInvariants(t *testing.T) {
 				t.Errorf("%s (%s): classical codepoint has non-empty Maturity=%q — would imply PQC",
 					r.IDHex, r.Name, r.Maturity)
 			}
-			// Maturity must be one of the three valid values.
+			// Maturity must be one of the valid values.
 			switch r.Maturity {
-			case "", "final", "draft":
+			case "", MaturityFinal, MaturityStandardizing, MaturityDraft:
 				// valid
 			default:
-				t.Errorf("%s (%s): invalid Maturity=%q (want \"\", \"final\", or \"draft\")",
+				t.Errorf("%s (%s): invalid Maturity=%q (want \"\", \"final\", \"standardizing\", or \"draft\")",
 					r.IDHex, r.Name, r.Maturity)
 			}
 		})

@@ -50,8 +50,8 @@ type Classification struct {
 // ephemeral exchange itself. Only a PQ-KEM session (ML-KEM, X25519MLKEM768, etc.)
 // is HNDL-resistant. See: Mosca, IEEE S&P 2018; Blanco-Romero et al., arXiv:2603.01091 (2026).
 const (
-	HNDLImmediate = "immediate" // Classical key exchange — recorded data can be decrypted when CRQC arrives (CNSA 2.0 networking + firmware-signing complete: 2030)
-	HNDLDeferred  = "deferred"  // Signatures — only future signatures at risk, not past data (CNSA 2.0 general signing complete: 2033)
+	HNDLImmediate = "immediate" // Classical key exchange — recorded data can be decrypted when CRQC arrives
+	HNDLDeferred  = "deferred"  // Signatures — only future signatures at risk, not past data
 )
 
 // pqcSafeFamilies are NIST post-quantum standard families, K-PQC Round 4 finalists,
@@ -68,7 +68,7 @@ var pqcSafeFamilies = map[string]bool{
 	"ML-KEM":  true, // FIPS 203
 	"ML-DSA":  true, // FIPS 204
 	"SLH-DSA": true, // FIPS 205
-	"HQC":     true, // NIST PQC 5th standard (selected March 2025), draft expected 2026
+	"HQC":     true, // NIST's 5th PQC selection (March 2025); FIPS 207 (HQC-KEM) pending
 	// Stateful hash-based signatures (NIST SP 800-208). "XMSS" also covers
 	// XMSS^MT / XMSSMT by prefix; "HSS" covers the "HSS-LMS" / "HSS/LMS"
 	// spellings. They get a dedicated branch in ClassifyAlgorithm because
@@ -94,13 +94,13 @@ var pqcSafeFamilies = map[string]bool{
 	"HAETAE":  true, // Signature, lattice-based
 	"AIMer":   true, // Signature, AES-based MPC-in-the-head
 	"NTRU+":   true, // KEM, NTRU variant
-	// Hybrid KEMs: classical + ML-KEM (IETF draft-ietf-tls-hybrid-design-16)
+	// Hybrid KEMs: classical + ML-KEM (RFC 10024 for 0x11EB–0x11ED)
 	// TLS codepoint classification is handled in Sprint 1 (S1.3); name-based
 	// classification is added here so source/config findings are correct too.
 	"X25519MLKEM768":     true, // 0x11EC — production dominant (>50% Cloudflare, Oct 2025)
 	"SecP256r1MLKEM768":  true, // 0x11EB
 	"SecP384r1MLKEM1024": true, // 0x11ED
-	"curveSM2MLKEM768":   true, // 0x11EE — SM2 hybrid (Chinese national standard pairing)
+	"curveSM2MLKEM768":   true, // 0x11EE — SM2 hybrid (Chinese national standard pairing; separate I-D)
 	// OpenSSH hybrid KEX methods. sntrup761x25519 (Streamlined NTRU Prime +
 	// X25519) has been OpenSSH's default since 9.0; mlkem768x25519 since 9.9.
 	// Listed under their SSH wire names so sshd_config / KEXINIT findings
@@ -131,6 +131,24 @@ var pqcSafeFamilies = map[string]bool{
 	"slhdsa-shake-128s": true, "slhdsa-shake-128f": true,
 	"slhdsa-shake-192s": true, "slhdsa-shake-192f": true,
 	"slhdsa-shake-256s": true, "slhdsa-shake-256f": true,
+	// Pre-hash variants (HashML-DSA / HashSLH-DSA), under both the FIPS
+	// spelling and the OID-derived names of pqc_oids.go
+	// ("hash-mldsa44-sha512", "hash-slhdsa-sha2-128s").
+	"HashML-DSA": true, "HashSLH-DSA": true,
+	"hash-mldsa": true, "hash-slhdsa": true,
+}
+
+// pqcCandidateFamilies are the schemes still in round 3 of NIST's additional
+// digital signature process (advanced 2026-05-14, NIST IR 8610). They are
+// post-quantum designs, so findings classify RiskSafe, but none is a
+// standard: the dedicated branch in ClassifyAlgorithm says so. init() also
+// registers them in pqcSafeFamilies for prefix matching ("MAYO-2", "UOV-Ip").
+//
+// HAWK advanced with them but was withdrawn on 2026-07-29 after a
+// vulnerability was found; it is in deprecatedAlgorithms instead.
+var pqcCandidateFamilies = map[string]bool{
+	"FAEST": true, "MAYO": true, "MQOM": true, "QR-UOV": true,
+	"SDitH": true, "SNOVA": true, "SQIsign": true, "UOV": true,
 }
 
 // kpqcEliminatedCandidates are K-PQC candidates eliminated in earlier rounds.
@@ -153,6 +171,9 @@ var (
 )
 
 func init() {
+	for k := range pqcCandidateFamilies {
+		pqcSafeFamilies[k] = true
+	}
 	pqcSafeFamiliesSorted = sortedMapKeys(pqcSafeFamilies)
 	quantumVulnerableFamiliesSorted = sortedMapKeys(quantumVulnerableFamilies)
 	kpqcEliminatedCandidatesSorted = sortedMapKeys(kpqcEliminatedCandidates)
@@ -262,6 +283,11 @@ var deprecatedAlgorithms = map[string]bool{
 	// CAST5 / CAST-128 (RFC 2144): 64-bit block cipher, same Sweet32 birthday
 	// exposure as Blowfish and 3DES.
 	"CAST5": true,
+	// HAWK: lattice signature that reached round 3 of NIST's additional
+	// signature process (2026-05-14) and was withdrawn on 2026-07-29 after a
+	// mathematical vulnerability was found. Broken as a design, not merely
+	// superseded, so it belongs here rather than in preStandardPQC.
+	"HAWK": true,
 }
 
 // deprecatedAliases maps alternative spellings of classically broken
@@ -276,6 +302,7 @@ var deprecatedAliases = map[string]string{
 	"BF": "Blowfish", "BF-CBC": "Blowfish",
 	"CAST128": "CAST5",
 	"ARCFOUR": "RC4", "ARCFOUR128": "RC4", "ARCFOUR256": "RC4", "ARC4": "RC4",
+	"HAWK256": "HAWK", "HAWK512": "HAWK", "HAWK1024": "HAWK",
 }
 
 // deprecatedUpper maps the uppercase form of every deprecatedAlgorithms key
@@ -311,6 +338,8 @@ var preStandardPQC = map[string]bool{
 	"X25519Kyber768Draft00":  true,
 	"X25519Kyber512Draft00":  true,
 	"X25519Kyber1024Draft00": true,
+	// 0x639A, obsoleted by SecP256r1MLKEM768 (RFC 10024).
+	"SecP256r1Kyber768Draft00": true,
 }
 
 // preStandardPQCSorted holds the preStandardPQC keys, longest first, for the
@@ -461,7 +490,7 @@ func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
 		return Classification{
 			Risk:           RiskSafe,
 			Severity:       SeverityInfo,
-			Recommendation: "HQC is a NIST-selected PQC KEM (code-based). Provides non-lattice backup to ML-KEM. Standard expected 2027.",
+			Recommendation: "HQC is a NIST-selected PQC KEM (code-based), the non-lattice backup to ML-KEM. FIPS 207 (HQC-KEM) pending, final expected 2027 — not yet FIPS-approved.",
 		}
 	}
 	// Falcon: same "NIST-selected, FIPS not yet final" situation as HQC above
@@ -474,7 +503,21 @@ func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
 		return Classification{
 			Risk:           RiskSafe,
 			Severity:       SeverityInfo,
-			Recommendation: "Falcon is a NIST-selected PQC signature scheme (lattice-based). FN-DSA (FIPS 206) standard pending — plan migration to FN-DSA-512/1024 once final.",
+			Recommendation: "Falcon is a NIST-selected PQC signature scheme (lattice-based). FIPS 206 (FN-DSA) pending — not yet FIPS-approved; plan migration to FN-DSA-512/1024 once final.",
+		}
+	}
+	if baseName == "FN-DSA" {
+		return Classification{
+			Risk:           RiskSafe,
+			Severity:       SeverityInfo,
+			Recommendation: "FN-DSA is the standardized name for Falcon. FIPS 206 (FN-DSA) pending — not yet FIPS-approved; the final standard may differ from current implementations.",
+		}
+	}
+	if pqcCandidateFamilies[baseName] {
+		return Classification{
+			Risk:           RiskSafe,
+			Severity:       SeverityInfo,
+			Recommendation: baseName + " is a NIST round-3 candidate in the additional digital signature process, not standardized/FIPS-approved. Parameters may still change; use ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) where an approved algorithm is required.",
 		}
 	}
 	// Stateful hash-based signatures: quantum-safe, but only when the signer
@@ -627,7 +670,7 @@ func classifyVulnerable(baseName, primitive string, keySize int) Classification 
 	}
 	switch p {
 	case "key-agree", "kem", "pke":
-		rec := "HNDL risk: IMMEDIATE — encrypted data can be harvested now and decrypted when quantum computers arrive. Migrate to ML-KEM (FIPS 203). Transition: use a classical+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). CNSA 2.0 deadline: 2030."
+		rec := "HNDL risk: IMMEDIATE — encrypted data can be harvested now and decrypted when quantum computers arrive. Migrate to ML-KEM (FIPS 203). Transition: use a classical+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 		if perName {
 			if r, ok := perNameVulnerableRecommendation(baseName); ok {
 				rec = r
@@ -642,7 +685,7 @@ func classifyVulnerable(baseName, primitive string, keySize int) Classification 
 			TargetStandard:  t.Standard,
 		}
 	case "signature":
-		rec := "HNDL risk: DEFERRED — only future signatures are at risk (past signatures remain valid). Migrate to ML-DSA (FIPS 204) or SLH-DSA (FIPS 205). Transition: use a composite classical+ML-DSA-65 signature (IETF draft) for backward compatibility. CNSA 2.0 general signing complete by 2033."
+		rec := "HNDL risk: DEFERRED — only future signatures are at risk (past signatures remain valid). Migrate to ML-DSA (FIPS 204) or SLH-DSA (FIPS 205). Transition: use a composite classical+ML-DSA-65 signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility. NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 		if perName {
 			if r, ok := perNameVulnerableRecommendation(baseName); ok {
 				rec = r
@@ -740,6 +783,15 @@ func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Cla
 	if isHash {
 		// Hash functions: output size matters (Grover halves effective security)
 		effectiveSize := hashOutputSize(baseName, upperName, keySize)
+		if effectiveSize == 224 {
+			// SHA-224, SHA-512/224, SHA3-224.
+			return Classification{
+				Risk:            RiskWeakened,
+				Severity:        SeverityLow,
+				Recommendation:  "224-bit hash (112-bit collision strength). SP 800-131A r3 draft would disallow for applying protection after 2030; use SHA-256/384.",
+				TargetAlgorithm: "SHA-256",
+			}
+		}
 		if effectiveSize > 0 && effectiveSize < 256 {
 			return Classification{
 				Risk:            RiskWeakened,
@@ -866,6 +918,9 @@ var curveCatalog = map[string]curveInfo{
 	"SECP256K1":       {256, "ECDH", false},
 	"BRAINPOOLP256R1": {256, "ECDH", false}, "BRAINPOOLP320R1": {320, "ECDH", false},
 	"BRAINPOOLP384R1": {384, "ECDH", false}, "BRAINPOOLP512R1": {512, "ECDH", false},
+	// TLS 1.3 brainpool group names (RFC 8734, codepoints 0x001F–0x0021).
+	"BRAINPOOLP256R1TLS13": {256, "ECDH", false}, "BRAINPOOLP384R1TLS13": {384, "ECDH", false},
+	"BRAINPOOLP512R1TLS13": {512, "ECDH", false},
 	// Montgomery curves are key-exchange only; libsodium's symbol table
 	// emits the literal "Curve25519".
 	"CURVE25519": {256, "X25519", true}, "CURVE448": {448, "X448", true},
@@ -999,6 +1054,9 @@ func extractBaseName(name string) string {
 				return "X25519Kyber1024Draft00"
 			}
 			return "X25519Kyber768Draft00"
+		}
+		if strings.HasPrefix(strippedHyphens, "SECP256R1KYBER") || strings.HasPrefix(strippedHyphens, "P256KYBER") {
+			return "SecP256r1Kyber768Draft00"
 		}
 		return "Kyber"
 	}
@@ -1231,6 +1289,8 @@ func deprecatedRecommendation(name string) string {
 		return "DES/3DES is deprecated. Migrate to AES-256-GCM."
 	case "CAST5":
 		return "CAST5 (CAST-128) has a 64-bit block size (birthday attacks). Migrate to AES-256-GCM."
+	case "HAWK":
+		return "HAWK was withdrawn from NIST's additional signature process (2026-07-29) after a vulnerability was found. Do not deploy it. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205)."
 	case "RC2", "RC4", "RC5":
 		return "RC ciphers are broken. Migrate to AES-256-GCM or ChaCha20-Poly1305."
 	case "BLOWFISH":
@@ -1258,7 +1318,10 @@ func preStandardRecommendation(name string) string {
 	case "SPHINCS+", "SPHINCS":
 		return "SPHINCS+ is the pre-standardization name for this hash-based signature scheme — quantum-safe cryptography, not classically broken — now finalized as SLH-DSA (FIPS 205). Migrate references/library calls to SLH-DSA."
 	}
-	return "Pre-standard draft hybrid key exchange (classical ECDH + round-3 Kyber). The Kyber share still protects recorded traffic against a quantum attacker, but the draft codepoint was superseded by the ML-KEM hybrids and is being removed from TLS stacks. Migrate to X25519MLKEM768 (FIPS 203 ML-KEM, TLS codepoint 0x11EC)."
+	if strings.EqualFold(name, "SecP256r1Kyber768Draft00") {
+		return "Pre-standard draft hybrid key exchange (P-256 ECDH + round-3 Kyber). The Kyber share still protects recorded traffic against a quantum attacker, but the draft codepoint (0x639A) is obsoleted by RFC 10024 and is being removed from TLS stacks. Migrate to SecP256r1MLKEM768 (FIPS 203 ML-KEM, TLS codepoint 0x11EB)."
+	}
+	return "Pre-standard draft hybrid key exchange (classical ECDH + round-3 Kyber). The Kyber share still protects recorded traffic against a quantum attacker, but the draft codepoint is obsoleted by RFC 10024 and is being removed from TLS stacks. Migrate to X25519MLKEM768 (FIPS 203 ML-KEM, TLS codepoint 0x11EC)."
 }
 
 // ClassifyEffort returns the base migration effort for a classification result.
@@ -1340,29 +1403,29 @@ func perNameVulnerableRecommendation(name string) (string, bool) {
 func vulnerableRecommendation(name string) string {
 	switch strings.ToUpper(name) {
 	case "RSA", "RSASSA-PKCS1", "RSASSA-PSS":
-		return "RSA is quantum-vulnerable (Shor's algorithm). Migrate to ML-DSA-65 (FIPS 204) for signatures. Transition: use RSA-3072+ML-DSA-65 composite signature (IETF draft) for backward compatibility."
+		return "RSA is quantum-vulnerable (Shor's algorithm). Migrate to ML-DSA-65 (FIPS 204) for signatures. Transition: use RSA-3072+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "RSAES-PKCS1", "RSAES-OAEP":
-		return "RSA encryption is quantum-vulnerable (Shor's algorithm). Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). CNSA 2.0 deadline: 2030."
+		return "RSA encryption is quantum-vulnerable (Shor's algorithm). Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "ECDSA":
-		return "ECDSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Transition: use ECDSA-P256+ML-DSA-65 composite signature (IETF draft) for backward compatibility."
+		return "ECDSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Transition: use ECDSA-P256+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "KCDSA", "EC-KCDSA":
 		return "Migrate to HAETAE or ML-DSA-65 (FIPS 204). Korean PQC transition deadline: 2028 (KS X 3262)."
 	case "ECDH", "ECDHE":
-		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use ECDH-P256+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). CNSA 2.0 deadline: 2030."
+		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use ECDH-P256+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "X25519":
-		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid (deployed in Chrome, Firefox, BoringSSL). CNSA 2.0 deadline: 2030."
+		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid (deployed in Chrome, Firefox, BoringSSL). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "X448", "DH", "FFDH", "DIFFIE-HELLMAN":
-		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). CNSA 2.0 deadline: 2030."
+		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "EDDSA":
-		return "EdDSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Transition: use Ed25519+ML-DSA-65 composite signature (IETF draft) for backward compatibility."
+		return "EdDSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Transition: use Ed25519+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "ED25519":
-		return "Ed25519 (EdDSA) is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204). Transition: use Ed25519+ML-DSA-65 composite signature (IETF draft) for backward compatibility."
+		return "Ed25519 (EdDSA) is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204). Transition: use Ed25519+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "ED448":
-		return "Ed448 (EdDSA) is quantum-vulnerable. Migrate to ML-DSA-87 (FIPS 204). Transition: use Ed448+ML-DSA-87 composite signature (IETF draft) for backward compatibility."
+		return "Ed448 (EdDSA) is quantum-vulnerable. Migrate to ML-DSA-87 (FIPS 204). Transition: use Ed448+ML-DSA-87 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "DSA":
 		return "DSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204). DSA has no hybrid path — replace directly. See NIST PQC standards (FIPS 203/204/205)."
 	case "ECC":
-		return "Elliptic-curve cryptography is quantum-vulnerable (Shor's algorithm). For key exchange (HNDL risk: IMMEDIATE), migrate to ML-KEM-768 (FIPS 203) via an X25519+ML-KEM-768 hybrid. For signatures, migrate to ML-DSA-65 (FIPS 204). CNSA 2.0 deadline: 2030."
+		return "Elliptic-curve cryptography is quantum-vulnerable (Shor's algorithm). For key exchange (HNDL risk: IMMEDIATE), migrate to ML-KEM-768 (FIPS 203) via an X25519+ML-KEM-768 hybrid. For signatures, migrate to ML-DSA-65 (FIPS 204). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "SRP":
 		return "SRP is Diffie-Hellman-based and quantum-vulnerable (Shor's algorithm). Migrate password authentication to a PQC-safe mechanism (e.g. OPAQUE over an ML-KEM-hybrid channel, or TLS 1.3 with X25519MLKEM768)."
 	case "HPKE":

@@ -25,7 +25,7 @@ import "testing"
 //	go test -fuzz=FuzzClassifyTLSGroup ./pkg/quantum/ -fuzztime=10s -test.v
 func FuzzClassifyTLSGroup(f *testing.F) {
 	// ── Seed corpus: all 19 registered codepoints ───────────────────────────
-	// Hybrid KEMs (IETF draft-ietf-tls-hybrid-design)
+	// Hybrid KEMs (RFC 10024)
 	f.Add(uint16(0x11EB)) // SecP256r1MLKEM768
 	f.Add(uint16(0x11EC)) // X25519MLKEM768
 	f.Add(uint16(0x11ED)) // SecP384r1MLKEM1024
@@ -84,12 +84,12 @@ func FuzzClassifyTLSGroup(f *testing.F) {
 			t.Errorf("ClassifyTLSGroup(0x%04x): ok=true but Name is empty", id)
 		}
 
-		// Corollary: Maturity is one of the three valid values.
+		// Corollary: Maturity is one of the valid values.
 		switch info.Maturity {
-		case "", "final", "draft":
+		case "", MaturityFinal, MaturityStandardizing, MaturityDraft:
 			// valid
 		default:
-			t.Errorf("ClassifyTLSGroup(0x%04x): unexpected Maturity=%q (want \"\", \"final\", or \"draft\")",
+			t.Errorf("ClassifyTLSGroup(0x%04x): unexpected Maturity=%q (want \"\", \"final\", \"standardizing\", or \"draft\")",
 				id, info.Maturity)
 		}
 	})
