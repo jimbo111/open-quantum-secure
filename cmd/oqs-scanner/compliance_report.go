@@ -74,10 +74,7 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 
 			// Use the command's context so Ctrl-C / parent cancellation stops
 			// the scan; fall back to Background when none was set.
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
+			ctx := cmdContext(cmd)
 
 			// Determine project name: flag > git > directory basename.
 			project := projectOvr
@@ -85,7 +82,10 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 				project = resolveProject(ctx, "", absPath)
 			}
 
-			orch := buildOrchestrator()
+			orch, err := buildOrchestrator(absPath)
+			if err != nil {
+				return err
+			}
 
 			if timeout > 0 {
 				var cancel context.CancelFunc
@@ -101,10 +101,18 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 				MaxFileMB:       maxFileMB,
 				Timeout:         timeout,
 			}
+			// --no-config means "do not trust repo-supplied scanner settings";
+			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
+			applyNoConfigSuppressionPolicy(&opts, noConfig)
 
 			selected := orch.EffectiveEngines(opts)
 			if len(selected) == 0 {
 				return fmt.Errorf("no scanner engines found — run 'oqs-scanner engines install --all' or ensure binaries are in PATH")
+			}
+			if len(engineNames) == 0 {
+				// A compliance report built without reading the source code
+				// must not look like a clean bill of health.
+				warnIfNoSourceEngine(os.Stderr, selected, absPath, nil)
 			}
 			fmt.Fprintf(os.Stderr, "Scanning %s with %d engine(s) for compliance report (%s)...\n",
 				absPath, len(selected), strings.Join(reportStandards, ", "))

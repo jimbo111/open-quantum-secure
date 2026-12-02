@@ -1,0 +1,24 @@
+// Fixture for the embedded ast-grep C# rules. See sample.go for the
+// `want:` / `nohit:` marker format.
+using System.Security.Cryptography;
+
+class Sample {
+    void Run(MLKemAlgorithm alg) {
+        using var rsa = RSA.Create(2048); // want: crypto-csharp-rsa-create => RSA ks=2048
+        using var rsa2 = RSA.Create(); // want: crypto-csharp-rsa-create => RSA
+        var pem = rsa.ExportRSAPublicKeyPem(); // nohit: crypto-csharp-rsa-create
+        var legacy = new RSACryptoServiceProvider(1024); // want: crypto-csharp-rsa-crypto-service-provider => RSA ks=1024
+        var legacy2 = new RSACryptoServiceProvider(); // want: crypto-csharp-rsa-crypto-service-provider => RSA
+        var p = new RSAParameters(); // nohit: crypto-csharp-rsa-crypto-service-provider
+        var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256); // want: crypto-csharp-ecdsa-create => ECDSA
+        var ecdsa2 = ECDsa.Create(); // want: crypto-csharp-ecdsa-create => ECDSA
+        var curve = ECCurve.CreateFromFriendlyName("nistP256"); // nohit: crypto-csharp-ecdsa-create
+        var ecdh = ECDiffieHellman.Create(); // want: crypto-csharp-ecdh-create => ECDH
+        var shared = ecdh.DeriveKeyMaterial(peer); // nohit: crypto-csharp-ecdh-create
+        using var kem = MLKem.GenerateKey(MLKemAlgorithm.MLKem768); // want: crypto-csharp-mlkem-generate-key => ML-KEM-768
+        using var kem2 = MLKem.GenerateKey(alg); // want: crypto-csharp-mlkem-generate-key => ML-KEM
+        var supported = MLKem.IsSupported; // nohit: crypto-csharp-mlkem-generate-key
+        using var dsa = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65); // want: crypto-csharp-mldsa-generate-key => ML-DSA-65
+        var supported2 = MLDsa.IsSupported; // nohit: crypto-csharp-mldsa-generate-key
+    }
+}

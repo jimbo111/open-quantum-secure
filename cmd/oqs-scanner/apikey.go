@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -58,7 +57,7 @@ func apikeyCreateCmd() *cobra.Command {
 				return nil
 			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			client, err := newAPIClient(cfg, apiKeyFlag)
 			if err != nil {
 				return fmt.Errorf("api client: %w", err)
@@ -100,7 +99,7 @@ func apikeyListCmd() *cobra.Command {
 				return nil
 			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			client, err := newAPIClient(cfg, apiKeyFlag)
 			if err != nil {
 				return fmt.Errorf("api client: %w", err)
@@ -168,7 +167,7 @@ func apikeyRevokeCmd() *cobra.Command {
 				return nil
 			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			client, err := newAPIClient(cfg, apiKeyFlag)
 			if err != nil {
 				return fmt.Errorf("api client: %w", err)

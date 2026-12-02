@@ -12,6 +12,11 @@ func rootCmd() *cobra.Command {
 		SilenceUsage:  true, // don't print usage on RunE errors
 	}
 
+	root.PersistentFlags().StringVar(&enginesDirFlag, "engines-dir", "",
+		"Directory holding engine binaries (ast-grep, semgrep, ...) and optional rule packs. "+
+			"Also settable via "+enginesDirEnv+". Must be outside the scanned path; "+
+			"the working directory is never searched implicitly.")
+
 	root.AddCommand(scanCmd())
 	root.AddCommand(diffCmd())
 	root.AddCommand(versionCmd())

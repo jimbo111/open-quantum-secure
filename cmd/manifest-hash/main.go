@@ -42,12 +42,16 @@ type manifestEngine struct {
 	DownloadSupported   bool                        `json:"downloadSupported"`
 	BinaryOverride      string                      `json:"binaryOverride,omitempty"`
 	InstallHintOverride string                      `json:"installHintOverride,omitempty"`
-	Platforms           map[string]manifestPlatform  `json:"platforms,omitempty"`
+	Platforms           map[string]manifestPlatform `json:"platforms,omitempty"`
 }
 
 type manifestPlatform struct {
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
+	// Archive / ArchivePath must round-trip: dropping them on rewrite would
+	// turn an upstream archive entry into "install the zip as the binary".
+	Archive     string `json:"archive,omitempty"`
+	ArchivePath string `json:"archivePath,omitempty"`
 }
 
 func main() {

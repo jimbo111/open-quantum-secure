@@ -23,18 +23,26 @@ type ruleMeta struct {
 // and no static name must ever be invented for it.
 var builtinRuleMeta = map[string]ruleMeta{
 	// Go
-	"crypto-go-aes-new-cipher":     {"AES", "symmetric"},
-	"crypto-go-rsa-generate-key":   {"RSA", "pke"},
-	"crypto-go-rsa-encrypt-oaep":   {"RSA", "pke"},
-	"crypto-go-rsa-sign-pkcs1v15":  {"RSA", "signature"},
-	"crypto-go-ecdsa-generate-key": {"ECDSA", "signature"},
-	"crypto-go-ecdsa-sign":         {"ECDSA", "signature"},
-	"crypto-go-sha256-new":         {"SHA-256", "hash"},
-	"crypto-go-sha512-new":         {"SHA-512", "hash"},
-	"crypto-go-md5-new":            {"MD5", "hash"},
-	"crypto-go-hmac-new":           {"HMAC", "mac"},
-	"crypto-go-tls-config":         {"TLS", "protocol"},
-	"crypto-go-ecdh-generate-key":  {"ECDH", "key-agree"},
+	"crypto-go-aes-new-cipher":        {"AES", "symmetric"},
+	"crypto-go-rsa-generate-key":      {"RSA", "pke"},
+	"crypto-go-rsa-encrypt-oaep":      {"RSA", "pke"},
+	"crypto-go-rsa-encrypt-pkcs1v15":  {"RSA", "pke"},
+	"crypto-go-rsa-sign-pkcs1v15":     {"RSA", "signature"},
+	"crypto-go-rsa-sign-pss":          {"RSA", "signature"},
+	"crypto-go-ecdsa-generate-key":    {"ECDSA", "signature"},
+	"crypto-go-ecdsa-sign":            {"ECDSA", "signature"},
+	"crypto-go-ecdsa-sign-asn1":       {"ECDSA", "signature"},
+	"crypto-go-ed25519-generate-key":  {"Ed25519", "signature"},
+	"crypto-go-sha256-new":            {"SHA-256", "hash"},
+	"crypto-go-sha512-new":            {"SHA-512", "hash"},
+	"crypto-go-sha1-new":              {"SHA-1", "hash"},
+	"crypto-go-md5-new":               {"MD5", "hash"},
+	"crypto-go-hmac-new":              {"HMAC", "mac"},
+	"crypto-go-tls-config":            {"TLS", "protocol"},
+	"crypto-go-tls-curve-preferences": {"", "key-agree"},
+	"crypto-go-ecdh-generate-key":     {"ECDH", "key-agree"},
+	"crypto-go-mlkem-768":             {"ML-KEM-768", "kem"},
+	"crypto-go-mlkem-1024":            {"ML-KEM-1024", "kem"},
 	// Java (all value-generic: $ALGO carries the algorithm string)
 	"crypto-java-cipher":             {"", "symmetric"},
 	"crypto-java-message-digest":     {"", "hash"},
@@ -45,29 +53,54 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-java-signature":          {"", "signature"},
 	"crypto-java-key-agreement":      {"", "key-agree"},
 	// Python
-	"crypto-python-hashlib-new":               {"", "hash"},
-	"crypto-python-hashlib-sha256":            {"SHA-256", "hash"},
-	"crypto-python-hashlib-sha1":              {"SHA-1", "hash"},
-	"crypto-python-hashlib-md5":               {"MD5", "hash"},
-	"crypto-python-pycryptodome-aes":          {"AES", "symmetric"},
-	"crypto-python-pycryptodome-rsa-generate": {"RSA", "pke"},
-	"crypto-python-cryptography-hazmat-aes":   {"AES", "symmetric"},
-	"crypto-python-cryptography-hazmat-rsa":   {"RSA", "pke"},
-	"crypto-python-cryptography-hazmat-ec":    {"ECDSA", "signature"},
-	"crypto-python-ssl-wrap-socket":           {"TLS", "protocol"},
-	// OpenSSL (cipher/digest selectors are parsed from captures)
-	"crypto-openssl-evp-encrypt-init":    {"", "symmetric"},
-	"crypto-openssl-evp-encrypt-init-ex": {"", "symmetric"},
-	"crypto-openssl-evp-decrypt-init":    {"", "symmetric"},
-	"crypto-openssl-evp-decrypt-init-ex": {"", "symmetric"},
-	"crypto-openssl-evp-digest-init":     {"", "hash"},
-	"crypto-openssl-evp-digest-init-ex":  {"", "hash"},
-	"crypto-openssl-ssl-ctx-new":         {"TLS", "protocol"},
-	"crypto-openssl-rsa-generate-key-ex": {"RSA", "pke"},
-	"crypto-openssl-evp-pkey-keygen":     {"", "pke"},
-	"crypto-openssl-evp-cipher-fetch":    {"", "symmetric"},
-	"crypto-openssl-evp-md-fetch":        {"", "hash"},
-	"crypto-openssl-hmac-init-ex":        {"HMAC", "mac"},
+	"crypto-python-hashlib-new":                             {"", "hash"},
+	"crypto-python-hashlib-sha256":                          {"SHA-256", "hash"},
+	"crypto-python-hashlib-sha1":                            {"SHA-1", "hash"},
+	"crypto-python-hashlib-md5":                             {"MD5", "hash"},
+	"crypto-python-hashlib-other":                           {"", "hash"},
+	"crypto-python-pycryptodome-aes":                        {"AES", "symmetric"},
+	"crypto-python-pycryptodome-rsa-generate":               {"RSA", "pke"},
+	"crypto-python-cryptography-hazmat-aes":                 {"AES", "symmetric"},
+	"crypto-python-cryptography-hazmat-rsa":                 {"RSA", "pke"},
+	"crypto-python-cryptography-hazmat-ec":                  {"ECDSA", "signature"},
+	"crypto-python-cryptography-hazmat-dsa":                 {"DSA", "signature"},
+	"crypto-python-cryptography-hazmat-dh":                  {"DH", "key-agree"},
+	"crypto-python-cryptography-hazmat-curve25519-generate": {"", "key-agree"},
+	"crypto-python-cryptography-pqc-generate":               {"", "kem"},
+	"crypto-python-oqs-key-encapsulation":                   {"", "kem"},
+	"crypto-python-oqs-signature":                           {"", "signature"},
+	"crypto-python-ssl-wrap-socket":                         {"TLS", "protocol"},
+	// OpenSSL (cipher/digest selectors are parsed from captures). The C++
+	// twins in crypto-cpp.yml ("-cpp" ids) resolve via lookupBuiltinRuleMeta.
+	"crypto-openssl-evp-encrypt-init":           {"", "symmetric"},
+	"crypto-openssl-evp-encrypt-init-ex":        {"", "symmetric"},
+	"crypto-openssl-evp-decrypt-init":           {"", "symmetric"},
+	"crypto-openssl-evp-decrypt-init-ex":        {"", "symmetric"},
+	"crypto-openssl-evp-digest-init":            {"", "hash"},
+	"crypto-openssl-evp-digest-init-ex":         {"", "hash"},
+	"crypto-openssl-ssl-ctx-new":                {"TLS", "protocol"},
+	"crypto-openssl-rsa-generate-key-ex":        {"RSA", "pke"},
+	"crypto-openssl-evp-pkey-keygen":            {"", "pke"},
+	"crypto-openssl-evp-cipher-fetch":           {"", "symmetric"},
+	"crypto-openssl-evp-md-fetch":               {"", "hash"},
+	"crypto-openssl-hmac-init-ex":               {"HMAC", "mac"},
+	"crypto-openssl-evp-pkey-ctx-new-from-name": {"", "pke"},
+	"crypto-openssl-tls-groups-list":            {"", "key-agree"},
+	// C#
+	"crypto-csharp-rsa-create":                  {"RSA", "pke"},
+	"crypto-csharp-rsa-crypto-service-provider": {"RSA", "pke"},
+	"crypto-csharp-ecdsa-create":                {"ECDSA", "signature"},
+	"crypto-csharp-ecdh-create":                 {"ECDH", "key-agree"},
+	"crypto-csharp-mlkem-generate-key":          {"ML-KEM", "kem"},
+	"crypto-csharp-mldsa-generate-key":          {"ML-DSA", "signature"},
+	// Rust
+	"crypto-rust-rsa-private-key-new":    {"RSA", "pke"},
+	"crypto-rust-ecdsa-crate":            {"ECDSA", "signature"},
+	"crypto-rust-ring-signature-ecdsa":   {"ECDSA", "signature"},
+	"crypto-rust-ring-signature-rsa":     {"RSA", "signature"},
+	"crypto-rust-ring-signature-ed25519": {"Ed25519", "signature"},
+	"crypto-rust-ring-agreement-ecdh":    {"ECDH", "key-agree"},
+	"crypto-rust-ring-agreement-x25519":  {"X25519", "key-agree"},
 	// Node.js / TypeScript ("-ts" id variants resolve via lookupBuiltinRuleMeta)
 	"crypto-node-create-hash":                    {"", "hash"},
 	"crypto-node-generate-key-pair":              {"", "pke"},
@@ -83,14 +116,17 @@ var builtinRuleMeta = map[string]ruleMeta{
 }
 
 // lookupBuiltinRuleMeta resolves a ruleID in the builtin table, treating a
-// trailing "-ts" as the TypeScript variant of the same rule.
+// trailing "-ts" as the TypeScript variant and a trailing "-cpp" as the C++
+// variant of the same rule.
 func lookupBuiltinRuleMeta(ruleID string) (ruleMeta, bool) {
 	if rm, ok := builtinRuleMeta[ruleID]; ok {
 		return rm, true
 	}
-	if trimmed := strings.TrimSuffix(ruleID, "-ts"); trimmed != ruleID {
-		if rm, ok := builtinRuleMeta[trimmed]; ok {
-			return rm, true
+	for _, suffix := range []string{"-ts", "-cpp"} {
+		if trimmed := strings.TrimSuffix(ruleID, suffix); trimmed != ruleID {
+			if rm, ok := builtinRuleMeta[trimmed]; ok {
+				return rm, true
+			}
 		}
 	}
 	return ruleMeta{}, false
@@ -113,6 +149,12 @@ var algoTokenNames = map[string]string{
 	"sha512": "SHA-512", "sha-512": "SHA-512",
 	"sha3-224": "SHA3-224", "sha3-256": "SHA3-256",
 	"sha3-384": "SHA3-384", "sha3-512": "SHA3-512",
+	// OpenSSL 3 provider names for the SHA-2 family.
+	"sha2-224": "SHA-224", "sha2-256": "SHA-256",
+	"sha2-384": "SHA-384", "sha2-512": "SHA-512",
+	"blake2b": "BLAKE2b", "blake2s": "BLAKE2s",
+	"shake128": "SHAKE128", "shake-128": "SHAKE128",
+	"shake256": "SHAKE256", "shake-256": "SHAKE256",
 	"aes": "AES", "des": "DES", "3des": "3DES",
 	"des-ede3": "3DES", "desede": "3DES", "tripledes": "3DES",
 	"rc2": "RC2", "rc4": "RC4", "blowfish": "Blowfish",
@@ -140,9 +182,21 @@ func canonicalAlgoName(s string) string {
 	if t == "" {
 		return ""
 	}
+	// Post-quantum names first: the table below keeps compact spellings
+	// ("MLKEM768") for ruleID inference, but a captured value is normalized
+	// to the FIPS 203/204 parameter-set name or the IANA hybrid group name.
+	if name := canonicalPQCName(t); name != "" {
+		return name
+	}
 	lower := strings.ToLower(t)
 	if name, ok := algoTokenNames[lower]; ok {
 		return name
+	}
+	// hashlib spells digests with underscores: sha3_256, shake_128.
+	if strings.Contains(lower, "_") {
+		if name, ok := algoTokenNames[strings.ReplaceAll(lower, "_", "-")]; ok {
+			return name
+		}
 	}
 	// Java JCA signature transforms: "SHA256withRSA", "SHA1withDSA", ...
 	upper := strings.ToUpper(t)
@@ -162,6 +216,185 @@ func canonicalAlgoName(s string) string {
 		return "HMAC-" + strings.ToUpper(rest)
 	}
 	return ""
+}
+
+// hybridGroupNames maps the compact lowercase spelling of the TLS hybrid
+// key-exchange groups to their IANA names (the spelling pkg/quantum treats as
+// quantum-safe).
+var hybridGroupNames = map[string]string{
+	"x25519mlkem768":     "X25519MLKEM768",
+	"secp256r1mlkem768":  "SecP256r1MLKEM768",
+	"secp384r1mlkem1024": "SecP384r1MLKEM1024",
+	"curvesm2mlkem768":   "curveSM2MLKEM768",
+}
+
+// canonicalPQCName normalizes post-quantum algorithm spellings:
+//
+//	"ml-kem-768", "MLKEM768", "MLKem768", "ml_kem_768" -> "ML-KEM-768"
+//	"ML-DSA-65", "MLDsa65", "mldsa65"                   -> "ML-DSA-65"
+//	"SLH-DSA-SHA2-128s"                                 -> "SLH-DSA"
+//	"x25519mlkem768"                                    -> "X25519MLKEM768"
+//
+// It returns "" for anything else, including the pre-standard Kyber and
+// Dilithium names (those keep their own spelling so the classifier can tell
+// them apart from the final standards).
+func canonicalPQCName(s string) string {
+	compact := strings.ToLower(strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r == ' ' {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s)))
+	if compact == "" {
+		return ""
+	}
+	if name, ok := hybridGroupNames[compact]; ok {
+		return name
+	}
+	if rest, ok := strings.CutPrefix(compact, "mlkem"); ok {
+		switch rest {
+		case "":
+			return "ML-KEM"
+		case "512", "768", "1024":
+			return "ML-KEM-" + rest
+		}
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(compact, "mldsa"); ok {
+		switch rest {
+		case "":
+			return "ML-DSA"
+		case "44", "65", "87":
+			return "ML-DSA-" + rest
+		}
+		return ""
+	}
+	if strings.HasPrefix(compact, "slhdsa") {
+		return "SLH-DSA"
+	}
+	return ""
+}
+
+// classicalGroupNames maps lowercase TLS group tokens (Go tls.CurveID
+// constants and OpenSSL group names) to the key-agreement algorithm they
+// select.
+var classicalGroupNames = map[string]string{
+	"x25519": "X25519", "x448": "X448",
+	"curvep256": "ECDH", "curvep384": "ECDH", "curvep521": "ECDH",
+	"p-256": "ECDH", "p-384": "ECDH", "p-521": "ECDH",
+	"p256": "ECDH", "p384": "ECDH", "p521": "ECDH",
+	"prime256v1": "ECDH", "secp256r1": "ECDH", "secp384r1": "ECDH", "secp521r1": "ECDH",
+	"secp256k1":       "ECDH",
+	"brainpoolp256r1": "ECDH", "brainpoolp384r1": "ECDH", "brainpoolp512r1": "ECDH",
+	"ffdhe2048": "DH", "ffdhe3072": "DH", "ffdhe4096": "DH",
+	"ffdhe6144": "DH", "ffdhe8192": "DH",
+}
+
+// resolveGroupList reads a captured TLS key-exchange group list — a Go
+// `[]tls.CurveID{tls.X25519MLKEM768, tls.X25519}` literal or an OpenSSL
+// "X25519MLKEM768:X25519" string — and returns the (algorithm, primitive) the
+// finding should carry:
+//
+//   - a list that offers an ML-KEM hybrid (or pure ML-KEM) group anywhere is
+//     reported as that group with primitive "kem": post-quantum key exchange
+//     is available to a peer that supports it;
+//   - a classical-only list is reported as its first recognized group with
+//     primitive "key-agree": the list pins the connection to quantum-
+//     vulnerable key exchange.
+//
+// Returns ("", "") when no token is a known group (e.g. a variable name).
+func resolveGroupList(raw string) (string, string) {
+	tokens := strings.FieldsFunc(raw, func(r rune) bool {
+		switch r {
+		case ':', ',', '/', '{', '}', '[', ']', '(', ')', '"', '\'', '`', ' ', '\t', '\n', '\r':
+			return true
+		}
+		return false
+	})
+	classical := ""
+	for _, tok := range tokens {
+		// OpenSSL 3.5 group-list syntax: "?" (ignore if unknown), "*" (send a
+		// key share), "-" (remove) prefixes. A removed group is not offered.
+		if strings.HasPrefix(tok, "-") {
+			continue
+		}
+		tok = strings.TrimLeft(tok, "?*+")
+		// Go: tls.X25519MLKEM768 -> X25519MLKEM768.
+		if i := strings.LastIndex(tok, "."); i >= 0 {
+			tok = tok[i+1:]
+		}
+		if tok == "" {
+			continue
+		}
+		if name := canonicalPQCName(tok); name != "" {
+			return name, "kem"
+		}
+		if classical == "" {
+			if name, ok := classicalGroupNames[strings.ToLower(tok)]; ok {
+				classical = name
+			}
+		}
+	}
+	if classical != "" {
+		return classical, "key-agree"
+	}
+	return "", ""
+}
+
+// refinePrimitive corrects a rule's static primitive when the resolved
+// algorithm name says otherwise. Value-generic rules (Node generateKeyPair,
+// EVP_PKEY_CTX_new_from_name, the pyca generate() rules) carry one primitive
+// in metadata but match several algorithm families.
+func refinePrimitive(name, primitive string) string {
+	switch {
+	case strings.HasPrefix(name, "ML-KEM"):
+		return "kem"
+	case strings.HasPrefix(name, "ML-DSA"), strings.HasPrefix(name, "SLH-DSA"):
+		return "signature"
+	}
+	if _, ok := hybridGroupNames[strings.ToLower(name)]; ok {
+		return "kem"
+	}
+	switch name {
+	case "Ed25519", "Ed448":
+		return "signature"
+	case "X25519", "X448":
+		return "key-agree"
+	}
+	return primitive
+}
+
+// identifierSuffixes are type-name suffixes stripped from an unquoted capture
+// before it is looked up: X25519PrivateKey -> X25519.
+var identifierSuffixes = []string{"PrivateKey", "PublicKey", "KeyPair"}
+
+// resolveIdentifier canonicalizes an unquoted identifier capture whose last
+// path segment names an algorithm: `x25519.X25519PrivateKey` -> X25519,
+// `MLKemAlgorithm.MLKem768` -> ML-KEM-768. Anything that is not a plain
+// dotted/scoped identifier, or whose last segment is not a known algorithm
+// token, resolves to "" — a variable name is never turned into an algorithm.
+func resolveIdentifier(s string) string {
+	if s == "" || strings.ContainsAny(s, " \t\n(){}[],\"'`") {
+		return ""
+	}
+	seg := s
+	if i := strings.LastIndex(seg, "::"); i >= 0 {
+		seg = seg[i+2:]
+	}
+	if i := strings.LastIndex(seg, "."); i >= 0 {
+		seg = seg[i+1:]
+	}
+	for _, suffix := range identifierSuffixes {
+		if trimmed := strings.TrimSuffix(seg, suffix); trimmed != seg && trimmed != "" {
+			seg = trimmed
+			break
+		}
+	}
+	if seg == s {
+		// Nothing was stripped: canonicalAlgoName already had its chance.
+		return ""
+	}
+	return canonicalAlgoName(seg)
 }
 
 // evpFamilyNames maps the first identifier segment of OpenSSL EVP selector
@@ -334,6 +567,11 @@ func resolveCapture(raw string) (string, int, string) {
 	if name, bits, mode := parseCryptoIdentifier(lit); name != "" {
 		return name, bits, mode
 	}
+	if !isQuotedLiteral(rawTrim) {
+		// Qualified or suffixed identifier: x25519.X25519PrivateKey,
+		// MLKemAlgorithm.MLKem768.
+		return resolveIdentifier(lit), 0, ""
+	}
 	if isQuotedLiteral(rawTrim) {
 		// The code's own algorithm spelling, e.g. "AES/CBC/PKCS5Padding" —
 		// keep it verbatim; the quantum classifier resolves family prefixes.
@@ -418,6 +656,13 @@ func extractAlgorithmDetails(m rawMatch, meta map[string]ruleMeta) (string, int,
 	keySize := capturedKeySize(m)
 	mode := capturedMode(m)
 
+	// 0. A captured TLS key-exchange group list decides on its own: the
+	// rules that bind $GROUPS have no other algorithm source.
+	if mv, ok := m.MetaVars["GROUPS"]; ok {
+		name, _ := resolveGroupList(mv.Text)
+		return name, keySize, mode
+	}
+
 	// 1. Captured metavariables, most-specific key first. ALGO/TYPE carry
 	// quoted algorithm strings or digest selectors; CIPHER/METHOD carry
 	// OpenSSL selector calls.
@@ -447,6 +692,19 @@ func extractAlgorithmDetails(m rawMatch, meta map[string]ruleMeta) (string, int,
 		name = inferAlgorithmFromRuleID(m.RuleID)
 	}
 
+	// Go's ecdh.X25519() shares a rule with the NIST curves; report it under
+	// its own name so it is not labelled ECDH-with-an-unknown-curve.
+	if name == "ECDH" {
+		if mv, ok := m.MetaVars["CURVE"]; ok {
+			switch strings.ToLower(strings.Trim(strings.TrimSpace(mv.Text), "\"'`")) {
+			case "x25519":
+				name = "X25519"
+			case "x448":
+				name = "X448"
+			}
+		}
+	}
+
 	// Refine bare HMAC with the captured underlying hash ($HASH in Go's
 	// hmac.New, $MD in OpenSSL's HMAC_Init_ex): HMAC + SHA-256 -> HMAC-SHA256.
 	if name == "HMAC" {
@@ -462,6 +720,18 @@ func extractAlgorithmDetails(m rawMatch, meta map[string]ruleMeta) (string, int,
 	}
 
 	return name, keySize, mode
+}
+
+// primitiveFor resolves the primitive for a normalized match: a captured
+// group list states its own, otherwise the rule's primitive is refined by
+// the resolved algorithm name.
+func primitiveFor(m rawMatch, name string, meta map[string]ruleMeta) string {
+	if mv, ok := m.MetaVars["GROUPS"]; ok {
+		if _, prim := resolveGroupList(mv.Text); prim != "" {
+			return prim
+		}
+	}
+	return refinePrimitive(name, extractPrimitive(m.RuleID, meta))
 }
 
 // extractPrimitive resolves the primitive class for a finding: rule metadata >

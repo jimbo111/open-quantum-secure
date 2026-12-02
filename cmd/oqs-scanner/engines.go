@@ -5,9 +5,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -34,13 +37,108 @@ func enginesCmd() *cobra.Command {
 	return cmd
 }
 
-func enginesSearchDirs() []string {
-	cacheDir := config.EngineCacheDir()
-	dir := engineDir()
-	if dir == "" {
-		return []string{cacheDir, "./engines"}
+// enginesDirFlag backs the root-level --engines-dir flag: an explicit,
+// operator-chosen directory holding engine binaries (and optional
+// astgrep-rules/ / semgrep-rules/ overrides).
+var enginesDirFlag string
+
+// enginesDirEnv is the environment-variable form of --engines-dir.
+const enginesDirEnv = "OQS_ENGINES_DIR"
+
+// cmdContext returns the command's context (the SIGINT/SIGTERM-aware context
+// installed by main) or context.Background() when the command was built
+// without one (unit tests calling RunE directly).
+func cmdContext(cmd *cobra.Command) context.Context {
+	if cmd != nil {
+		if ctx := cmd.Context(); ctx != nil {
+			return ctx
+		}
 	}
-	return []string{cacheDir, dir, "./engines"}
+	return context.Background()
+}
+
+// enginesSearchDirs returns the directories searched for engine binaries and
+// external rule packs, most-trusted-first:
+//
+//  1. the explicit --engines-dir / OQS_ENGINES_DIR directory, if any
+//  2. the per-user engine cache (~/.oqs/cache/engines)
+//  3. <dir of the oqs-scanner executable>/engines
+//
+// The working directory is deliberately NOT searched. It used to be
+// ("./engines"), which let a scanned repository or pull request ship
+// engines/ast-grep (or engines/astgrep-rules) and have it executed, or its
+// detection rules replaced, with the CI job's secrets in scope — even under
+// --no-config. For the same reason any candidate that lies inside scanTarget
+// is rejected: the explicit directory with an error (the operator asked for
+// something unsafe), the implicit ones silently skipped with a warning.
+// scanTarget is "" for commands that do not scan (engines list/doctor).
+func enginesSearchDirs(scanTarget string) ([]string, error) {
+	var dirs []string
+
+	explicit := enginesDirFlag
+	if explicit == "" {
+		explicit = os.Getenv(enginesDirEnv)
+	}
+	if explicit != "" {
+		abs, err := filepath.Abs(explicit)
+		if err != nil {
+			return nil, fmt.Errorf("resolve engines dir %q: %w", explicit, err)
+		}
+		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("engines dir %s is not a directory (from --engines-dir / %s)", abs, enginesDirEnv)
+		}
+		if pathInside(abs, scanTarget) {
+			return nil, fmt.Errorf("refusing engines dir %s: it is inside the scan target %s, so the scanned code could supply the binaries that scan it; move the engines outside the scanned tree", abs, scanTarget)
+		}
+		dirs = append(dirs, abs)
+	}
+
+	for _, dir := range []string{config.EngineCacheDir(), engineDir()} {
+		// A relative dir (config.ConfigDir falls back to ".oqs" when the home
+		// directory is unknown) would resolve against the working directory —
+		// i.e. the scanned checkout in CI — so it is never trusted.
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		if pathInside(dir, scanTarget) {
+			if _, err := os.Stat(dir); err == nil {
+				fmt.Fprintf(os.Stderr, "WARNING: ignoring engines directory %s — it is inside the scan target (use --engines-dir with a directory outside the scanned tree).\n", dir)
+			}
+			continue
+		}
+		dirs = append(dirs, dir)
+	}
+	return dirs, nil
+}
+
+// pathInside reports whether dir is root itself or lies beneath it. Both sides
+// are symlink-resolved when possible so a link pointing back into the scanned
+// tree does not slip through. An empty root never contains anything.
+func pathInside(dir, root string) bool {
+	if dir == "" || root == "" {
+		return false
+	}
+	resolve := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return real
+		}
+		// The leaf may not exist yet; resolve the deepest existing ancestor.
+		parent, leaf := filepath.Split(filepath.Clean(p))
+		if parent != "" && parent != p {
+			if real, err := filepath.EvalSymlinks(filepath.Clean(parent)); err == nil {
+				return filepath.Join(real, leaf)
+			}
+		}
+		return filepath.Clean(p)
+	}
+	rel, err := filepath.Rel(resolve(root), resolve(dir))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func enginesListCmd() *cobra.Command {
@@ -50,7 +148,11 @@ func enginesListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List all known engines and their availability",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			statuses := enginemgr.CheckAll(enginesSearchDirs())
+			searchDirs, err := enginesSearchDirs("")
+			if err != nil {
+				return err
+			}
+			statuses := enginemgr.CheckAll(searchDirs)
 			reg := enginemgr.Registry()
 
 			if asJSON {
@@ -97,7 +199,11 @@ func enginesDoctorCmd() *cobra.Command {
 		Short: "Run health checks on all engines and report issues",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			reg := enginemgr.Registry()
-			statuses := enginemgr.CheckAll(enginesSearchDirs())
+			searchDirs, err := enginesSearchDirs("")
+			if err != nil {
+				return err
+			}
+			statuses := enginemgr.CheckAll(searchDirs)
 
 			// Build registry lookup.
 			infoByName := make(map[string]enginemgr.EngineInfo, len(reg))
@@ -179,7 +285,7 @@ Examples:
 			}
 
 			// Load manifest (remote with fallback to embedded).
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 
 			// Use separate clients: short timeout for manifest fetch, long for downloads.
 			var manifestClient *http.Client
@@ -278,8 +384,20 @@ Examples:
 
 			// Print results.
 			hasErr := false
+			noVerifiedBuild := false
 			for _, r := range results {
-				if r.Err != nil {
+				if errors.Is(r.Err, enginemgr.ErrUnverified) {
+					// No pinned checksum: never install, but tell the user
+					// exactly how to get the engine another way.
+					if printUnverifiedRefusal(os.Stderr, infoByName[r.Name], r) {
+						noVerifiedBuild = true
+					}
+					// Under --all a refusal is a skip, not a failure: the
+					// engines that could be verified were still installed.
+					if !all {
+						hasErr = true
+					}
+				} else if r.Err != nil {
 					fmt.Fprintf(os.Stderr, "\n  ✗ %s: %s\n", r.Name, r.ErrMsg)
 					hasErr = true
 				} else if r.Skipped {
@@ -290,6 +408,10 @@ Examples:
 						fmt.Fprintf(os.Stderr, "    ⚠ %s\n", r.WarnMsg)
 					}
 				}
+			}
+
+			if noVerifiedBuild {
+				printNoVerifiedBuildGuidance(os.Stderr)
 			}
 
 			if len(embedded) > 0 {
@@ -311,6 +433,33 @@ Examples:
 	cmd.Flags().BoolVar(&allowUnverified, "allow-unverified", false, "Install binaries whose manifest entry has no SHA-256 (UNSAFE: integrity cannot be verified)")
 
 	return cmd
+}
+
+// printUnverifiedRefusal explains a refused install (manifest entry without a
+// real SHA-256) and prints the manual install commands for the engine when
+// any exist. It returns true when the engine has no manual route, so the
+// caller can print the shared guidance once.
+func printUnverifiedRefusal(w io.Writer, info enginemgr.EngineInfo, r enginemgr.DownloadResult) bool {
+	hint := enginemgr.ManualInstallHint(info)
+	if hint == "" {
+		fmt.Fprintf(w, "\n  ✗ %s: not installed — no verified build is published for this platform (optional engine).\n", r.Name)
+		return true
+	}
+	fmt.Fprintf(w, "\n  ✗ %s: not installed — the manifest has no verified checksum for this platform.\n", r.Name)
+	fmt.Fprintf(w, "    Install it manually instead:\n")
+	for _, line := range strings.Split(hint, "\n") {
+		fmt.Fprintf(w, "      %s\n", strings.TrimSpace(line))
+	}
+	return false
+}
+
+// printNoVerifiedBuildGuidance follows one or more refusals of engines that
+// have no manual install route.
+func printNoVerifiedBuildGuidance(w io.Writer) {
+	fmt.Fprintf(w, "\nEngines without a verified build are optional. For source-code analysis install:\n")
+	fmt.Fprintf(w, "  oqs-scanner engines install astgrep    # verified upstream release\n")
+	fmt.Fprintf(w, "  pip install semgrep                    # or: pipx install semgrep, brew install semgrep\n")
+	fmt.Fprintf(w, "(--allow-unverified installs without integrity verification; not recommended.)\n")
 }
 
 func enginesUpdateCmd() *cobra.Command {
@@ -363,7 +512,7 @@ Examples:
 			}
 
 			// Load manifest.
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			var manifestClient *http.Client
 			if !offline {
 				manifestClient = enginemgr.SecureHTTPClient(30 * time.Second)
@@ -386,7 +535,10 @@ Examples:
 			}
 
 			// Check for updates.
-			searchDirs := enginesSearchDirs()
+			searchDirs, err := enginesSearchDirs("")
+			if err != nil {
+				return err
+			}
 			checks := enginemgr.CheckForUpdates(ctx, targets, manifest, searchDirs)
 
 			if asJSON {

@@ -1,0 +1,39 @@
+// Fixture for the embedded ast-grep OpenSSL (C) rules. See sample.go for the
+// `want:` / `nohit:` marker format. sample.cpp is this file with "-cpp" ids.
+#include <openssl/evp.h>
+#include <openssl/ssl.h>
+
+void fixture(SSL_CTX *ctx, SSL *ssl, const char *groups) {
+	EVP_EncryptInit(c, EVP_aes_128_cbc(), key, iv); // want: crypto-openssl-evp-encrypt-init => AES ks=128
+	EVP_EncryptUpdate(c, out, &n, in, len); // nohit: crypto-openssl-evp-encrypt-init
+	EVP_EncryptInit_ex(c, EVP_aes_256_gcm(), NULL, key, iv); // want: crypto-openssl-evp-encrypt-init-ex => AES ks=256
+	EVP_EncryptFinal_ex(c, out, &n); // nohit: crypto-openssl-evp-encrypt-init-ex
+	EVP_DecryptInit(c, EVP_des_ede3_cbc(), key, iv); // want: crypto-openssl-evp-decrypt-init => 3DES
+	EVP_DecryptUpdate(c, out, &n, in, len); // nohit: crypto-openssl-evp-decrypt-init
+	EVP_DecryptInit_ex(c, EVP_aes_128_ctr(), NULL, key, iv); // want: crypto-openssl-evp-decrypt-init-ex => AES ks=128
+	EVP_DecryptFinal_ex(c, out, &n); // nohit: crypto-openssl-evp-decrypt-init-ex
+	EVP_DigestInit(md, EVP_md5()); // want: crypto-openssl-evp-digest-init => MD5
+	EVP_DigestUpdate(md, in, len); // nohit: crypto-openssl-evp-digest-init
+	EVP_DigestInit_ex(md, EVP_sha256(), NULL); // want: crypto-openssl-evp-digest-init-ex => SHA-256
+	EVP_DigestFinal_ex(md, out, &n); // nohit: crypto-openssl-evp-digest-init-ex
+	SSL_CTX_new(TLS_client_method()); // want: crypto-openssl-ssl-ctx-new => TLS
+	SSL_CTX_free(ctx); // nohit: crypto-openssl-ssl-ctx-new
+	RSA_generate_key_ex(rsa, 2048, e, NULL); // want: crypto-openssl-rsa-generate-key-ex => RSA ks=2048
+	RSA_free(rsa); // nohit: crypto-openssl-rsa-generate-key-ex
+	EVP_PKEY_keygen(pctx, &pkey); // want: crypto-openssl-evp-pkey-keygen => -
+	EVP_PKEY_keygen_init(pctx); // nohit: crypto-openssl-evp-pkey-keygen
+	EVP_CIPHER_fetch(NULL, "AES-256-GCM", NULL); // want: crypto-openssl-evp-cipher-fetch => AES ks=256
+	EVP_CIPHER_free(cipher); // nohit: crypto-openssl-evp-cipher-fetch
+	EVP_MD_fetch(NULL, "SHA2-256", NULL); // want: crypto-openssl-evp-md-fetch => SHA-256
+	EVP_MD_free(digest); // nohit: crypto-openssl-evp-md-fetch
+	HMAC_Init_ex(h, key, klen, EVP_sha256(), NULL); // want: crypto-openssl-hmac-init-ex => HMAC-SHA256
+	HMAC_Update(h, in, len); // nohit: crypto-openssl-hmac-init-ex
+	EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-768", NULL); // want: crypto-openssl-evp-pkey-ctx-new-from-name => ML-KEM-768
+	EVP_PKEY_CTX_new_from_name(libctx, "RSA", propq); // want: crypto-openssl-evp-pkey-ctx-new-from-name => RSA
+	EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL); // nohit: crypto-openssl-evp-pkey-ctx-new-from-name
+	SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768:X25519"); // want: crypto-openssl-tls-groups-list => X25519MLKEM768
+	SSL_CTX_set1_curves_list(ctx, "P-256:P-384"); // want: crypto-openssl-tls-groups-list => ECDH
+	SSL_set1_groups_list(ssl, "SecP384r1MLKEM1024"); // want: crypto-openssl-tls-groups-list => SecP384r1MLKEM1024
+	SSL_CTX_set1_groups_list(ctx, groups); // nohit: crypto-openssl-tls-groups-list
+	SSL_CTX_set_cipher_list(ctx, "HIGH:!aNULL"); // nohit: crypto-openssl-tls-groups-list
+}

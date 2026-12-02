@@ -16,11 +16,32 @@ PR_COMMENT=$(echo "${8:-false}" | tr '[:upper:]' '[:lower:]')
 COMPLIANCE="${9:-}"
 shift 9 2>/dev/null || true
 CI_MODE="${1:-blocking}"
-DATA_LIFETIME="${2:-0}"
+DATA_LIFETIME="${2:-}"
 WEBHOOK_URL="${3:-}"
 TLS_TARGETS="${4:-}"
 TLS_INSECURE=$(echo "${5:-false}" | tr '[:upper:]' '[:lower:]')
 TLS_STRICT=$(echo "${6:-true}" | tr '[:upper:]' '[:lower:]')
+
+# --data-lifetime-years is passed only for a positive integer. The scanner
+# rejects an explicit 0 (exit 2), so forwarding the old action default of '0'
+# made every default-configured run fail. Empty / 0 mean "not set"; anything
+# else that is not a positive integer is dropped with a warning rather than
+# aborting the scan.
+case "$DATA_LIFETIME" in
+  '') ;;
+  *[!0-9]*)
+    echo "::warning::Ignoring data-lifetime-years='${DATA_LIFETIME}' (must be a positive integer)"
+    DATA_LIFETIME=""
+    ;;
+  *)
+    # All digits: strip leading zeros; an all-zero value becomes empty.
+    DATA_LIFETIME=$(printf '%s' "$DATA_LIFETIME" | sed 's/^0*//')
+    ;;
+esac
+
+# Incremental cache location (outside the workspace so a scanned repo cannot
+# pre-seed it). Overridable for local runs and tests.
+CACHE_PATH="${OQS_CI_CACHE_PATH:-/tmp/oqs-ci-cache.json}"
 
 # Select command based on mode
 SCAN_CMD="scan"
@@ -50,7 +71,7 @@ fi
 # All flag values are properly quoted to prevent word-splitting/glob injection.
 SCAN_EXIT=0
 oqs-scanner "$SCAN_CMD" --path "$PATH_ARG" --format json --output "${OUTPUT_DIR}.json" \
-  --incremental --cache-path /tmp/oqs-ci-cache.json \
+  --incremental --cache-path "$CACHE_PATH" \
   ${NO_CONFIG_FLAG:+"$NO_CONFIG_FLAG"} \
   ${FAIL_ON:+--fail-on "$FAIL_ON"} \
   ${DIFF_BASE_VAL:+--base "$DIFF_BASE_VAL"} \
@@ -101,7 +122,7 @@ fi
 # appear in the secondary format too.
 if [ "$FORMAT" != "json" ]; then
   if ! oqs-scanner "$SCAN_CMD" --path "$PATH_ARG" --format "$FORMAT" --output "$OUTPUT_DIR" \
-    --incremental --cache-path /tmp/oqs-ci-cache.json \
+    --incremental --cache-path "$CACHE_PATH" \
     ${NO_CONFIG_FLAG:+"$NO_CONFIG_FLAG"} \
     ${DIFF_BASE_VAL:+--base "$DIFF_BASE_VAL"} \
     ${COMPLIANCE:+--compliance "$COMPLIANCE"} \
@@ -123,7 +144,7 @@ if [ "$UPLOAD_SARIF" = "true" ] && [ "$FORMAT" != "sarif" ]; then
   # generation failure; TLS flags are repeated so TLS probe findings reach
   # Code Scanning.
   if ! oqs-scanner "$SCAN_CMD" --path "$PATH_ARG" --format sarif --output "$SARIF_PATH" \
-    --incremental --cache-path /tmp/oqs-ci-cache.json \
+    --incremental --cache-path "$CACHE_PATH" \
     ${NO_CONFIG_FLAG:+"$NO_CONFIG_FLAG"} \
     ${DIFF_BASE_VAL:+--base "$DIFF_BASE_VAL"} \
     ${COMPLIANCE:+--compliance "$COMPLIANCE"} \

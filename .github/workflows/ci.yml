@@ -30,6 +30,76 @@ jobs:
       - name: Build
         run: go build -o oqs-scanner ./cmd/oqs-scanner/
 
+  action-entrypoint:
+    name: Action entrypoint (default inputs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Runs entrypoint.sh with the runs.args list from action.yml, every
+      # input at its declared default, against a fixture directory. Exit
+      # code 2 means "the scan could not run" — a default-configured Action
+      # must never do that.
+      - name: Entrypoint with default action inputs must not exit 2
+        run: go test -count=1 -v -run 'TestActionEntrypoint|TestActionYAML' ./cmd/oqs-scanner/
+
+      # shellcheck ships on the ubuntu-latest runner image.
+      - name: Shellcheck entrypoint.sh
+        run: shellcheck --shell=sh --severity=error entrypoint.sh
+
+  engine-e2e:
+    name: Rule packs against real ast-grep and semgrep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # The same pinned release `oqs-scanner engines install astgrep` and the
+      # Dockerfile use: URL and SHA-256 come from the engine manifest, so the
+      # three cannot drift (TestAstGrepVersionPinsAgree guards the Dockerfile).
+      - name: Install pinned ast-grep from the engine manifest
+        run: |
+          set -eu
+          manifest=pkg/enginemgr/manifest.json
+          url=$(jq -er '.engines.astgrep.platforms["linux/amd64"].url' "$manifest")
+          sha=$(jq -er '.engines.astgrep.platforms["linux/amd64"].sha256' "$manifest")
+          curl -fsSL "$url" -o "$RUNNER_TEMP/ast-grep.zip"
+          echo "$sha  $RUNNER_TEMP/ast-grep.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ast-grep"
+          unzip -o "$RUNNER_TEMP/ast-grep.zip" ast-grep -d "$RUNNER_TEMP/ast-grep"
+          chmod +x "$RUNNER_TEMP/ast-grep/ast-grep"
+          echo "$RUNNER_TEMP/ast-grep" >> "$GITHUB_PATH"
+
+      # Every embedded rule has a positive and a negative example in
+      # pkg/engines/astgrep/testdata/corpus; the findings must equal the
+      # corpus markers exactly.
+      - name: ast-grep rules over the fixture corpus
+        env:
+          OQS_ASTGREP_E2E: "1"
+        run: |
+          ast-grep --version
+          go test -count=1 -v -run 'TestE2E_' ./pkg/engines/astgrep/
+
+      # Same version as the Dockerfile (TestSemgrepVersionPinsAgree).
+      - name: Install pinned semgrep
+        run: pipx install semgrep==1.113.0
+
+      - name: semgrep accepts the embedded rules and the scanner's flags
+        env:
+          OQS_SEMGREP_E2E: "1"
+        run: |
+          semgrep --version
+          go test -count=1 -v -run 'TestE2E_' ./pkg/engines/semgrep/
+
   bench:
     name: Benchmark Regression
     runs-on: ubuntu-latest
