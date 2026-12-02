@@ -33,13 +33,19 @@ var tlsGroupRegistry = map[uint16]GroupInfo{
 	0x11EB: {Name: "SecP256r1MLKEM768", PQCPresent: true, Maturity: MaturityFinal},
 	0x11EC: {Name: "X25519MLKEM768", PQCPresent: true, Maturity: MaturityFinal},
 	0x11ED: {Name: "SecP384r1MLKEM1024", PQCPresent: true, Maturity: MaturityFinal},
-	// SM2 + ML-KEM-768 hybrid. Not part of RFC 10024: the codepoint is
-	// registered from a separate individual Internet-Draft
-	// (draft-yang-tls-hybrid-sm2-mlkem; draft name as recalled from the IANA
-	// registry, which was unreachable when this table was last revised —
-	// recheck there). The ML-KEM component is final FIPS 203, so the group
-	// stays PQC-present, but its TLS specification is not an RFC.
+	// SM2 + ML-KEM-768 hybrid, codepoint 4590. Not part of RFC 10024: it is
+	// specified by a separate individual Internet-Draft
+	// (draft-yang-tls-hybrid-sm2-mlkem-03). The ML-KEM component is final
+	// FIPS 203, so the group stays PQC-present, but its TLS specification is
+	// not an RFC.
 	0x11EE: {Name: "curveSM2MLKEM768", PQCPresent: true, Maturity: MaturityStandardizing},
+	// ML-KEM-512 hybrids (draft-rosomakho-tls-ecdhe-mlkem512; implemented in
+	// OpenSSL master, include/internal/tlsgroups.h). The names follow the
+	// draft's share order: classical-first for P-256, ML-KEM-first for
+	// X25519. ML-KEM-512 is NIST security category 1, below the ML-KEM-1024
+	// that CNSA 2.0 requires.
+	0x11E9: {Name: "SecP256r1MLKEM512", PQCPresent: true, Maturity: MaturityStandardizing},
+	0x11EA: {Name: "MLKEM512X25519", PQCPresent: true, Maturity: MaturityStandardizing},
 
 	// ── Pure ML-KEM (FIPS 203) ──────────────────────────────────────────────
 	// draft-ietf-tls-mlkem: Informational, in the RFC Editor queue as of
@@ -56,13 +62,9 @@ var tlsGroupRegistry = map[uint16]GroupInfo{
 	// SecP256r1Kyber768Draft00) are obsoleted by RFC 10024 (0x11EC / 0x11EB).
 	0x6399: {Name: "X25519Kyber768Draft00", PQCPresent: true, Maturity: MaturityDraft},
 	0x639A: {Name: "SecP256r1Kyber768Draft00", PQCPresent: true, Maturity: MaturityDraft},
-	// TODO: verify 0x636D against the IANA TLS Supported Groups registry. It
-	// has been labelled as a second X25519Kyber768Draft00 codepoint since
-	// this table was written; the IANA name for X25519Kyber768Draft00 is
-	// 0x6399, and the registry could not be reached to confirm what, if
-	// anything, 0x636D is assigned to. Kept so existing captures that carry
-	// it keep classifying as a pre-standard Kyber hybrid.
-	0x636D: {Name: "X25519Kyber768Draft00", PQCPresent: true, Maturity: MaturityDraft},
+	// 0x636D is deliberately absent: earlier revisions listed it as an
+	// "alternate" X25519Kyber768Draft00 codepoint, but no registry or
+	// implementation assigns it.
 
 	// ── Classical ECDH / FFDH groups ────────────────────────────────────────
 	// All broken by Shor's algorithm; PQCPresent=false.

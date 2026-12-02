@@ -112,7 +112,10 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-node-create-sign":                    {"", "signature"},
 	"crypto-node-create-verify":                  {"", "signature"},
 	"crypto-node-jwt-sign":                       {"", "signature"},
-	"crypto-node-webcrypto-generate-key":         {"", "pke"},
+	// One rule for every algorithm generateKey accepts (ECDSA, ECDH, RSA-PSS,
+	// RSA-OAEP, AES-GCM, HMAC, ...): no static primitive — refinePrimitive
+	// derives it from the captured algorithm name.
+	"crypto-node-webcrypto-generate-key": {"", ""},
 }
 
 // lookupBuiltinRuleMeta resolves a ruleID in the builtin table, treating a
@@ -355,11 +358,37 @@ func refinePrimitive(name, primitive string) string {
 	if _, ok := hybridGroupNames[strings.ToLower(name)]; ok {
 		return "kem"
 	}
+	// Single-purpose families: the algorithm fixes the primitive whatever the
+	// rule declared. generateKeyPair('ec'), KeyPairGenerator.getInstance("EC")
+	// and WebCrypto generateKey({name: 'ECDSA'}) all come from rules that
+	// match RSA too; tagging their ECDSA findings "pke" sent them to an
+	// ML-KEM migration target.
 	switch name {
-	case "Ed25519", "Ed448":
+	case "ECDSA", "DSA", "Ed25519", "Ed448":
 		return "signature"
-	case "X25519", "X448":
+	case "ECDH", "DH", "X25519", "X448":
 		return "key-agree"
+	}
+	// RSA is dual-use, so the rule's primitive stands unless the name spells
+	// out the scheme (WebCrypto / JCA: RSA-PSS, RSASSA-PKCS1-v1_5, RSA-OAEP).
+	upper := strings.ToUpper(name)
+	switch {
+	case upper == "RSA-PSS", strings.HasPrefix(upper, "RSASSA"):
+		return "signature"
+	case upper == "RSA-OAEP", strings.HasPrefix(upper, "RSAES"):
+		return "pke"
+	}
+	// A symmetric or MAC algorithm matched by a rule that has no primitive
+	// of its own, or an asymmetric one (WebCrypto generateKey({name:
+	// 'AES-GCM'}), jwt.sign with HS256).
+	switch primitive {
+	case "", "asymmetric", "pke", "kem", "key-agree", "signature":
+		switch {
+		case upper == "AES" || strings.HasPrefix(upper, "AES-") || strings.HasPrefix(upper, "AES/"):
+			return "symmetric"
+		case upper == "HMAC" || strings.HasPrefix(upper, "HMAC-"):
+			return "mac"
+		}
 	}
 	return primitive
 }

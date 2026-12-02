@@ -36,7 +36,10 @@ func FuzzClassifyTLSGroup(f *testing.F) {
 	f.Add(uint16(0x0202)) // MLKEM1024
 	// Deprecated draft Kyber
 	f.Add(uint16(0x6399)) // X25519Kyber768Draft00 (primary codepoint)
-	f.Add(uint16(0x636D)) // X25519Kyber768Draft00 (alternate codepoint)
+	f.Add(uint16(0x636D)) // unassigned
+	// ML-KEM-512 hybrids
+	f.Add(uint16(0x11E9)) // SecP256r1MLKEM512
+	f.Add(uint16(0x11EA)) // MLKEM512X25519
 	// Classical ECDH
 	f.Add(uint16(0x0017)) // secp256r1
 	f.Add(uint16(0x0018)) // secp384r1

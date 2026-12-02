@@ -1033,9 +1033,18 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 	// DedupeKey() itself.
 	foldGenericProtocolNames(all)
 
+	// Likewise fold a less specific algorithm name into a more specific
+	// sibling at the same file+line ("RSA" into "RSA-2048", "AES" into
+	// "AES-CBC") so the two views of one crypto use share a key. folded[i]
+	// marks findings whose name was borrowed this way. See specificity.go.
+	folded := foldLessSpecificNames(all)
+
 	type entry struct {
 		finding *findings.UnifiedFinding
 		index   int
+		// folded is true while every finding merged into this entry so far
+		// had its name borrowed from a more specific sibling.
+		folded bool
 	}
 
 	seen := make(map[string]*entry, len(all))
@@ -1053,8 +1062,20 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 				winner.CorroboratedBy = append(winner.CorroboratedBy, f.SourceEngine)
 			}
 
-			// Pick the richer algorithm info
-			mergeAlgorithm(winner, f)
+			// Pick the richer algorithm info. When the winner only borrowed
+			// its name from a more specific sibling and this finding is that
+			// sibling (or another natively specific one), the specific
+			// finding's own primitive / key size / mode / curve take
+			// precedence, so the result does not depend on arrival order.
+			if existing.folded && !(folded != nil && folded[i]) &&
+				winner.Algorithm != nil && f.Algorithm != nil {
+				merged := *f.Algorithm
+				mergeAlgorithmFields(&merged, winner.Algorithm)
+				*winner.Algorithm = merged
+				existing.folded = false
+			} else {
+				mergeAlgorithm(winner, f)
+			}
 
 			// Propagate reachability: ReachableYes > ReachableUnknown > ReachableNo.
 			// Any engine confirming reachability overrides unknown/no.
@@ -1071,15 +1092,19 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 				winner.Dependency.Version = f.Dependency.Version
 			}
 
-			// Boost confidence once per distinct corroborating engine. A
-			// repeat from an engine already counted (or from the winner's own
-			// engine) is not new evidence; boosting on it made the result
-			// depend on the order duplicates arrived in.
+			// Keep the higher of the two confidences, then boost once per
+			// distinct corroborating engine. A repeat from an engine already
+			// counted (or from the winner's own engine) is not new evidence;
+			// boosting on it made the result depend on the order duplicates
+			// arrived in.
+			if confidenceRank(f.Confidence) > confidenceRank(winner.Confidence) {
+				winner.Confidence = f.Confidence
+			}
 			if newEngine {
 				winner.Confidence = boostConfidence(winner.Confidence)
 			}
 		} else {
-			seen[key] = &entry{finding: f, index: i}
+			seen[key] = &entry{finding: f, index: i, folded: folded != nil && folded[i]}
 			order = append(order, key)
 		}
 	}
@@ -1172,6 +1197,10 @@ func foldGenericProtocolNames(all []findings.UnifiedFinding) {
 // policy:
 //
 //   - Primitive / Mode / Curve: winner wins if non-empty; otherwise take other.
+//     One exception for Primitive: the catch-all "asymmetric" tag yields to a
+//     tag that says what the algorithm is used for (signature, pke,
+//     key-agree, kem, ...), so a merged finding is not left with the vaguer
+//     of two engine opinions just because that engine was seen first.
 //   - KeySize: smaller-positive-wins. When both engines populate a non-zero
 //     keysize and they disagree (e.g. cipherscope says AES-128, semgrep
 //     infers AES-256), the SMALLER value wins so the resulting finding is
@@ -1186,8 +1215,14 @@ func mergeAlgorithm(winner, other *findings.UnifiedFinding) {
 	if winner.Algorithm == nil || other.Algorithm == nil {
 		return
 	}
-	a, b := winner.Algorithm, other.Algorithm
-	if a.Primitive == "" && b.Primitive != "" {
+	mergeAlgorithmFields(winner.Algorithm, other.Algorithm)
+}
+
+// mergeAlgorithmFields is mergeAlgorithm on the Algorithm values themselves:
+// a is the preferred side and is updated in place from b.
+func mergeAlgorithmFields(a, b *findings.Algorithm) {
+	if b.Primitive != "" && (a.Primitive == "" ||
+		(strings.EqualFold(a.Primitive, "asymmetric") && !strings.EqualFold(b.Primitive, "asymmetric"))) {
 		a.Primitive = b.Primitive
 	}
 	switch {
@@ -1308,6 +1343,11 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 					keySize = bits
 				}
 			}
+			// A primitive tag that contradicts a single-purpose family
+			// (ECDSA tagged "pke", ECDH tagged "signature") is engine noise.
+			// Correct it on the finding so the reported primitive, the
+			// migration effort and the classification below all agree.
+			f.Algorithm.Primitive = quantum.EffectivePrimitive(f.Algorithm.Name, f.Algorithm.Primitive)
 			c := quantum.ClassifyAlgorithm(f.Algorithm.Name, f.Algorithm.Primitive, keySize)
 			if keepEngineVerdict(f) && f.QuantumRisk != findings.QuantumRisk(c.Risk) {
 				// The engine knows something the generic classifier does not

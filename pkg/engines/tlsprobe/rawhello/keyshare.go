@@ -70,13 +70,6 @@ var shareGens = map[uint16]shareGen{
 	// that servers stuck on a 2023-era stack are identified as such.
 	0x6399: {x25519Len + mlkem768EKLen, concatShares(ecdhShare(ecdh.X25519()), kyber768Share)}, // X25519Kyber768Draft00
 	0x639a: {p256Len + mlkem768EKLen, concatShares(ecdhShare(ecdh.P256()), kyber768Share)},     // SecP256r1Kyber768Draft00
-	// TODO: 0x636D is carried over from the original table, where it was
-	// labelled an "alternate X25519Kyber768Draft00 codepoint". That label
-	// could not be matched to an IANA registration (the registry was not
-	// reachable when this was written); the registered pre-standard
-	// codepoints are 0x6399 and 0x639A. Kept so that a server which does
-	// answer on it is not silently missed.
-	0x636d: {x25519Len + mlkem768EKLen, concatShares(ecdhShare(ecdh.X25519()), kyber768Share)},
 }
 
 var (

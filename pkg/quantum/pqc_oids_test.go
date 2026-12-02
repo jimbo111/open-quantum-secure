@@ -81,7 +81,13 @@ func TestPQCSigAlgMaturity(t *testing.T) {
 		{"2.16.840.1.101.3.4.3.17", "final"},
 		{"2.16.840.1.101.3.4.3.34", "final"},
 		{"2.16.840.1.101.3.4.3.46", "final"},
-		{"1.3.6.1.5.5.7.6.48", "standardizing"},
+		// Composite ML-DSA: RFC 10073, every assigned value 37–54.
+		{"1.3.6.1.5.5.7.6.37", "final"},
+		{"1.3.6.1.5.5.7.6.48", "final"},
+		{"1.3.6.1.5.5.7.6.54", "final"},
+		// Neighbours on the same arc that are not composite ML-DSA.
+		{"1.3.6.1.5.5.7.6.36", ""},
+		{"1.3.6.1.5.5.7.6.55", ""},
 		{"1.2.840.113549.1.1.11", ""},
 	}
 	for _, tt := range tests {

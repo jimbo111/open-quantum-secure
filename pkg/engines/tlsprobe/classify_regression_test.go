@@ -40,7 +40,7 @@ var knownCodepoints = []struct {
 	{0x0202, "MLKEM1024", true, "standardizing"},
 	// Deprecated draft Kyber
 	{0x6399, "X25519Kyber768Draft00", true, "draft"},
-	{0x636D, "X25519Kyber768Draft00", true, "draft"},
+	{0x639A, "SecP256r1Kyber768Draft00", true, "draft"},
 	// Classical ECDH / FFDH
 	{0x0017, "secp256r1", false, ""},
 	{0x0018, "secp384r1", false, ""},

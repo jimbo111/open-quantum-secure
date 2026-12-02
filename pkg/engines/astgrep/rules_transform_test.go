@@ -137,7 +137,13 @@ func TestBuiltinRuleMetaMatchesEmbeddedMetadata(t *testing.T) {
 			t.Errorf("builtinRuleMeta[%q] = %+v, embedded metadata = %+v", id, got, want)
 		}
 	}
-	for id := range builtinRuleMeta {
+	for id, rm := range builtinRuleMeta {
+		// A rule that deliberately declares neither algorithm nor primitive
+		// (the WebCrypto generateKey rule: both come from the capture) has no
+		// metadata block to harvest.
+		if rm == (ruleMeta{}) {
+			continue
+		}
 		if _, ok := meta[id]; !ok {
 			t.Errorf("builtinRuleMeta entry %q has no embedded rule metadata", id)
 		}

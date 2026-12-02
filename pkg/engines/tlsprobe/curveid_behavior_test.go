@@ -244,9 +244,9 @@ func TestCurveIDBehavior_PQCGroupNamePropagatesUniformly(t *testing.T) {
 }
 
 // TestCurveIDBehavior_DraftKyberBothCodepoints verifies both deprecated Kyber
-// codepoints (0x6399 and 0x636D) produce PQCPresent=true, PQCMaturity="draft".
+// codepoints (0x6399 and 0x639A) produce PQCPresent=true, PQCMaturity="draft".
 func TestCurveIDBehavior_DraftKyberBothCodepoints(t *testing.T) {
-	for _, curveID := range []uint16{0x6399, 0x636D} {
+	for _, curveID := range []uint16{0x6399, 0x639A} {
 		curveID := curveID
 		t.Run("0x"+uint16HexStr(curveID), func(t *testing.T) {
 			result := ProbeResult{

@@ -185,6 +185,8 @@ func TestTLSGroup_NamesInPQCSafeFamilies(t *testing.T) {
 		0x11EC, // X25519MLKEM768
 		0x11ED, // SecP384r1MLKEM1024
 		0x11EE, // curveSM2MLKEM768
+		0x11E9, // SecP256r1MLKEM512
+		0x11EA, // MLKEM512X25519
 		0x0200, // MLKEM512
 		0x0201, // MLKEM768
 		0x0202, // MLKEM1024
@@ -222,7 +224,7 @@ func TestTLSGroup_NamesInPQCSafeFamilies(t *testing.T) {
 // codepoint names are in preStandardPQC and NOT in pqcSafeFamilies.
 // This is the negative half of the sync check above.
 func TestTLSGroup_DraftKyber_NamesInDeprecated(t *testing.T) {
-	draftCodepoints := []uint16{0x6399, 0x636D}
+	draftCodepoints := []uint16{0x6399, 0x639A}
 	for _, id := range draftCodepoints {
 		info, ok := ClassifyTLSGroup(id)
 		if !ok {

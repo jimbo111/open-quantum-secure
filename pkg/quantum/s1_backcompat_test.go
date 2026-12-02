@@ -66,9 +66,9 @@ var s1Specimens = []uint16{
 	0x0200, // MLKEM512
 	0x0201, // MLKEM768
 	0x0202, // MLKEM1024
-	// Deprecated draft Kyber (pre-FIPS 203): two codepoints, same algorithm name
-	0x6399, // X25519Kyber768Draft00 (primary codepoint)
-	0x636D, // X25519Kyber768Draft00 (alternate codepoint)
+	// Deprecated draft Kyber (pre-FIPS 203)
+	0x6399, // X25519Kyber768Draft00
+	0x639A, // SecP256r1Kyber768Draft00
 }
 
 const (

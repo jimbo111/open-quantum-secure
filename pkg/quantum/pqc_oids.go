@@ -63,14 +63,10 @@ const compositeMLDSAArc = "1.3.6.1.5.5.7.6."
 // them classify as quantum-safe: a composite stays unforgeable while either
 // component is unbroken.
 //
-// Source: draft-ietf-lamps-pq-composite-sigs (draft -19, submitted to the
-// IESG as Proposed Standard). The same identifiers are reproduced in
-// RFC 10082 (Composite ML-DSA in CMS, November 2026). Whether the base
-// specification itself has an RFC number yet could not be confirmed, so
-// these are reported as MaturityStandardizing rather than final. Values 37–40,
-// 48, 50 and 54 were cross-checked against published text; the remaining
-// rows were filled in from the same table without a reachable primary
-// source and should be rechecked against the base specification.
+// Source: RFC 10073 (Composite ML-DSA, Proposed Standard; formerly
+// draft-ietf-lamps-pq-composite-sigs). The same identifiers are reproduced
+// in RFC 10082 (Composite ML-DSA in CMS). All eighteen values, 37–54, match
+// the published registry, so these are reported as MaturityFinal.
 var compositeSigAlgOIDs = map[string]string{
 	"1.3.6.1.5.5.7.6.37": "MLDSA44-RSA2048-PSS-SHA256",
 	"1.3.6.1.5.5.7.6.38": "MLDSA44-RSA2048-PKCS15-SHA256",
@@ -113,15 +109,15 @@ func LookupPQCSigAlgName(oid string) string {
 }
 
 // PQCSigAlgMaturity reports the standardization status of a PQC signature
-// OID: MaturityFinal for the NIST-registered FIPS 204/205 identifiers,
-// MaturityStandardizing for composite ML-DSA, "" for an unknown OID.
+// OID: MaturityFinal for the NIST-registered FIPS 204/205 identifiers and
+// for composite ML-DSA (RFC 10073), "" for an unknown OID.
 func PQCSigAlgMaturity(oid string) string {
 	if _, ok := pqcSigAlgOIDs[oid]; ok {
 		return MaturityFinal
 	}
 	if strings.HasPrefix(oid, compositeMLDSAArc) {
 		if _, ok := compositeSigAlgOIDs[oid]; ok {
-			return MaturityStandardizing
+			return MaturityFinal
 		}
 	}
 	return ""

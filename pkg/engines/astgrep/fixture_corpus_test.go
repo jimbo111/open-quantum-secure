@@ -3,7 +3,9 @@ package astgrep
 // Fixture corpus for the embedded rules: testdata/corpus holds one source
 // file per rule language. Lines carry markers in a trailing comment:
 //
-//	want: <rule-id> => <algorithm> [ks=<bits>]   a finding expected on this line
+//	want: <rule-id> => <algorithm> [ks=<bits>] [prim=<primitive>]
+//	                                              a finding expected on this line;
+//	                                              prim= additionally pins its primitive
 //	want: <rule-id> => -                          a finding with no algorithm
 //	nohit: <rule-id>                              a near miss the rule must not report
 //
@@ -41,6 +43,7 @@ type corpusExpectation struct {
 	RuleID  string
 	Algo    string // "-" when the finding carries no algorithm
 	KeySize int
+	Prim    string // "" unless the marker pins the primitive with prim=
 }
 
 func (e corpusExpectation) String() string {
@@ -48,11 +51,14 @@ func (e corpusExpectation) String() string {
 	if e.KeySize != 0 {
 		s += fmt.Sprintf(" ks=%d", e.KeySize)
 	}
+	if e.Prim != "" {
+		s += " prim=" + e.Prim
+	}
 	return s
 }
 
 var (
-	wantMarkerRE  = regexp.MustCompile(`want: (\S+) => (\S+)(?: ks=(\d+))?`)
+	wantMarkerRE  = regexp.MustCompile(`want: (\S+) => (\S+)(?: ks=(\d+))?(?: prim=([a-z-]+))?`)
 	nohitMarkerRE = regexp.MustCompile(`nohit: (\S+)`)
 )
 
@@ -82,7 +88,7 @@ func loadCorpus(t *testing.T) (wants []corpusExpectation, nohits map[string]bool
 				if m[3] != "" {
 					ks, _ = strconv.Atoi(m[3])
 				}
-				wants = append(wants, corpusExpectation{entry.Name(), i + 1, m[1], m[2], ks})
+				wants = append(wants, corpusExpectation{entry.Name(), i + 1, m[1], m[2], ks, m[4]})
 			}
 			for _, m := range nohitMarkerRE.FindAllStringSubmatch(line, -1) {
 				if strings.HasPrefix(m[1], "<") {
@@ -175,6 +181,18 @@ func TestE2E_FixtureCorpus(t *testing.T) {
 		}
 		return out
 	}
+	wants, _ := loadCorpus(t)
+	// The primitive is compared only where a marker pins it.
+	type site struct {
+		file, rule string
+		line       int
+	}
+	primPinned := map[site]bool{}
+	for _, w := range wants {
+		if w.Prim != "" {
+			primPinned[site{w.File, w.RuleID, w.Line}] = true
+		}
+	}
 	var got []corpusExpectation
 	for _, f := range res {
 		x := corpusExpectation{
@@ -185,10 +203,12 @@ func TestE2E_FixtureCorpus(t *testing.T) {
 		}
 		if f.Algorithm != nil {
 			x.Algo, x.KeySize = f.Algorithm.Name, f.Algorithm.KeySize
+			if primPinned[site{x.File, x.RuleID, x.Line}] {
+				x.Prim = f.Algorithm.Primitive
+			}
 		}
 		got = append(got, x)
 	}
-	wants, _ := loadCorpus(t)
 	wantN, gotN := count(wants), count(got)
 
 	var problems []string

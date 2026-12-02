@@ -54,9 +54,9 @@ func sendMinimalHRR(c net.Conn, groupID uint16) {
 }
 
 // TestFullEnumGroups_Sanity verifies the fullEnumGroups list has the expected
-// entries and no duplicates. 14 entries: 4 classical + 4 hybrid + 3 pure-PQ + 3 deprecated.
+// entries and no duplicates. 13 entries: 4 classical + 4 hybrid + 3 pure-PQ + 2 deprecated.
 func TestFullEnumGroups_Sanity(t *testing.T) {
-	const want = 14
+	const want = 13
 	if got := len(fullEnumGroups); got != want {
 		t.Errorf("len(fullEnumGroups) = %d, want %d", got, want)
 	}
@@ -88,10 +88,15 @@ func TestFullEnumGroups_Sanity(t *testing.T) {
 		}
 	}
 	// Deprecated draft Kyber.
-	for _, g := range []uint16{0x6399, 0x639a, 0x636D} {
+	for _, g := range []uint16{0x6399, 0x639a} {
 		if !seen[g] {
 			t.Errorf("deprecated group 0x%04x missing from fullEnumGroups", g)
 		}
+	}
+	// 0x636D was never assigned to anything; probing it only costs a
+	// connection.
+	if seen[0x636D] {
+		t.Error("unassigned codepoint 0x636D must not be probed")
 	}
 }
 

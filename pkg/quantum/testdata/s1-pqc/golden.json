@@ -93,8 +93,8 @@
       "known": true
     },
     {
-      "id": "0x636d",
-      "name": "X25519Kyber768Draft00",
+      "id": "0x639a",
+      "name": "SecP256r1Kyber768Draft00",
       "pqcPresent": true,
       "maturity": "draft",
       "known": true

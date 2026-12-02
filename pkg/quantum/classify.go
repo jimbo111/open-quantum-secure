@@ -103,6 +103,10 @@ var pqcSafeFamilies = map[string]bool{
 	"SecP256r1MLKEM768":  true, // 0x11EB
 	"SecP384r1MLKEM1024": true, // 0x11ED
 	"curveSM2MLKEM768":   true, // 0x11EE — SM2 hybrid (Chinese national standard pairing; separate I-D)
+	// ML-KEM-512 hybrids (draft-rosomakho-tls-ecdhe-mlkem512). Quantum-safe,
+	// but ML-KEM-512 is below the CNSA 2.0 parameter set.
+	"SecP256r1MLKEM512": true, // 0x11E9
+	"MLKEM512X25519":    true, // 0x11EA
 	// OpenSSH hybrid KEX methods. sntrup761x25519 (Streamlined NTRU Prime +
 	// X25519) has been OpenSSH's default since 9.0; mlkem768x25519 since 9.9.
 	// Listed under their SSH wire names so sshd_config / KEXINIT findings
@@ -407,7 +411,7 @@ var preStandardPQC = map[string]bool{
 	"Dilithium": true,
 	"SPHINCS+":  true,
 	"SPHINCS":   true,
-	// Draft hybrid KEMs (TLS codepoints 0x6399 / 0x636D and relatives).
+	// Draft hybrid KEMs (TLS codepoints 0x6399 / 0x639A and relatives).
 	// Callers should migrate to X25519MLKEM768 (codepoint 0x11EC).
 	"X25519Kyber768Draft00":  true,
 	"X25519Kyber512Draft00":  true,
@@ -755,6 +759,32 @@ var signatureOnlyFamilies = map[string]bool{
 	"GOST R 34.10": true, "GOST3410": true,
 }
 
+// EffectivePrimitive returns the primitive a finding should carry once the
+// algorithm family is taken into account. It only corrects a tag that
+// contradicts a single-purpose family — a signature-only algorithm tagged as
+// encryption / key establishment becomes "signature", a
+// key-establishment-only algorithm tagged "signature" becomes "key-agree" —
+// which is the same correction classifyVulnerable applies internally. Every
+// other combination, including the ambiguous "asymmetric" and empty tags and
+// every dual-use family (RSA, ECC, SM2), is returned unchanged.
+func EffectivePrimitive(name, primitive string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return primitive
+	}
+	switch normalizePrimitive(primitive) {
+	case "signature":
+		if kexOnlyFamilies[extractBaseName(name)] {
+			return "key-agree"
+		}
+	case "key-agree", "kem", "pke":
+		if signatureOnlyFamilies[extractBaseName(name)] {
+			return "signature"
+		}
+	}
+	return primitive
+}
+
 func classifyVulnerable(baseName, primitive string, keySize int) Classification {
 	p := normalizePrimitive(primitive)
 	// When the primitive does not say signature vs key establishment — the
@@ -766,7 +796,21 @@ func classifyVulnerable(baseName, primitive string, keySize int) Classification 
 	// Dual-use names (RSA, ECC, SM2) keep the conservative default branch.
 	perName := false
 	switch p {
-	case "signature", "key-agree", "kem", "pke":
+	case "signature":
+		// A key-establishment-only algorithm cannot sign: the tag is engine
+		// noise, and following it would rate an HNDL-immediate finding as
+		// deferred.
+		if kexOnlyFamilies[baseName] {
+			p = "key-agree"
+		}
+	case "key-agree", "kem", "pke":
+		// A signature-only algorithm cannot encrypt or agree a key. Following
+		// a mistaken pke/kem tag here sent ECDSA to ML-KEM-768 and reported
+		// it HNDL-immediate. Dual-use names (RSA, ECC, SM2) are in neither
+		// table and stay primitive-driven.
+		if signatureOnlyFamilies[baseName] {
+			p = "signature"
+		}
 	default:
 		routed := ""
 		switch {

@@ -31,7 +31,6 @@ var fullEnumGroups = []uint16{
 	// Deprecated draft Kyber (pre-FIPS 203; positive signal for old deployments)
 	0x6399, // X25519Kyber768Draft00 (obsoleted by RFC 10024)
 	0x639a, // SecP256r1Kyber768Draft00 (obsoleted by RFC 10024)
-	0x636D, // unverified legacy Kyber768 hybrid codepoint — see rawhello/keyshare.go
 }
 
 // GroupEnumResult holds the classification of every group codepoint probed for

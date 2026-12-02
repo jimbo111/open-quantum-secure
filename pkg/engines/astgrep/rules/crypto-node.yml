@@ -139,6 +139,10 @@ rules:
     metadata:
       primitive: signature
 
+  # No static primitive: generateKey takes signature (ECDSA, RSA-PSS,
+  # RSASSA-PKCS1-v1_5, Ed25519), key-agreement (ECDH, X25519), encryption
+  # (RSA-OAEP), cipher (AES-*) and MAC (HMAC) algorithms. The wrapper derives
+  # the primitive from the captured $ALGO name.
   - id: crypto-node-webcrypto-generate-key
     language: javascript
     rule:
@@ -147,8 +151,6 @@ rules:
         - pattern: "crypto.subtle.generateKey({ name: $ALGO, $$$ }, $EXT, $USAGES)"
     message: "WebCrypto crypto.subtle.generateKey: $ALGO"
     severity: warning
-    metadata:
-      primitive: pke
 
   # --- TypeScript ---
   - id: crypto-node-create-hash-ts
@@ -271,6 +273,10 @@ rules:
     metadata:
       primitive: signature
 
+  # No static primitive: generateKey takes signature (ECDSA, RSA-PSS,
+  # RSASSA-PKCS1-v1_5, Ed25519), key-agreement (ECDH, X25519), encryption
+  # (RSA-OAEP), cipher (AES-*) and MAC (HMAC) algorithms. The wrapper derives
+  # the primitive from the captured $ALGO name.
   - id: crypto-node-webcrypto-generate-key-ts
     language: typescript
     rule:
@@ -279,5 +285,3 @@ rules:
         - pattern: "crypto.subtle.generateKey({ name: $ALGO, $$$ }, $EXT, $USAGES)"
     message: "WebCrypto crypto.subtle.generateKey: $ALGO"
     severity: warning
-    metadata:
-      primitive: pke

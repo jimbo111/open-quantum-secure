@@ -137,10 +137,10 @@ func TestPQCClone_DraftAndFinalVariants(t *testing.T) {
 			},
 		},
 		{
-			"draft-kyber-alt",
+			"draft-kyber-p256",
 			UnifiedFinding{
-				NegotiatedGroup:     0x636D,
-				NegotiatedGroupName: "X25519Kyber768Draft00",
+				NegotiatedGroup:     0x639A,
+				NegotiatedGroupName: "SecP256r1Kyber768Draft00",
 				PQCPresent:          true,
 				PQCMaturity:         "draft",
 			},
