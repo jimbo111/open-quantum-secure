@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -150,10 +149,7 @@ func findingToSARIF(f findings.UnifiedFinding, scanTarget string, ruleIndex map[
 	level := levelForFinding(f)
 
 	// Make path relative to scan target for SARIF (forward slashes per RFC 3986)
-	uri := f.Location.File
-	if rel, err := filepath.Rel(scanTarget, uri); err == nil {
-		uri = filepath.ToSlash(rel)
-	}
+	uri := relativePath(f.Location.File, scanTarget)
 	// Append InnerPath for binary findings (e.g. "app.jar!com/foo/Bar.class")
 	if f.Location.InnerPath != "" {
 		uri += "!" + f.Location.InnerPath
@@ -193,10 +189,7 @@ func findingToSARIF(f findings.UnifiedFinding, scanTarget string, ruleIndex map[
 	if len(f.DataFlowPath) > 0 {
 		var tflocs []sarifThreadFlowLocation
 		for _, step := range f.DataFlowPath {
-			stepURI := step.File
-			if rel, err := filepath.Rel(scanTarget, stepURI); err == nil {
-				stepURI = filepath.ToSlash(rel)
-			}
+			stepURI := relativePath(step.File, scanTarget)
 			stepPhys := sarifPhysicalLocation{
 				ArtifactLocation: sarifArtifactLocation{URI: stepURI},
 			}
