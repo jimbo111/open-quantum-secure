@@ -50,13 +50,13 @@ func sendMinimalHRR(c net.Conn, groupID uint16) {
 	copy(rec[5:], msg)
 
 	c.SetWriteDeadline(time.Now().Add(500 * time.Millisecond)) //nolint:errcheck
-	c.Write(rec)                                                //nolint:errcheck
+	c.Write(rec)                                               //nolint:errcheck
 }
 
 // TestFullEnumGroups_Sanity verifies the fullEnumGroups list has the expected
-// entries and no duplicates. 13 entries: 4 classical + 4 hybrid + 3 pure-PQ + 2 deprecated.
+// entries and no duplicates. 14 entries: 4 classical + 4 hybrid + 3 pure-PQ + 3 deprecated.
 func TestFullEnumGroups_Sanity(t *testing.T) {
-	const want = 13
+	const want = 14
 	if got := len(fullEnumGroups); got != want {
 		t.Errorf("len(fullEnumGroups) = %d, want %d", got, want)
 	}
@@ -88,7 +88,7 @@ func TestFullEnumGroups_Sanity(t *testing.T) {
 		}
 	}
 	// Deprecated draft Kyber.
-	for _, g := range []uint16{0x6399, 0x636D} {
+	for _, g := range []uint16{0x6399, 0x639a, 0x636D} {
 		if !seen[g] {
 			t.Errorf("deprecated group 0x%04x missing from fullEnumGroups", g)
 		}
@@ -140,7 +140,7 @@ func sendAlertRecord(c net.Conn) {
 	// TLS Alert record: type=0x15, version=0x0303, len=2, level=2 (fatal), desc=40 (handshake_failure)
 	record := []byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28}
 	c.SetWriteDeadline(time.Now().Add(200 * time.Millisecond)) //nolint:errcheck
-	c.Write(record)                                             //nolint:errcheck
+	c.Write(record)                                            //nolint:errcheck
 }
 
 func TestEnumerateGroups_AllRejected(t *testing.T) {
@@ -149,7 +149,7 @@ func TestEnumerateGroups_AllRejected(t *testing.T) {
 		// Drain incoming ClientHello then immediately send Alert.
 		buf := make([]byte, 4096)
 		c.SetReadDeadline(time.Now().Add(200 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		sendAlertRecord(c)
 	})
 
@@ -203,7 +203,7 @@ func TestEnumerateGroups_ZeroTimeout(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 4096)
 		c.SetReadDeadline(time.Now().Add(200 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		sendAlertRecord(c)
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -221,7 +221,7 @@ func TestEnumerateGroups_AcceptedGroup(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 8192)
 		c.SetReadDeadline(time.Now().Add(300 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		select {
 		case responded <- struct{}{}:
 			sendMinimalServerHello(c, 0x001d) // first probe: ServerHello accepted
@@ -254,7 +254,7 @@ func TestEnumerateGroups_HRRGroup(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 8192)
 		c.SetReadDeadline(time.Now().Add(300 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		select {
 		case responded <- struct{}{}:
 			sendMinimalHRR(c, serverNamedGroup) // HRR names X25519MLKEM768

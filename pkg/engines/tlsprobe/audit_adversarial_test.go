@@ -335,9 +335,14 @@ func TestAuditIntegration_PQCGroupInjected(t *testing.T) {
 		if !ff[i].PQCPresent {
 			t.Errorf("finding[%d] PQCPresent=false, want true", i)
 		}
-		if ff[i].HandshakeVolumeClass != "hybrid-kem" {
-			t.Errorf("finding[%d] HandshakeVolumeClass=%q, want hybrid-kem",
+		// The negotiated group is known, so the size-based guess is
+		// suppressed; only the raw byte count is reported.
+		if ff[i].HandshakeVolumeClass != "" {
+			t.Errorf("finding[%d] HandshakeVolumeClass=%q, want empty (group is known)",
 				i, ff[i].HandshakeVolumeClass)
+		}
+		if ff[i].HandshakeBytes == 0 {
+			t.Errorf("finding[%d] HandshakeBytes=0, want the byte count kept", i)
 		}
 		if ff[i].Algorithm != nil && ff[i].Algorithm.Primitive == "key-exchange" {
 			kexFinding = &ff[i]
@@ -380,10 +385,10 @@ func TestAuditF4_ConcurrencyCap_ParentAcquireProven(t *testing.T) {
 		inFlight--
 		mu.Unlock()
 		return ProbeResult{
-			Target:           target,
-			ResolvedIP:       "", // empty → skips deep-probe and enum passes in Scan()
-			TLSVersion:       tls.VersionTLS13,
-			CipherSuiteID:    tls.TLS_AES_256_GCM_SHA384,
+			Target:               target,
+			ResolvedIP:           "", // empty → skips deep-probe and enum passes in Scan()
+			TLSVersion:           tls.VersionTLS13,
+			CipherSuiteID:        tls.TLS_AES_256_GCM_SHA384,
 			HandshakeVolumeClass: "classical",
 		}
 	}
@@ -427,7 +432,7 @@ func TestAuditF5_ECH_PointerBomb(t *testing.T) {
 	binary.BigEndian.PutUint16(header[6:8], 0)      // ancount
 	resp = append(resp, header...)
 	// Question name: a pointer with offset 12 (the start of the QNAME itself → self-loop).
-	resp = append(resp, 0xC0, 0x0C)       // pointer to offset 12 (self-ref)
+	resp = append(resp, 0xC0, 0x0C)             // pointer to offset 12 (self-ref)
 	resp = append(resp, 0x00, 0x41, 0x00, 0x01) // QTYPE=65, QCLASS=IN
 
 	done := make(chan bool, 1)
@@ -466,11 +471,11 @@ func TestAuditF5_ECH_MalformedRDATA(t *testing.T) {
 	binary.BigEndian.PutUint16(header[6:8], 1) // ancount=1
 	resp = append(resp, header...)
 	// Answer: root name, type=65, class=1, TTL=60, rdlen=65535 (way more than packet has)
-	resp = append(resp, 0x00)                         // root name
-	resp = append(resp, 0x00, 0x41)                   // TYPE=65
-	resp = append(resp, 0x00, 0x01)                   // CLASS=1
-	resp = append(resp, 0x00, 0x00, 0x00, 0x3C)       // TTL=60
-	resp = append(resp, 0xFF, 0xFF)                   // RDLENGTH=65535
+	resp = append(resp, 0x00)                   // root name
+	resp = append(resp, 0x00, 0x41)             // TYPE=65
+	resp = append(resp, 0x00, 0x01)             // CLASS=1
+	resp = append(resp, 0x00, 0x00, 0x00, 0x3C) // TTL=60
+	resp = append(resp, 0xFF, 0xFF)             // RDLENGTH=65535
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -498,16 +503,16 @@ func TestAuditF5_ECH_ValidRRWithECHKey(t *testing.T) {
 	resp = append(resp, header...)
 
 	// Build RDATA: SvcPriority(2) + TargetName(1 for root '.') + SvcParams(key=5,len=4,val=0x00000000).
-	rdata := []byte{0x00, 0x01, 0x00}       // SvcPriority=1, TargetName=root
-	rdata = append(rdata, 0x00, 0x05)       // SvcParamKey=5 (ech)
-	rdata = append(rdata, 0x00, 0x04)       // length=4
+	rdata := []byte{0x00, 0x01, 0x00}             // SvcPriority=1, TargetName=root
+	rdata = append(rdata, 0x00, 0x05)             // SvcParamKey=5 (ech)
+	rdata = append(rdata, 0x00, 0x04)             // length=4
 	rdata = append(rdata, 0x00, 0x00, 0x00, 0x00) // dummy ECHConfigList
 
 	// Answer: root name, type=65, class=1, TTL=60, rdlen=len(rdata).
-	resp = append(resp, 0x00)                                                  // root name
-	resp = append(resp, 0x00, 0x41)                                            // TYPE=65
-	resp = append(resp, 0x00, 0x01)                                            // CLASS=1
-	resp = append(resp, 0x00, 0x00, 0x00, 0x3C)                                // TTL=60
+	resp = append(resp, 0x00)                   // root name
+	resp = append(resp, 0x00, 0x41)             // TYPE=65
+	resp = append(resp, 0x00, 0x01)             // CLASS=1
+	resp = append(resp, 0x00, 0x00, 0x00, 0x3C) // TTL=60
 	lenPrefix := make([]byte, 2)
 	binary.BigEndian.PutUint16(lenPrefix, uint16(len(rdata)))
 	resp = append(resp, lenPrefix...)
@@ -532,10 +537,10 @@ func TestAuditF5_ECH_ValidRRNoECHKey(t *testing.T) {
 	binary.BigEndian.PutUint16(header[6:8], 1)
 	resp = append(resp, header...)
 
-	rdata := []byte{0x00, 0x01, 0x00}   // SvcPriority=1, TargetName=root
-	rdata = append(rdata, 0x00, 0x01)   // SvcParamKey=1 (alpn)
-	rdata = append(rdata, 0x00, 0x02)   // length=2
-	rdata = append(rdata, 0x68, 0x32)   // "h2"
+	rdata := []byte{0x00, 0x01, 0x00} // SvcPriority=1, TargetName=root
+	rdata = append(rdata, 0x00, 0x01) // SvcParamKey=1 (alpn)
+	rdata = append(rdata, 0x00, 0x02) // length=2
+	rdata = append(rdata, 0x68, 0x32) // "h2"
 
 	resp = append(resp, 0x00)
 	resp = append(resp, 0x00, 0x41)

@@ -10,10 +10,9 @@ import (
 )
 
 // fullEnumGroups is the comprehensive list of TLS SupportedGroup codepoints probed
-// during --enumerate-groups. Broader than defaultProbeGroups (Sprint 7's fast-path
-// 6-group set). Only groups with key share sizes in rawhello.ProbeKeyShare are
-// included; FFDH groups (ffdhe*) and X448 are excluded — they require DH parameters
-// that raw probes cannot generate.
+// during --enumerate-groups. A superset of rawhello.DefaultProbeGroups (the
+// --deep-probe fast path). Only groups rawhello.ProbeKeyShare can generate a
+// valid share for are included; FFDH groups (ffdhe*) and X448 are not.
 var fullEnumGroups = []uint16{
 	// Classical ECDH (quantum-vulnerable, broken by Shor's algorithm)
 	0x001d, // X25519
@@ -30,8 +29,9 @@ var fullEnumGroups = []uint16{
 	0x0201, // MLKEM768
 	0x0202, // MLKEM1024
 	// Deprecated draft Kyber (pre-FIPS 203; positive signal for old deployments)
-	0x6399, // X25519Kyber768Draft00 (IETF hybrid draft, deprecated)
-	0x636D, // X25519Kyber768Draft00 (alternate codepoint, deprecated)
+	0x6399, // X25519Kyber768Draft00 (obsoleted by RFC 10024)
+	0x639a, // SecP256r1Kyber768Draft00 (obsoleted by RFC 10024)
+	0x636D, // unverified legacy Kyber768 hybrid codepoint — see rawhello/keyshare.go
 }
 
 // GroupEnumResult holds the classification of every group codepoint probed for
@@ -53,6 +53,11 @@ type GroupEnumResult struct {
 	// indicating the group is not supported. Populated with the probed group
 	// since no server-chosen value is available on alert.
 	RejectedGroups []uint16
+	// IndeterminateGroups are codepoints for which the server answered
+	// illegal_parameter(47) or decode_error(50). Those alerts mean the server
+	// objected to the ClientHello contents, not to the group, so nothing can
+	// be concluded about support — they must not be counted as rejected.
+	IndeterminateGroups []uint16
 }
 
 // enumerateGroups probes addr for every group in fullEnumGroups and classifies
@@ -71,8 +76,13 @@ func enumerateGroups(ctx context.Context, addr, sni string, timeout time.Duratio
 		return GroupEnumResult{}, fmt.Errorf("enumerateGroups: addr %q must be a pre-resolved IP:port, not a hostname", addr)
 	}
 
-	rawResults, err := rawhello.DeepProbe(ctx, addr, sni, timeout, fullEnumGroups)
+	rawResults, err := deepProbeFn(ctx, addr, sni, timeout, fullEnumGroups)
+	return classifyGroupResults(rawResults), err
+}
 
+// classifyGroupResults sorts raw per-group probe outcomes into the
+// accepted / HRR / rejected / indeterminate buckets.
+func classifyGroupResults(rawResults []rawhello.DeepProbeGroupResult) GroupEnumResult {
 	var result GroupEnumResult
 	for _, r := range rawResults {
 		switch r.Outcome {
@@ -90,16 +100,17 @@ func enumerateGroups(ctx context.Context, addr, sni string, timeout time.Duratio
 			// CRITICAL: use SelectedGroup (what the SERVER named in HRR),
 			// NOT GroupID (what we offered). A server rejecting X25519 in favor
 			// of X25519MLKEM768 should record X25519MLKEM768 as a supported
-			// group, not X25519. Matches the S7 DeepProbe pattern at
-			// engine.go:137. Zero SelectedGroup means the HRR lacked a
+			// group, not X25519. Zero SelectedGroup means the HRR lacked a
 			// key_share hint — drop rather than record a false positive.
 			if r.SelectedGroup != 0 {
 				result.HRRGroups = append(result.HRRGroups, r.SelectedGroup)
 			}
 		case rawhello.OutcomeAlert:
 			result.RejectedGroups = append(result.RejectedGroups, r.GroupID)
-		// OutcomeError: transport/protocol failure — omitted from classification.
+		case rawhello.OutcomeMalformed:
+			result.IndeterminateGroups = append(result.IndeterminateGroups, r.GroupID)
+			// OutcomeError: transport/protocol failure — omitted from classification.
 		}
 	}
-	return result, err
+	return result
 }

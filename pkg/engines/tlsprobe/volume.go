@@ -3,8 +3,9 @@ package tlsprobe
 // HandshakeVolumeClass is a three-tier classifier for the total byte volume of
 // a TLS handshake. It is a corroborating signal used when the CurveID-based
 // classification is unavailable (e.g., TLS 1.2 with no named group, or an
-// unknown codepoint). When CurveID is known and classifies successfully, volume
-// is reported as metadata only — it does NOT override the deterministic signal.
+// unknown codepoint). When CurveID is known and classifies successfully the
+// class is not attached to findings at all (see applyVolumeFields) — only the
+// raw byte count is — so it can never contradict the deterministic signal.
 //
 // Thresholds are derived from:
 //   - Sikeridis et al., NDSS 2020
