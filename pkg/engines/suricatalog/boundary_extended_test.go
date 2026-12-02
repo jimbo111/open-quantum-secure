@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
+	"github.com/jimbo111/open-quantum-secure/pkg/engines/internal/logread"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,32 +50,41 @@ func TestEOFMidArray(t *testing.T) {
 	}
 }
 
-// TestSizeCap_OverLimit verifies that a file exceeding maxDecompressedBytes is rejected.
+// TestSizeCap_OverLimit verifies that a PLAIN file larger than the former
+// 100 MB cap is read to the end. Plain files are streamed with bounded memory
+// and are no longer size-limited; only gzip output is capped.
 func TestSizeCap_OverLimit(t *testing.T) {
+	const formerCap = 100 * 1024 * 1024
 	tmp := filepath.Join(t.TempDir(), "over-cap.json")
 	f, err := os.Create(tmp)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	chunk := make([]byte, 65536)
+	chunk := bytes.Repeat([]byte("{}\n"), 16384)
 	written := int64(0)
-	for written <= maxDecompressedBytes {
+	for written <= formerCap {
 		n, werr := f.Write(chunk)
 		written += int64(n)
 		if werr != nil {
 			break
 		}
 	}
+	f.WriteString(`{"event_type":"tls","dest_ip":"1.2.3.4","dest_port":443,"tls":{"version":"TLSv1.2","cipher_suite":"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}` + "\n") //nolint:errcheck
 	f.Close()
 
-	_, err = readEveJSON(context.Background(), tmp)
-	if err == nil {
-		t.Fatal("expected size-cap error for file over maxDecompressedBytes")
+	recs, err := readEveJSON(context.Background(), tmp)
+	if err != nil {
+		t.Fatalf("plain file over the former 100 MB cap must be readable: %v", err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("got %d records, want the TLS event at the end of the file", len(recs))
 	}
 }
 
-// TestGzipBomb150MB verifies that a gzip file decompressing to 150MB is rejected.
+// TestGzipBomb150MB verifies that a gzip file decompressing to 150MB is
+// rejected when the decompression cap (configurable, here 100 MB) is below that.
 func TestGzipBomb150MB(t *testing.T) {
+	t.Setenv(logread.MaxDecompressedEnv, "100")
 	const bombed = 150 * 1024 * 1024
 	tmp := filepath.Join(t.TempDir(), "bomb.json.gz")
 	f, err := os.Create(tmp)
@@ -147,15 +157,19 @@ func TestEmptyGzipBody(t *testing.T) {
 	}
 }
 
-// TestMegaLinePastBuffer verifies that a line longer than the 4MB scanner buffer
-// does not panic. The scanner stops on buffer overflow; this tests that the parser
-// propagates the error without crashing.
+// TestMegaLinePastBuffer verifies that a line longer than the 4MB line limit
+// is skipped and the events after it are still parsed.
 func TestMegaLinePastBuffer(t *testing.T) {
-	// 5MB line of spaces (not valid JSON; bufio.Scanner will overflow its 4MB cap).
+	// 5MB line of spaces (not valid JSON; longer than the 4MB line limit).
 	bigLine := strings.Repeat(" ", 5*1024*1024)
 	data := bigLine + "\n" + `{"event_type":"tls","dest_ip":"1.2.3.4","dest_port":443,"tls":{"version":"TLSv1.3","cipher_suite":"TLS_AES_128_GCM_SHA256"}}` + "\n"
-	// Must not panic — scanner error is surfaced via parseEveJSON return value.
-	_, _ = parseEveJSON(context.Background(), strings.NewReader(data))
+	recs, err := parseEveJSON(context.Background(), strings.NewReader(data))
+	if err != nil {
+		t.Fatalf("oversize line must be skipped, not fatal: %v", err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("got %d records, want the event after the oversize line", len(recs))
+	}
 }
 
 // TestDedupCapBoundaryExact verifies that exactly maxSuricataRecords unique records

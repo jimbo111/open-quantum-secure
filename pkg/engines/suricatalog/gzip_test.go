@@ -3,9 +3,12 @@ package suricatalog
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/engines/internal/logread"
 )
 
 func TestReadGzipEveJSON(t *testing.T) {
@@ -37,27 +40,24 @@ func TestReadGzipEveJSON(t *testing.T) {
 }
 
 func TestSizeCap(t *testing.T) {
-	// Write a file that is just over the cap to verify the error fires.
-	tmp := filepath.Join(t.TempDir(), "huge.json")
+	// The decompression cap applies to gzip input only and is reported as
+	// logread.ErrSizeCap so callers can keep what was parsed before it.
+	t.Setenv(logread.MaxDecompressedEnv, "1")
+	tmp := filepath.Join(t.TempDir(), "huge.json.gz")
 	f, err := os.Create(tmp)
 	if err != nil {
 		t.Fatalf("create temp: %v", err)
 	}
-	// Write maxDecompressedBytes+2 worth of data (non-JSON; scanner will skip them
-	// but the cap should fire first).
+	gz := gzip.NewWriter(f)
 	chunk := make([]byte, 65536)
-	written := int64(0)
-	for written <= maxDecompressedBytes {
-		n, werr := f.Write(chunk)
-		written += int64(n)
-		if werr != nil {
-			break
-		}
+	for written := 0; written <= 2*1024*1024; written += len(chunk) {
+		gz.Write(chunk) //nolint:errcheck
 	}
+	gz.Close()
 	f.Close()
 
 	_, err = readEveJSON(context.Background(), tmp)
-	if err == nil {
-		t.Fatal("expected size-cap error for huge file")
+	if !errors.Is(err, logread.ErrSizeCap) {
+		t.Fatalf("expected ErrSizeCap for gzip over the cap, got %v", err)
 	}
 }

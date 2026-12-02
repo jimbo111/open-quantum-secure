@@ -16,28 +16,29 @@ import (
 	"testing"
 )
 
-// TestAuditSuricata_OversizeLineSurfacesError verifies that a single oversize
-// eve.json line (> 4 MB scanner buffer cap) causes parseEveJSON to return a
-// wrapped bufio.ErrTooLong. Contrast this with zeeklog which silently tolerates
-// ErrTooLong and returns partial records.
-func TestAuditSuricata_OversizeLineSurfacesError(t *testing.T) {
+// TestAuditSuricata_OversizeLineSkipped verifies that a single oversize
+// eve.json line (> 4 MB) is skipped rather than aborting the parse: the
+// records on both sides of it are returned and no error is reported. (It
+// used to surface bufio.ErrTooLong, which made the engine discard every
+// finding from the file.)
+func TestAuditSuricata_OversizeLineSkipped(t *testing.T) {
 	t.Parallel()
 
-	// 5 MB single line of JSON-shaped garbage; exceeds the 4 MB scanner buffer cap.
+	// 5 MB single line of JSON-shaped garbage; exceeds the 4 MB line limit.
 	huge := strings.Repeat("A", 5*1024*1024)
 	line := `{"event_type":"tls","dest_ip":"1.2.3.4","dest_port":443,"tls":{"version":"TLSv1.3","cipher_suite":"TLS_AES_128_GCM_SHA256","sni":"` + huge + `"}}`
-	// Prepend one valid record so that a tolerant parser would return recs=1.
 	valid := `{"event_type":"tls","dest_ip":"5.6.7.8","dest_port":443,"tls":{"version":"TLSv1.3","cipher_suite":"TLS_AES_128_GCM_SHA256","sni":"ok"}}` + "\n"
+	after := `{"event_type":"tls","dest_ip":"9.9.9.9","dest_port":443,"tls":{"version":"TLSv1.3","cipher_suite":"TLS_AES_128_GCM_SHA256","sni":"after"}}` + "\n"
 
-	buf := bytes.NewBufferString(valid + line + "\n")
+	buf := bytes.NewBufferString(valid + line + "\n" + after)
 	recs, err := parseEveJSON(context.Background(), buf)
 
-	if err == nil {
-		t.Error("expected error for oversize line (compare zeeklog which suppresses ErrTooLong)")
+	if err != nil {
+		t.Errorf("oversize line must not be an error: %v", err)
 	}
-	// The valid record before the oversize line may or may not be returned
-	// depending on scanner internals — either is fine, but err must be set.
-	t.Logf("parseEveJSON returned %d record(s), err=%v", len(recs), err)
+	if len(recs) != 2 {
+		t.Errorf("got %d record(s), want 2 (before and after the oversize line)", len(recs))
+	}
 }
 
 // TestAuditSuricata_CRLFAndLFMixed verifies that CRLF-terminated lines are
