@@ -294,24 +294,15 @@ func (cnsa20Framework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 		// CNSA 2.0 approves only SHA-384 and SHA-512 from the SHA-2 family.
 		// SHA-3, BLAKE, and other hash families are NOT approved.
 		if isHashFamily(upper) {
-			// Check if it's SHA-2 family (not SHA-3 or other).
-			// Note: "SHA-384" starts with "SHA-3" so we must check for "SHA-3-" (with trailing dash)
-			// or "SHA3-" to distinguish SHA-2's SHA-384 from SHA-3 variants like SHA-3-256.
-			isSHA3 := strings.HasPrefix(upper, "SHA3-") || strings.HasPrefix(upper, "SHA-3-") || upper == "SHA3" || upper == "SHA-3"
-			isSHA2 := (strings.HasPrefix(upper, "SHA-") || strings.HasPrefix(upper, "SHA2") ||
-				upper == "SHA256" || upper == "SHA384" || upper == "SHA512") && !isSHA3
-			isHMACSHA2 := strings.HasPrefix(upper, "HMAC-SHA") && !strings.Contains(upper, "SHA3")
-			if !isSHA2 && !isHMACSHA2 {
+			switch sha2StrictVerdict(upper, keySize) {
+			case sha2Unapproved:
 				violations = append(violations, newCNSA2Violation(
 					name,
 					"cnsa2-hash-unapproved",
 					name+" is not a CNSA 2.0 approved hash; only SHA-384 and SHA-512 (SHA-2 family) are approved",
 					deadlineFull,
 				))
-				continue
-			}
-			size := resolveHashOutputSize(upper, keySize)
-			if size > 0 && size < 384 {
+			case sha2TooShort:
 				violations = append(violations, newCNSA2Violation(
 					name,
 					"cnsa2-hash-output-size",
@@ -377,6 +368,10 @@ var aesKeySizeRe = regexp.MustCompile(`\bAES[-_]?(128|192|256)\b`)
 var shaTruncatedRe = regexp.MustCompile(`\bSHA[-_]?(?:224|256|384|512)/(224|256)\b`)
 var shaOutputSizeRe = regexp.MustCompile(`\bSHA[-_]?3?[-_]?(224|256|384|512)\b`)
 
+// sha1AnywhereRe finds a SHA-1 token anywhere in a name ("SHA-1", "SHA1",
+// "HMAC-SHA1", "HMAC-SHA1-96").
+var sha1AnywhereRe = regexp.MustCompile(`\bSHA[-_]?1(?:$|[^0-9])`)
+
 // resolveSymmetricKeySize returns the effective key size for a symmetric algorithm.
 // It tries the provided keySize first, then infers from the name using an
 // anchored AES pattern (prevents false positives like "AES-128-SHA256"
@@ -408,6 +403,11 @@ func resolveHashOutputSize(upperName string, keySize int) int {
 	if m := shaOutputSizeRe.FindStringSubmatch(upperName); m != nil {
 		n, _ := strconv.Atoi(m[1])
 		return n
+	}
+	// SHA-1 (also inside HMAC-SHA1): 160-bit output. Checked after the SHA-2
+	// patterns so "SHA-1" is never mistaken for a size-less SHA-2 name.
+	if sha1AnywhereRe.MatchString(upperName) {
+		return 160
 	}
 	// Generic fallback for non-SHA hash names.
 	switch {

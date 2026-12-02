@@ -233,15 +233,9 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 
 		// --- Rule: SHA-384/512 (SHA-2 family) required ---
 		if isHashFamily(upper) {
-			// Distinguish SHA-2 from SHA-3 and BLAKE. ASD ISM approves only SHA-2.
-			// SHA-3 variants use prefix "SHA-3-" or "SHA3-" or are bare "SHA-3"/"SHA3".
-			// "SHA-384" starts with "SHA-3" letter-wise, so the SHA-3 check needs the trailing dash.
-			isSHA3 := strings.HasPrefix(upper, "SHA3-") || strings.HasPrefix(upper, "SHA-3-") ||
-				upper == "SHA3" || upper == "SHA-3"
-			isSHA2 := (strings.HasPrefix(upper, "SHA-") || strings.HasPrefix(upper, "SHA2") ||
-				upper == "SHA256" || upper == "SHA384" || upper == "SHA512") && !isSHA3
-			isHMACSHA2 := strings.HasPrefix(upper, "HMAC-SHA") && !strings.Contains(upper, "SHA3")
-			if !isSHA2 && !isHMACSHA2 {
+			// ASD ISM approves only the SHA-2 family; see sha2StrictVerdict.
+			switch sha2StrictVerdict(upper, keySize) {
+			case sha2Unapproved:
 				violations = append(violations, Violation{
 					Algorithm:   name,
 					Rule:        "asd-hash-unapproved",
@@ -249,10 +243,7 @@ func (asdISMFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 					Deadline:    asdDeadlineFull,
 					Remediation: "Replace with SHA-384 or SHA-512 (SHA-2 family); SHA-3 and BLAKE are not approved",
 				})
-				continue
-			}
-			size := resolveHashOutputSize(upper, keySize)
-			if size > 0 && size < 384 {
+			case sha2TooShort:
 				violations = append(violations, Violation{
 					Algorithm:   name,
 					Rule:        "asd-hash-output-size",
