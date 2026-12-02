@@ -100,6 +100,18 @@ jobs:
           semgrep --version
           go test -count=1 -v -run 'TestE2E_' ./pkg/engines/semgrep/
 
+      # A real, independent SSH implementation with native hybrid ML-KEM key
+      # exchange: the probe must parse its KEXINIT and classify the three
+      # mlkem* methods quantum-safe and the classical ones vulnerable.
+      - name: ssh-probe against a live AsyncSSH server
+        env:
+          OQS_SSH_E2E: "1"
+          OQS_SSH_E2E_PYTHON: ${{ runner.temp }}/sshvenv/bin/python
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sshvenv"
+          "$RUNNER_TEMP/sshvenv/bin/pip" install --quiet asyncssh==2.24.2
+          go test -count=1 -v -run 'TestE2E_' ./pkg/engines/sshprobe/
+
   bench:
     name: Benchmark Regression
     runs-on: ubuntu-latest
