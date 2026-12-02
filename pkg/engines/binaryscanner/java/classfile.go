@@ -41,6 +41,7 @@ type cpEntry struct {
 	tag              byte
 	utf8             string // valid when tag == tagUtf8
 	classIndex       uint16 // valid when tag == tagClass
+	stringIndex      uint16 // valid when tag == tagString
 	nameAndTypeIndex uint16 // valid when tag == tagNameAndType (or ref types)
 }
 
@@ -57,8 +58,8 @@ type CryptoEvidence struct {
 	// known cryptographic API packages.
 	APIsDetected []string
 
-	// AlgorithmStrings holds Utf8 constant pool entries that classify as
-	// known algorithm identifier strings.
+	// AlgorithmStrings holds string literals (CONSTANT_String entries) that
+	// classify as known algorithm identifier strings, one per distinct value.
 	AlgorithmStrings []AlgorithmRef
 
 	// JavaVersion is the major class-file version number (e.g. 61 = Java 17).
@@ -141,6 +142,7 @@ func ParseClassFile(r io.Reader) (*CryptoEvidence, error) {
 	}
 
 	// --- Scan entries for crypto evidence ---
+	seenLiteral := make(map[string]bool)
 	for i := 1; i < int(cpCount); i++ {
 		e := &entries[i]
 		switch e.tag {
@@ -154,12 +156,23 @@ func ParseClassFile(r io.Reader) (*CryptoEvidence, error) {
 					}
 				}
 			}
-		case tagUtf8:
-			// Scan Utf8 constants for algorithm identifier strings.
-			if ca := classifyAlgorithmString(e.utf8); ca != nil {
+		case tagString:
+			// Only string literals are candidate algorithm identifiers. A
+			// Utf8 entry that no CONSTANT_String points at is a field,
+			// method or class name, a descriptor or an attribute name: a
+			// field called "seed" is not the SEED cipher.
+			if int(e.stringIndex) >= int(cpCount) {
+				continue
+			}
+			lit := &entries[e.stringIndex]
+			if lit.tag != tagUtf8 || seenLiteral[lit.utf8] {
+				continue
+			}
+			seenLiteral[lit.utf8] = true
+			if ca := classifyAlgorithmString(lit.utf8); ca != nil {
 				ev.AlgorithmStrings = append(ev.AlgorithmStrings, AlgorithmRef{
-					Value:  e.utf8,
-					Source: "constant-pool-utf8",
+					Value:  lit.utf8,
+					Source: "constant-pool-string",
 				})
 			}
 		}
@@ -207,10 +220,12 @@ func readCPEntry(r io.Reader, tag byte) (cpEntry, bool, error) {
 		e.classIndex = idx
 
 	case tagString:
-		// 2-byte index into constant pool — discard.
-		if _, err := io.ReadFull(r, make([]byte, 2)); err != nil {
+		// 2-byte index of the Utf8 entry holding the literal's text.
+		var idx uint16
+		if err := binary.Read(r, binary.BigEndian, &idx); err != nil {
 			return e, false, fmt.Errorf("string index bytes: %w", err)
 		}
+		e.stringIndex = idx
 
 	case tagFieldref, tagMethodref, tagInterfaceMethodref:
 		// class_index (u2) + name_and_type_index (u2).

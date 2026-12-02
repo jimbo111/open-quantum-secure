@@ -10,16 +10,17 @@ import (
 )
 
 // buildClassBytes builds a minimal valid Java class file that contains the given
-// UTF-8 constant pool string (for algorithm detection).
+// string literal (a CONSTANT_String and its Utf8 text) for algorithm detection.
 func buildClassBytes(utf8Constant string) []byte {
 	b := &classFileBuilder{}
 	b.writeU32(0xCAFEBABE)
 	b.writeU16(0)  // minor
 	b.writeU16(61) // major (Java 17)
 
-	// cpCount: slot1=Utf8(utf8Constant), total=2
-	b.writeU16(2)
+	// cpCount: slot1=Utf8(utf8Constant), slot2=String→1, total=3
+	b.writeU16(3)
 	b.writeUtf8(utf8Constant)
+	b.writeString(1)
 	return b.buf.Bytes()
 }
 
@@ -453,7 +454,7 @@ func TestScanArchive_EARWithWARAndJARs(t *testing.T) {
 
 	// EAR contains both.
 	outerPath := writeTempZip(t, map[string][]byte{
-		"service.war": embeddedWAR,
+		"service.war":  embeddedWAR,
 		"lib/auth.jar": embeddedJAR,
 	})
 

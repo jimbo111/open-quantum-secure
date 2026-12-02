@@ -35,6 +35,13 @@ func (b *classFileBuilder) writeUtf8(s string) {
 	b.buf.WriteString(s)
 }
 
+// writeString writes a CONSTANT_String entry (a string literal) whose text is
+// the Utf8 entry at slot idx.
+func (b *classFileBuilder) writeString(utf8Idx uint16) {
+	b.writeU8(tagString)
+	b.writeU16(utf8Idx)
+}
+
 // writeClass writes a CONSTANT_Class entry referencing utf8 slot idx.
 func (b *classFileBuilder) writeClass(nameIdx uint16) {
 	b.writeU8(tagClass)
@@ -138,12 +145,12 @@ func TestParseClassFile_TruncatedConstantPool(t *testing.T) {
 }
 
 func TestParseClassFile_LongDoubleSlotSkip(t *testing.T) {
-	// Build: slot1=Long (consumes slots 1 & 2), slot3=Utf8("AES/GCM/NoPadding")
-	// cpCount = 5 → slots 1,2 (Long phantom), 3 (Utf8), 4 (unused, we stop there)
-	// Actually cpCount=4: slot1=Long→phantom at 2, slot3=Utf8("AES/GCM/NoPadding")
-	data := buildMinimalClass(61, 4, func(b *classFileBuilder) {
-		b.writeLong(0, 42) // slots 1 & 2
+	// Build: slot1=Long (consumes slots 1 & 2), slot3=Utf8("AES/GCM/NoPadding"),
+	// slot4=String→3. cpCount=5.
+	data := buildMinimalClass(61, 5, func(b *classFileBuilder) {
+		b.writeLong(0, 42)               // slots 1 & 2
 		b.writeUtf8("AES/GCM/NoPadding") // slot 3
+		b.writeString(3)                 // slot 4
 	})
 
 	ev, err := ParseClassFile(bytes.NewReader(data))
@@ -156,10 +163,11 @@ func TestParseClassFile_LongDoubleSlotSkip(t *testing.T) {
 }
 
 func TestParseClassFile_DoubleSlotSkip(t *testing.T) {
-	// slot1=Double, phantom slot2, slot3=Utf8("HmacSHA256")
-	data := buildMinimalClass(61, 4, func(b *classFileBuilder) {
-		b.writeDouble(0, 0) // slots 1 & 2
+	// slot1=Double, phantom slot2, slot3=Utf8("HmacSHA256"), slot4=String→3
+	data := buildMinimalClass(61, 5, func(b *classFileBuilder) {
+		b.writeDouble(0, 0)       // slots 1 & 2
 		b.writeUtf8("HmacSHA256") // slot 3
+		b.writeString(3)          // slot 4
 	})
 
 	ev, err := ParseClassFile(bytes.NewReader(data))
@@ -237,9 +245,10 @@ func TestParseClassFile_AlgorithmStringExtraction(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// slot1=Utf8(value); cpCount=2
-			data := buildMinimalClass(61, 2, func(b *classFileBuilder) {
+			// slot1=Utf8(value), slot2=String→1; cpCount=3
+			data := buildMinimalClass(61, 3, func(b *classFileBuilder) {
 				b.writeUtf8(tc.value)
+				b.writeString(1)
 			})
 			ev, err := ParseClassFile(bytes.NewReader(data))
 			if err != nil {
@@ -292,13 +301,13 @@ func TestParseClassFile_IntegerAndMethodref(t *testing.T) {
 	// slot5=NameAndType(1,2), slot6=Methodref(4,5), slot7=Integer(42)
 	// cpCount=8
 	data := buildMinimalClass(61, 8, func(b *classFileBuilder) {
-		b.writeUtf8("getInstance")                             // 1
+		b.writeUtf8("getInstance")                               // 1
 		b.writeUtf8("(Ljava/lang/String;)Ljavax/crypto/Cipher;") // 2
-		b.writeUtf8("javax/crypto/Cipher")                    // 3
-		b.writeClass(3)                                        // 4 → slot3
-		b.writeNameAndType(1, 2)                               // 5
-		b.writeMethodref(4, 5)                                 // 6
-		b.writeInteger(42)                                     // 7
+		b.writeUtf8("javax/crypto/Cipher")                       // 3
+		b.writeClass(3)                                          // 4 → slot3
+		b.writeNameAndType(1, 2)                                 // 5
+		b.writeMethodref(4, 5)                                   // 6
+		b.writeInteger(42)                                       // 7
 	})
 
 	ev, err := ParseClassFile(bytes.NewReader(data))
@@ -319,8 +328,8 @@ func TestParseClassFile_IntegerAndMethodref(t *testing.T) {
 func TestParseClassFile_NonCryptoStringsNotExtracted(t *testing.T) {
 	// Non-crypto Utf8 strings should NOT appear in AlgorithmStrings.
 	data := buildMinimalClass(61, 4, func(b *classFileBuilder) {
-		b.writeUtf8("UTF-8")   // 1 — encoding, not crypto
-		b.writeUtf8("main")    // 2 — too short / non-crypto
+		b.writeUtf8("UTF-8")            // 1 — encoding, not crypto
+		b.writeUtf8("main")             // 2 — too short / non-crypto
 		b.writeUtf8("java/lang/Object") // 3 — class path
 	})
 

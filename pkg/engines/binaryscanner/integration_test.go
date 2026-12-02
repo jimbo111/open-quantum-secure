@@ -183,7 +183,7 @@ func buildMultiClassJar(t *testing.T, entries map[string]string) []byte {
 	return buf.Bytes()
 }
 
-// buildIntegrationClassBytes builds a minimal valid Java class file with one Utf8 constant.
+// buildIntegrationClassBytes builds a minimal valid Java class file with one string literal.
 func buildIntegrationClassBytes(utf8Constant string) []byte {
 	var buf bytes.Buffer
 	writeU32 := func(v uint32) { _ = binary.Write(&buf, binary.BigEndian, v) }
@@ -191,13 +191,16 @@ func buildIntegrationClassBytes(utf8Constant string) []byte {
 	writeU8 := func(v uint8) { buf.WriteByte(v) }
 
 	writeU32(0xCAFEBABE) // magic
-	writeU16(0)           // minor
-	writeU16(61)          // major (Java 17)
+	writeU16(0)          // minor
+	writeU16(61)         // major (Java 17)
 
-	// cpCount=2: slot1=Utf8(utf8Constant)
-	writeU16(2)
+	// cpCount=3: slot1=Utf8(utf8Constant), slot2=String→1 (a string literal;
+	// only literals are classified as algorithm identifiers).
+	writeU16(3)
 	writeU8(1) // tagUtf8
 	writeU16(uint16(len(utf8Constant)))
 	buf.WriteString(utf8Constant)
+	writeU8(8) // tagString
+	writeU16(1)
 	return buf.Bytes()
 }
