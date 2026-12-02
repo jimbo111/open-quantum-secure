@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Risk represents the quantum risk level of a cryptographic algorithm.
@@ -170,10 +172,83 @@ var (
 	deprecatedAlgorithmsSorted      []string
 )
 
+// familyKey is a family-table key with its match forms precomputed, so the
+// prefix scans in extractBaseName compare ready-made strings instead of
+// upper-casing and hyphen-stripping every table entry on every call.
+type familyKey struct {
+	key      string // canonical spelling, returned as the base name
+	upper    string // strings.ToUpper(key)
+	stripped string // upper with hyphens removed
+}
+
+func familyKeys(keys []string) []familyKey {
+	out := make([]familyKey, len(keys))
+	for i, k := range keys {
+		u := strings.ToUpper(k)
+		out[i] = familyKey{key: k, upper: u, stripped: strings.ReplaceAll(u, "-", "")}
+	}
+	return out
+}
+
+// prefixIndex buckets a longest-first key table by the first byte of the
+// form being matched, so a lookup only walks the handful of keys that can
+// match instead of the whole table. Order inside a bucket is preserved, so
+// longest-prefix-first semantics are unchanged.
+type prefixIndex [256][]familyKey
+
+func buildPrefixIndex(keys []familyKey, form func(familyKey) string) *prefixIndex {
+	var idx prefixIndex
+	for _, k := range keys {
+		if f := form(k); f != "" {
+			idx[f[0]] = append(idx[f[0]], k)
+		}
+	}
+	return &idx
+}
+
+func upperForm(k familyKey) string    { return k.upper }
+func strippedForm(k familyKey) string { return k.stripped }
+
+// Match tables derived in init() from the *Sorted slices (same order:
+// longest key first).
+var (
+	pqcSafeKeys        []familyKey
+	pqcSafeByUpper     *prefixIndex // pqcSafeKeys bucketed by upper[0]
+	pqcSafeByStripped  *prefixIndex // pqcSafeKeys bucketed by stripped[0]
+	vulnerableKeys     []familyKey
+	vulnerableByUpper  *prefixIndex
+	kpqcEliminatedKeys []familyKey
+	preStandardKeys    []familyKey // preStandardPQCPrefixes
+	koreanKeys         []familyKey // koreanMultiPartNames
+	// preStandardUpper maps the uppercase form of each preStandardPQC key
+	// to the key, for the case-insensitive exact match.
+	preStandardUpper map[string]string
+)
+
+// koreanMultiPartNames are Korean multi-part names that must be matched as
+// complete base names before any generic prefix or separator handling.
+var koreanMultiPartNames = []string{
+	"SMAUG-T", "NTRU+", "EC-KCDSA", "HAS-160", "NCC-Sign",
+}
+
 func init() {
 	for k := range pqcCandidateFamilies {
 		pqcSafeFamilies[k] = true
 	}
+	defer func() {
+		pqcSafeKeys = familyKeys(pqcSafeFamiliesSorted)
+		pqcSafeByUpper = buildPrefixIndex(pqcSafeKeys, upperForm)
+		pqcSafeByStripped = buildPrefixIndex(pqcSafeKeys, strippedForm)
+		vulnerableKeys = familyKeys(quantumVulnerableFamiliesSorted)
+		vulnerableByUpper = buildPrefixIndex(vulnerableKeys, upperForm)
+		kpqcEliminatedKeys = familyKeys(kpqcEliminatedCandidatesSorted)
+		preStandardKeys = familyKeys(preStandardPQCPrefixes)
+		koreanKeys = familyKeys(koreanMultiPartNames)
+		preStandardUpper = make(map[string]string, len(preStandardPQC))
+		for k := range preStandardPQC {
+			preStandardUpper[strings.ToUpper(k)] = k
+		}
+	}()
 	pqcSafeFamiliesSorted = sortedMapKeys(pqcSafeFamilies)
 	quantumVulnerableFamiliesSorted = sortedMapKeys(quantumVulnerableFamilies)
 	kpqcEliminatedCandidatesSorted = sortedMapKeys(kpqcEliminatedCandidates)
@@ -189,7 +264,6 @@ func init() {
 	for alias, canonical := range deprecatedAliases {
 		deprecatedUpper[alias] = canonical
 	}
-	preStandardPQCSorted = sortedMapKeys(preStandardPQC)
 	// preStandardPQCPrefixes is hand-written (small, fixed list) but re-sorted
 	// here defensively so a future edit that appends out of length order can't
 	// silently break longest-prefix-first matching (e.g. "SPHINCS" before
@@ -342,10 +416,6 @@ var preStandardPQC = map[string]bool{
 	"SecP256r1Kyber768Draft00": true,
 }
 
-// preStandardPQCSorted holds the preStandardPQC keys, longest first, for the
-// case-insensitive exact match in extractBaseName.
-var preStandardPQCSorted []string
-
 // preStandardPQCPrefixes enables longest-prefix matching (in extractBaseName)
 // for pre-standard PQC names whose parameterized forms have no '-'/'_'
 // separator before the digit suffix (liboqs naming: "Kyber512", "Dilithium2").
@@ -361,7 +431,57 @@ var preStandardPQCSorted []string
 var preStandardPQCPrefixes = []string{"Kyber", "Dilithium", "SPHINCS+", "SPHINCS"}
 
 // ClassifyAlgorithm assesses the quantum risk of a cryptographic algorithm.
+//
+// Results are memoized: the orchestrator classifies every finding, and a
+// scan repeats a small set of (name, primitive, keySize) triples many times.
+// Classification is a pure function of those three inputs, so a cached
+// answer is always identical to a recomputed one.
 func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
+	if len(name) > classifyMemoMaxNameLen {
+		return classifyAlgorithm(name, primitive, keySize)
+	}
+	key := classifyKey{name: name, primitive: primitive, keySize: keySize}
+	if v, ok := classifyMemo.Load(key); ok {
+		return v.(Classification)
+	}
+	c := classifyAlgorithm(name, primitive, keySize)
+	// Bound the memo: a flood of distinct names (fuzzing, hostile input)
+	// resets it rather than growing it without limit.
+	if classifyMemoCount.Load() >= classifyMemoMax {
+		classifyMemo.Clear()
+		classifyMemoCount.Store(0)
+	}
+	if _, loaded := classifyMemo.LoadOrStore(key, c); !loaded {
+		classifyMemoCount.Add(1)
+	}
+	return c
+}
+
+// classifyKey is the memo key for ClassifyAlgorithm.
+type classifyKey struct {
+	name      string
+	primitive string
+	keySize   int
+}
+
+const (
+	// classifyMemoMax bounds the number of memoized classifications.
+	classifyMemoMax = 4096
+	// classifyMemoMaxNameLen keeps oversized names out of the memo so its
+	// memory stays bounded by entries × a small key.
+	classifyMemoMaxNameLen = 128
+)
+
+var (
+	classifyMemo      sync.Map // classifyKey → Classification
+	classifyMemoCount atomic.Int64
+)
+
+// classifyMemoLen reports the number of memoized classifications.
+func classifyMemoLen() int { return int(classifyMemoCount.Load()) }
+
+// classifyAlgorithm is the uncached classification.
+func classifyAlgorithm(name, primitive string, keySize int) Classification {
 	// Trim surrounding whitespace that AST/grep engines sometimes surface on
 	// tokenised names. Without this, " RSA " fell through to RiskUnknown.
 	name = strings.TrimSpace(name)
@@ -405,7 +525,7 @@ func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
 		upperName = strings.ToUpper(name)
 	}
 
-	baseName := extractBaseName(name)
+	baseName := extractBaseNameUpper(name, upperName)
 
 	// 0. HMAC over a collision-broken hash. HMAC's security does not rest on
 	// collision resistance, so HMAC-SHA-1 / HMAC-MD5 are not "broken" the way
@@ -721,11 +841,27 @@ func classifyVulnerable(baseName, primitive string, keySize int) Classification 
 	}
 }
 
+// quantumResistantHash lists hash / KDF families (uppercase) that classify
+// as quantum-resistant when no sub-256-bit output size is evident.
+var quantumResistantHash = map[string]bool{
+	"SHA-3": true, "SHA3": true, "BLAKE2": true, "BLAKE2B": true,
+	"BLAKE2S": true, "BLAKE3": true, "ARGON2": true, "SCRYPT": true,
+	"HKDF": true, "PBKDF2": true,
+	"SHA-2": true, "SHA-256": true, "SHA-384": true, "SHA-512": true,
+	"SHA256": true, "SHA384": true, "SHA512": true,
+	"LSH": true, // Korean standard
+	"SM3": true, // Chinese national standard (GB/T 32905-2016), 256-bit output
+	// Russian Streebog (GOST R 34.11-2012), 256/512-bit output —
+	// Grover-class like SHA-2, NOT the Shor-breakable R 34.10 signature.
+	"GOST R 34.11": true, "GOST3411": true, "STREEBOG": true,
+}
+
 // classifySymmetric classifies symmetric/hash algorithms based on key/output size.
 func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Classification {
 	// SEED special handling: 128-bit only cipher (KCMVP approved)
 	// SEED-ECB without MAC is deprecated (insecure mode)
-	if strings.ToUpper(baseName) == "SEED" {
+	upperBase := strings.ToUpper(baseName)
+	if upperBase == "SEED" {
 		if strings.Contains(upperName, "ECB") {
 			return Classification{
 				Risk:           RiskDeprecated,
@@ -742,7 +878,6 @@ func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Cla
 	}
 
 	// LSH variant classification: LSH-256-* variants → quantum-weakened, LSH-512-* → quantum-resistant
-	upperBase := strings.ToUpper(baseName)
 	if strings.HasPrefix(upperBase, "LSH") {
 		size := hashOutputSize(baseName, upperName, keySize)
 		if size >= 512 {
@@ -767,19 +902,6 @@ func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Cla
 		}
 	}
 
-	quantumResistantHash := map[string]bool{
-		"SHA-3": true, "SHA3": true, "BLAKE2": true, "BLAKE2B": true,
-		"BLAKE2S": true, "BLAKE3": true, "ARGON2": true, "SCRYPT": true,
-		"HKDF": true, "PBKDF2": true,
-		"SHA-2": true, "SHA-256": true, "SHA-384": true, "SHA-512": true,
-		"SHA256": true, "SHA384": true, "SHA512": true,
-		"LSH": true, // Korean standard
-		"SM3": true, // Chinese national standard (GB/T 32905-2016), 256-bit output
-		// Russian Streebog (GOST R 34.11-2012), 256/512-bit output —
-		// Grover-class like SHA-2, NOT the Shor-breakable R 34.10 signature.
-		"GOST R 34.11": true, "GOST3411": true, "STREEBOG": true,
-	}
-
 	if isHash {
 		// Hash functions: output size matters (Grover halves effective security)
 		effectiveSize := hashOutputSize(baseName, upperName, keySize)
@@ -800,7 +922,7 @@ func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Cla
 				TargetAlgorithm: "SHA-256",
 			}
 		}
-		if quantumResistantHash[strings.ToUpper(baseName)] {
+		if quantumResistantHash[upperBase] {
 			return Classification{
 				Risk:     RiskResistant,
 				Severity: SeverityInfo,
@@ -973,16 +1095,17 @@ var protocolVersionNames = map[string]string{
 // Korean multi-part names: "SMAUG-T-128" → "SMAUG-T", "HAETAE-2" → "HAETAE",
 // "AIMer-128f" → "AIMer", "NTRU+-576" → "NTRU+", "EC-KCDSA" → "EC-KCDSA", "HAS-160" → "HAS-160"
 func extractBaseName(name string) string {
-	upper := strings.ToUpper(name)
+	return extractBaseNameUpper(name, strings.ToUpper(name))
+}
 
+// extractBaseNameUpper is extractBaseName for callers that already hold
+// strings.ToUpper(name).
+func extractBaseNameUpper(name, upper string) string {
 	// Korean multi-part names that must be matched as complete base names
-	koreanMultiPartNames := []string{
-		"SMAUG-T", "NTRU+", "EC-KCDSA", "HAS-160", "NCC-Sign",
-	}
-	for _, kn := range koreanMultiPartNames {
-		if strings.HasPrefix(upper, strings.ToUpper(kn)) {
+	for i := range koreanKeys {
+		if strings.HasPrefix(upper, koreanKeys[i].upper) {
 			// Preserve original casing from the list
-			return kn
+			return koreanKeys[i].key
 		}
 	}
 
@@ -999,9 +1122,11 @@ func extractBaseName(name string) string {
 	}
 
 	// Handle known multi-part names first (sorted by length desc for longest match)
-	for _, prefix := range pqcSafeFamiliesSorted {
-		if strings.HasPrefix(upper, strings.ToUpper(prefix)) {
-			return prefix
+	if upper != "" {
+		for _, k := range pqcSafeByUpper[upper[0]] {
+			if strings.HasPrefix(upper, k.upper) {
+				return k.key
+			}
 		}
 	}
 
@@ -1019,11 +1144,10 @@ func extractBaseName(name string) string {
 	// so that bare classical names like "X25519" are never re-matched against their
 	// hybrid superset, and must run BEFORE the quantumVulnerableFamilies check.
 	strippedHyphens := strings.ReplaceAll(upper, "-", "")
-	if strippedHyphens != upper {
-		for _, prefix := range pqcSafeFamiliesSorted {
-			strippedKey := strings.ReplaceAll(strings.ToUpper(prefix), "-", "")
-			if strings.HasPrefix(strippedHyphens, strippedKey) {
-				return prefix
+	if strippedHyphens != upper && strippedHyphens != "" {
+		for _, k := range pqcSafeByStripped[strippedHyphens[0]] {
+			if strings.HasPrefix(strippedHyphens, k.stripped) {
+				return k.key
 			}
 		}
 	}
@@ -1040,10 +1164,8 @@ func extractBaseName(name string) string {
 	// a round-3 family ("CRYSTALS-Kyber", "ecdh-nistp256-kyber-512r3-...").
 	// All of this runs before the vulnerable-family prefix scan so a Kyber
 	// hybrid is never reduced to its classical component.
-	for _, alg := range preStandardPQCSorted {
-		if strings.EqualFold(name, alg) {
-			return alg
-		}
+	if alg, ok := preStandardUpper[upper]; ok {
+		return alg
 	}
 	if strings.Contains(upper, "KYBER") {
 		if strings.HasPrefix(strippedHyphens, "X25519KYBER") {
@@ -1060,9 +1182,9 @@ func extractBaseName(name string) string {
 		}
 		return "Kyber"
 	}
-	for _, prefix := range preStandardPQCPrefixes {
-		if strings.HasPrefix(upper, strings.ToUpper(prefix)) {
-			return prefix
+	for i := range preStandardKeys {
+		if strings.HasPrefix(upper, preStandardKeys[i].upper) {
+			return preStandardKeys[i].key
 		}
 	}
 	if strings.Contains(upper, "DILITHIUM") {
@@ -1071,14 +1193,18 @@ func extractBaseName(name string) string {
 	if strings.Contains(upper, "SPHINCS") {
 		return "SPHINCS+"
 	}
-	for _, family := range quantumVulnerableFamiliesSorted {
-		if strings.HasPrefix(upper, strings.ToUpper(family)) {
-			return family
+	if upper != "" {
+		for _, k := range vulnerableByUpper[upper[0]] {
+			if strings.HasPrefix(upper, k.upper) {
+				return k.key
+			}
 		}
 	}
-	for _, candidate := range kpqcEliminatedCandidatesSorted {
-		if strings.EqualFold(name, candidate) || strings.HasPrefix(upper, strings.ToUpper(candidate)+"-") {
-			return candidate
+	for i := range kpqcEliminatedKeys {
+		// Exact name, or the name followed by a "-<parameter>" suffix.
+		ku := kpqcEliminatedKeys[i].upper
+		if strings.HasPrefix(upper, ku) && (len(upper) == len(ku) || upper[len(ku)] == '-') {
+			return kpqcEliminatedKeys[i].key
 		}
 	}
 
@@ -1092,9 +1218,9 @@ func extractBaseName(name string) string {
 	const hmacHyphenPrefix = "HMAC-"
 	switch {
 	case strings.HasPrefix(upper, hmacHyphenPrefix) && len(name) > len(hmacHyphenPrefix):
-		return extractBaseName(name[len(hmacHyphenPrefix):])
+		return extractBaseNameUpper(name[len(hmacHyphenPrefix):], upper[len(hmacHyphenPrefix):])
 	case strings.HasPrefix(upper, "HMAC") && len(name) > len("HMAC"):
-		return extractBaseName(name[len("HMAC"):])
+		return extractBaseNameUpper(name[len("HMAC"):], upper[len("HMAC"):])
 	}
 
 	// Default: take first segment before '-', '_' or '/' (the latter for JCA
@@ -1159,16 +1285,13 @@ func hashOutputSize(baseName, upperName string, keySize int) int {
 	return 0
 }
 
-// symKeySizeRe finds the key size that belongs to the cipher: the number
-// right after the cipher family (optionally past mode tokens, "AES-GCM-256"),
-// or a JWA-style "A128" token. Group 1 is the family form, group 2 the JWA
-// form. Input must be uppercase. Go regexps are leftmost-first, so in
-// "TLS_AES_128_GCM_SHA256" the AES_128 match wins over anything later.
-var symKeySizeRe = regexp.MustCompile(
-	`(?:AES|CAMELLIA|ARIA|SEED|LEA|ASCON|TWOFISH|SERPENT)` +
-		`(?:[-_/ ]?(?:GCM|CBC|CTR|CCM|ECB|CFB|OFB|XTS|KW|WRAP|SIV|EAX|OCB))*` +
-		`[-_/ ]?(128|192|256)` +
-		`|(?:^|[^A-Z0-9])A(128|192|256)`)
+// symKeySizeFamilies are the cipher families whose key size is written next
+// to the family name; symKeySizeModes are the mode tokens that may sit
+// between the family and the size ("AES-GCM-256", "AES_CBC_128").
+var (
+	symKeySizeFamilies = []string{"AES", "CAMELLIA", "ARIA", "SEED", "LEA", "ASCON", "TWOFISH", "SERPENT"}
+	symKeySizeModes    = []string{"GCM", "CBC", "CTR", "CCM", "ECB", "CFB", "OFB", "XTS", "KW", "WRAP", "SIV", "EAX", "OCB"}
+)
 
 // symmetricKeySize infers symmetric cipher key size from the (uppercase)
 // algorithm name.
@@ -1179,6 +1302,15 @@ var symKeySizeRe = regexp.MustCompile(
 // "TLS_AES_128_GCM_SHA256" and "AES-128-CBC-HMAC-SHA256" are all 128-bit
 // ciphers whose MAC/PRF hash happens to be SHA-256. Scanning the whole name
 // for "256" first reported them as quantum-resistant.
+//
+// The scan is the hand-written equivalent of the pattern
+//
+//	(?:AES|CAMELLIA|ARIA|SEED|LEA|ASCON|TWOFISH|SERPENT)
+//	  (?:[-_/ ]?(?:GCM|CBC|...))*[-_/ ]?(128|192|256)
+//	| (?:^|[^A-Z0-9])A(128|192|256)
+//
+// with the leftmost match winning; it runs on every symmetric finding, and
+// the regexp engine cost more than the rest of the classification together.
 func symmetricKeySize(upperName string) int {
 	// ChaCha20 always uses 256-bit keys.
 	if strings.Contains(upperName, "CHACHA20") {
@@ -1189,12 +1321,23 @@ func symmetricKeySize(upperName string) int {
 	if strings.Contains(upperName, "SM4") {
 		return 128
 	}
-	if m := symKeySizeRe.FindStringSubmatchIndex(upperName); m != nil {
-		lo, hi := m[2], m[3]
-		if lo < 0 {
-			lo, hi = m[4], m[5]
+	for i := 0; i < len(upperName); i++ {
+		rest := upperName[i:]
+		for _, family := range symKeySizeFamilies {
+			if strings.HasPrefix(rest, family) {
+				if n := keySizeAfterFamily(rest[len(family):]); n != 0 {
+					return n
+				}
+				break
+			}
 		}
-		return keySizeToken(upperName[lo:hi])
+		// JWA token ("A128GCM", "ECDH-ES+A256KW"): an 'A' that starts a
+		// token, directly followed by the size.
+		if rest[0] == 'A' && (i == 0 || !isUpperAlnum(upperName[i-1])) {
+			if n := leadingKeySize(rest[1:]); n != 0 {
+				return n
+			}
+		}
 	}
 	// Other families ("RC6-256", "THREEFISH-256"): accept a size only as the
 	// token directly after the family name.
@@ -1207,6 +1350,42 @@ func symmetricKeySize(upperName string) int {
 	}
 	return 0
 }
+
+// keySizeAfterFamily reads a key size that follows a cipher family name,
+// skipping any mode tokens in between. rest is the text after the family.
+func keySizeAfterFamily(rest string) int {
+	for {
+		if rest != "" && isKeySizeSep(rest[0]) {
+			rest = rest[1:]
+		}
+		if n := leadingKeySize(rest); n != 0 {
+			return n
+		}
+		matched := false
+		for _, mode := range symKeySizeModes {
+			if strings.HasPrefix(rest, mode) {
+				rest = rest[len(mode):]
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return 0
+		}
+	}
+}
+
+// leadingKeySize returns the key size s starts with, or 0.
+func leadingKeySize(s string) int {
+	if len(s) < 3 {
+		return 0
+	}
+	return keySizeToken(s[:3])
+}
+
+func isKeySizeSep(c byte) bool { return c == '-' || c == '_' || c == '/' || c == ' ' }
+
+func isUpperAlnum(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') }
 
 func keySizeToken(tok string) int {
 	switch tok {
