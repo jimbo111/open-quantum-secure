@@ -1,6 +1,7 @@
 package compliance
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -692,5 +693,52 @@ func TestCNSA2_ApprovedKEMsNotFlagged(t *testing.T) {
 				t.Errorf("%s: approved CNSA 2.0 KEM produced violation(s): %+v", name, v)
 			}
 		})
+	}
+}
+
+// TestCNSA2_DeadlinesIncludePolicyGates: besides NSA's per-category phase
+// table, the reference deadlines must list the CNSSP 15 acquisition gate
+// (2027-01-01), the 2030 phase-out, niche equipment's 2030 start and the
+// NSM-10 2035 end state.
+func TestCNSA2_DeadlinesIncludePolicyGates(t *testing.T) {
+	byDate := map[string][]string{}
+	for _, d := range (cnsa20Framework{}).Deadlines() {
+		byDate[d.Date] = append(byDate[d.Date], d.Description)
+	}
+	contains := func(date, substr string) bool {
+		for _, desc := range byDate[date] {
+			if strings.Contains(desc, substr) {
+				return true
+			}
+		}
+		return false
+	}
+	if !contains("2027-01-01", "CNSSP 15") {
+		t.Errorf("2027-01-01 should list the CNSSP 15 acquisition gate, got %v", byDate["2027-01-01"])
+	}
+	if !contains("2027-01-01", "operating systems") {
+		t.Errorf("2027-01-01 should list operating systems, got %v", byDate["2027-01-01"])
+	}
+	for _, desc := range byDate["2027-01-01"] {
+		if strings.Contains(desc, "niche") || strings.Contains(desc, "custom") {
+			t.Errorf("niche/custom equipment does not start in 2027: %q", desc)
+		}
+	}
+	if !contains("2030-01-01", "niche") {
+		t.Errorf("2030-01-01 should list niche equipment, got %v", byDate["2030-01-01"])
+	}
+	if !contains("2030-12-31", "phase out") {
+		t.Errorf("2030-12-31 should list the CNSSP 15 phase-out, got %v", byDate["2030-12-31"])
+	}
+	if !contains("2033-12-31", "legacy") {
+		t.Errorf("2033-12-31 should list custom/legacy equipment, got %v", byDate["2033-12-31"])
+	}
+	if !contains("2035-12-31", "NSM-10") {
+		t.Errorf("2035-12-31 should list the NSM-10 end state, got %v", byDate["2035-12-31"])
+	}
+	// Violations still only ever carry the 2030 or 2033 exclusive-use dates.
+	if deadlineForHNDL("immediate") != "2030-12-31" || deadlineForHNDL("deferred") != "2033-12-31" {
+		t.Errorf("deadlineForHNDL = %q / %q, want 2030-12-31 / 2033-12-31",
+			deadlineForHNDL("immediate"), deadlineForHNDL("deferred"))
 	}
 }

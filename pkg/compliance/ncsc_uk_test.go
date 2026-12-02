@@ -1,6 +1,7 @@
 package compliance
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -98,14 +99,63 @@ func TestNCSC_RegistrationAndID(t *testing.T) {
 	}
 }
 
-// TestNCSC_RSAGetEarlierDeadline verifies RSA (KEM usage) gets the 2030 deadline.
-func TestNCSC_RSAGetEarlierDeadline(t *testing.T) {
-	f := ncscAlgFinding("RSA-2048", "kem", findings.QRVulnerable)
-	v := ncsc.Evaluate([]findings.UnifiedFinding{f})
-	if len(v) != 1 {
-		t.Fatalf("expected 1 violation, got %d", len(v))
+// TestNCSC_KeyEstablishmentGetsPriorityMilestone verifies quantum-vulnerable
+// key establishment (HNDL exposed) maps to NCSC's 2031 "highest-priority
+// migrations" milestone — not to the 2030 date the framework used to invent.
+func TestNCSC_KeyEstablishmentGetsPriorityMilestone(t *testing.T) {
+	cases := []findings.UnifiedFinding{
+		ncscAlgFinding("RSA-2048", "kem", findings.QRVulnerable),
+		ncscAlgFinding("X25519", "key-agree", findings.QRVulnerable),
+		ncscAlgFinding("ECDH", "", findings.QRVulnerable),
+		{Algorithm: &findings.Algorithm{Name: "RSA"}, QuantumRisk: findings.QRVulnerable, HNDLRisk: "immediate"},
 	}
-	if v[0].Deadline != ncscDeadlineKEX {
-		t.Errorf("deadline = %q, want %q (key exchange deadline)", v[0].Deadline, ncscDeadlineKEX)
+	for _, f := range cases {
+		v := ncsc.Evaluate([]findings.UnifiedFinding{f})
+		if len(v) != 1 {
+			t.Fatalf("%s: expected 1 violation, got %d", f.Algorithm.Name, len(v))
+		}
+		if v[0].Deadline != "2031-12-31" {
+			t.Errorf("%s: deadline = %q, want 2031-12-31", f.Algorithm.Name, v[0].Deadline)
+		}
+	}
+}
+
+// TestNCSC_SignaturesGetFullMigrationDate verifies signature findings get the
+// 2035 completion date. An RSA *signature* used to get the key-exchange date
+// because the decision was made on the "RSA" name prefix.
+func TestNCSC_SignaturesGetFullMigrationDate(t *testing.T) {
+	cases := []findings.UnifiedFinding{
+		ncscAlgFinding("RSA-2048", "signature", findings.QRVulnerable),
+		ncscAlgFinding("ECDSA", "signature", findings.QRVulnerable),
+		ncscAlgFinding("Ed25519", "", findings.QRVulnerable),
+		{Algorithm: &findings.Algorithm{Name: "RSA"}, QuantumRisk: findings.QRVulnerable, HNDLRisk: "deferred"},
+	}
+	for _, f := range cases {
+		v := ncsc.Evaluate([]findings.UnifiedFinding{f})
+		if len(v) != 1 {
+			t.Fatalf("%s: expected 1 violation, got %d", f.Algorithm.Name, len(v))
+		}
+		if v[0].Deadline != "2035-12-31" {
+			t.Errorf("%s: deadline = %q, want 2035-12-31", f.Algorithm.Name, v[0].Deadline)
+		}
+		if !strings.Contains(v[0].Remediation, "ML-DSA") {
+			t.Errorf("%s: signature remediation should mention ML-DSA, got %q", f.Algorithm.Name, v[0].Remediation)
+		}
+	}
+}
+
+// TestNCSC_Milestones verifies the published 2028 / 2031 / 2035 milestones and
+// the current source are what the framework reports.
+func TestNCSC_Milestones(t *testing.T) {
+	var dates []string
+	for _, d := range ncsc.Deadlines() {
+		dates = append(dates, d.Date)
+	}
+	want := []string{"2028-12-31", "2031-12-31", "2035-12-31"}
+	if strings.Join(dates, ",") != strings.Join(want, ",") {
+		t.Errorf("Deadlines() dates = %v, want %v", dates, want)
+	}
+	if !strings.Contains(ncsc.Description(), "2025") {
+		t.Errorf("Description() should cite the March 2025 timelines guidance, got %q", ncsc.Description())
 	}
 }

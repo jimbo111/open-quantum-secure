@@ -2,15 +2,29 @@ package compliance
 
 // ncscUKFramework implements Framework for NCSC UK post-quantum guidance.
 //
-// Source: NCSC UK "Post-Quantum Cryptography: Prepare your systems for the future"
-// (2023, updated 2024) and NCSC Cryptography White Paper.
-// https://www.ncsc.gov.uk/whitepaper/next-steps-preparing-for-post-quantum-cryptography
+// Sources:
+//   - NCSC, "Timelines for migration to post-quantum cryptography"
+//     (March 2025; PDF refreshed August 2026):
+//     https://www.ncsc.gov.uk/guidance/pqc-migration-timelines
+//   - NCSC white paper "Next steps in preparing for post-quantum cryptography":
+//     https://www.ncsc.gov.uk/whitepaper/next-steps-preparing-for-post-quantum-cryptography
+//
+// NCSC milestones (the dates are NCSC's; ncsc.gov.uk was unreachable when this
+// was written, so they were taken from search-result summaries of the page):
+//   - by 2028: complete discovery and build an initial migration plan;
+//   - by 2031: complete the early, highest-priority migrations;
+//   - by 2035: complete migration of all systems, services and products.
+//
+// Mapping findings to milestones is this scanner's reading, not NCSC text:
+// quantum-vulnerable key establishment is harvest-now-decrypt-later exposed
+// and is treated as "highest priority" (2031); signatures and everything else
+// get the 2035 completion date. An organisation's own prioritisation may
+// differ.
 //
 // Key properties vs. CNSA 2.0:
 //   - SLH-DSA IS approved (NCSC does not exclude it like NSA does).
 //   - All NIST PQC parameter sets are acceptable (ML-KEM-512/768/1024, ML-DSA-44/65/87).
-//   - Hybrid PQC+classical is RECOMMENDED but not mandated (differs from BSI/ANSSI).
-//   - Deprecation timeline aligns with NIST: key exchange 2030, full transition 2035.
+//   - Hybrid PQC+classical is an acceptable interim measure, not mandated.
 //   - No restrictions beyond quantum vulnerability and deprecated algorithms.
 
 import (
@@ -20,20 +34,24 @@ import (
 )
 
 const (
-	ncscDeadlineKEX  = "2030-01-01"
-	ncscDeadlineFull = "2035-12-31"
+	ncscDeadlinePlan     = "2028-12-31" // discovery complete, initial migration plan
+	ncscDeadlinePriority = "2031-12-31" // highest-priority migrations complete
+	ncscDeadlineFull     = "2035-12-31" // all systems, services and products migrated
 )
 
 type ncscUKFramework struct{}
 
-func (ncscUKFramework) ID() string          { return "ncsc-uk" }
-func (ncscUKFramework) Name() string        { return "NCSC UK" }
-func (ncscUKFramework) Description() string { return "NCSC UK Post-Quantum Cryptography Guidance (2024)" }
+func (ncscUKFramework) ID() string   { return "ncsc-uk" }
+func (ncscUKFramework) Name() string { return "NCSC UK" }
+func (ncscUKFramework) Description() string {
+	return "NCSC UK — Timelines for migration to post-quantum cryptography (March 2025)"
+}
 
 func (ncscUKFramework) ApprovedAlgos() []ApprovedAlgoRef {
 	return []ApprovedAlgoRef{
-		{"Key Exchange", "ML-KEM-512/768/1024 (hybrid recommended)", "FIPS 203"},
-		{"Digital Signatures", "ML-DSA-44/65/87, SLH-DSA (all)", "FIPS 204, FIPS 205"},
+		{"Key Exchange", "ML-KEM-512/768/1024 (ML-KEM-768 recommended; hybrid acceptable as an interim measure)", "FIPS 203"},
+		{"Digital Signatures", "ML-DSA-44/65/87 (ML-DSA-65 recommended), SLH-DSA (all)", "FIPS 204, FIPS 205"},
+		{"Firmware/Software Signing", "LMS/HSS, XMSS/XMSS^MT", "SP 800-208"},
 		{"Symmetric Encryption", "AES-128/192/256", "FIPS 197"},
 		{"Hashing", "SHA-256/384/512, SHA-3 family", "FIPS 180-4, FIPS 202"},
 	}
@@ -41,8 +59,9 @@ func (ncscUKFramework) ApprovedAlgos() []ApprovedAlgoRef {
 
 func (ncscUKFramework) Deadlines() []DeadlineRef {
 	return []DeadlineRef{
-		{"2030-01-01", "Migrate key exchange to post-quantum algorithms"},
-		{"2035-12-31", "Complete full migration to post-quantum cryptography"},
+		{ncscDeadlinePlan, "Complete cryptographic discovery and build an initial PQC migration plan"},
+		{ncscDeadlinePriority, "Complete the early, highest-priority PQC migrations; refine the plan"},
+		{ncscDeadlineFull, "Complete migration to PQC of all systems, services and products"},
 	}
 }
 
@@ -56,8 +75,8 @@ func (ncscUKFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 		if f.Algorithm == nil {
 			if v := depViolation(f, "ncsc-quantum-vulnerable",
 				"quantum-vulnerable dependency must be replaced; NCSC UK guidance requires PQC migration",
-				ncscDeadlineKEX,
-				"Migrate to an NCSC-recommended PQC algorithm per the NCSC post-quantum cryptography whitepaper"); v != nil {
+				ncscDeadline(f),
+				"Migrate to an NCSC-recommended PQC algorithm per the NCSC PQC migration timelines"); v != nil {
 				violations = append(violations, *v)
 			}
 			continue
@@ -66,16 +85,35 @@ func (ncscUKFramework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 		name := f.Algorithm.Name
 		upper := strings.ToUpper(name)
 
-		// --- Rule: quantum-vulnerable or deprecated ---
-		if quantumVulnerableOrDeprecated(f) {
+		switch {
+		case f.QuantumRisk == findings.QRDeprecated && isPreStandardPQCName(upper):
+			fips := fipsNameForPreStandard(upper)
+			violations = append(violations, Violation{
+				Algorithm:   name,
+				Rule:        "ncsc-pre-standard-pqc",
+				Severity:    "warn",
+				Message:     name + " is a pre-standard PQC algorithm; NCSC recommends the standardised " + fips,
+				Deadline:    ncscDeadline(f),
+				Remediation: "Switch to " + fips + " using a standards-conformant implementation",
+			})
+
+		case f.QuantumRisk == findings.QRDeprecated:
+			violations = append(violations, Violation{
+				Algorithm:   name,
+				Rule:        "ncsc-deprecated",
+				Message:     name + " is deprecated on classical security grounds; replace it now, independent of the PQC migration timeline",
+				Deadline:    todayISO(),
+				Remediation: classicalRemediation(upper),
+			})
+
+		case f.QuantumRisk == findings.QRVulnerable:
 			violations = append(violations, Violation{
 				Algorithm:   name,
 				Rule:        "ncsc-quantum-vulnerable",
 				Message:     name + " is quantum-vulnerable; NCSC UK guidance requires migration to a NIST-standardised PQC algorithm",
-				Deadline:    deadlineForAlgorithmType(upper),
-				Remediation: ncscRemediation(upper),
+				Deadline:    ncscDeadline(f),
+				Remediation: ncscRemediation(f),
 			})
-			continue
 		}
 
 		// All NIST PQC standards (ML-KEM, ML-DSA, SLH-DSA) at all parameter sets
@@ -92,22 +130,25 @@ func init() {
 	Register(ncscUKFramework{})
 }
 
-// deadlineForAlgorithmType returns a NIST-aligned deadline for the given algorithm.
-// Key-exchange algorithms face the earlier 2030 deadline; others get 2035.
-func deadlineForAlgorithmType(upper string) string {
-	if isECDHFamily(upper) || isDHFamily(upper) || isRSAFamily(upper) {
-		return ncscDeadlineKEX
+// ncscDeadline maps a finding to an NCSC milestone: harvest-now-decrypt-later
+// exposed key establishment is a highest-priority migration (2031); everything
+// else falls under full migration (2035). The decision uses the finding's
+// primitive and HNDL risk — not the "RSA" name prefix, which used to give RSA
+// signatures the key-exchange date.
+func ncscDeadline(f *findings.UnifiedFinding) string {
+	if isHNDLExposed(f) {
+		return ncscDeadlinePriority
 	}
 	return ncscDeadlineFull
 }
 
-func ncscRemediation(upper string) string {
-	switch {
-	case isRSAFamily(upper), isECDHFamily(upper), isDHFamily(upper):
-		return "Migrate to ML-KEM (consider hybrid X25519MLKEM768) per NCSC UK post-quantum guidance"
-	case isECDSAFamily(upper), isDSAFamily(upper):
-		return "Migrate to ML-DSA or SLH-DSA per NCSC UK post-quantum guidance"
+func ncscRemediation(f *findings.UnifiedFinding) string {
+	switch findingUse(f) {
+	case useKeyEstablishment:
+		return "Migrate to ML-KEM (ML-KEM-768 recommended; hybrid X25519MLKEM768 is an acceptable interim step) per NCSC UK post-quantum guidance"
+	case useSignature:
+		return "Migrate to ML-DSA (ML-DSA-65 recommended) or SLH-DSA per NCSC UK post-quantum guidance"
 	default:
-		return "Replace with a NIST-standardised PQC algorithm per NCSC UK post-quantum guidance"
+		return "Migrate to ML-KEM for key establishment or ML-DSA / SLH-DSA for signatures per NCSC UK post-quantum guidance"
 	}
 }

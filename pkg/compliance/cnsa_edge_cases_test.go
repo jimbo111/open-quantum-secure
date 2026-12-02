@@ -296,23 +296,39 @@ func TestEvaluate_AllApproved_ReturnsNil(t *testing.T) {
 // the literal values themselves were never wrong.
 // ---------------------------------------------------------------------------
 
+// The row set was widened when the phase table was corrected against the
+// CNSA 2.0 FAQ: operating systems alone start in 2027, niche equipment starts
+// in 2030, custom/legacy equipment has no start date, and the CNSSP 15 and
+// NSM-10 dates are listed. The single-source-of-truth property is unchanged:
+// every row's date is a named constant.
 func TestCNSA2_Deadlines_MatchConstants(t *testing.T) {
 	fw := cnsa20Framework{}
 	got := fw.Deadlines()
-	want := []DeadlineRef{
-		{deadlineBeginTransition, "Begin transition: software/firmware signing, web browsers + servers, cloud services"},
-		{deadlineNetworkingBegin, "Begin transition: traditional networking equipment"},
-		{deadlineOSBegin, "Begin transition: operating systems, niche/custom apps + infrastructure"},
-		{deadlineKeyExchange, "Complete transition: software/firmware signing, traditional networking equipment"},
-		{deadlineFull, "Complete transition: web/cloud, operating systems, niche/custom apps + infrastructure"},
+	wantDates := []string{
+		deadlineBeginTransition,
+		deadlineNetworkingBegin,
+		deadlineOSBegin,
+		deadlineAcquisitionGate,
+		deadlineNicheBegin,
+		deadlineKeyExchange,
+		deadlineFull,
+		deadlineNSSEndState,
 	}
-	if len(got) != len(want) {
-		t.Fatalf("Deadlines() returned %d rows, want %d", len(got), len(want))
+	if len(got) != len(wantDates) {
+		t.Fatalf("Deadlines() returned %d rows, want %d", len(got), len(wantDates))
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("Deadlines()[%d] = %+v, want %+v", i, got[i], want[i])
+	for i := range wantDates {
+		if got[i].Date != wantDates[i] {
+			t.Errorf("Deadlines()[%d].Date = %q, want %q", i, got[i].Date, wantDates[i])
 		}
+		if got[i].Description == "" {
+			t.Errorf("Deadlines()[%d].Description is empty", i)
+		}
+	}
+	if deadlineNicheBegin != "2030-01-01" || deadlineOSBegin != "2027-01-01" ||
+		deadlineAcquisitionGate != "2027-01-01" || deadlineNSSEndState != "2035-12-31" {
+		t.Errorf("unexpected phase constants: niche=%s os=%s gate=%s end=%s",
+			deadlineNicheBegin, deadlineOSBegin, deadlineAcquisitionGate, deadlineNSSEndState)
 	}
 }
 

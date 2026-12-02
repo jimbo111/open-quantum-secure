@@ -1,6 +1,7 @@
 package compliance
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -517,5 +518,108 @@ func TestASD_ApprovedSignatureShapesNotDenied(t *testing.T) {
 	}
 	if !found {
 		t.Error("Falcon-512 must still trip asd-signature-not-approved")
+	}
+}
+
+// TestASD_SingleEndOf2030Deadline: ASD has one end date — traditional
+// asymmetric cryptography, AES-128/192 and SHA-224/256 all cease at the end of
+// 2030. The framework used to give key exchange 2030-01-01 and everything else
+// a 2035 tier that ASD does not have.
+func TestASD_SingleEndOf2030Deadline(t *testing.T) {
+	cases := []findings.UnifiedFinding{
+		asdFinding("RSA-2048", "signature", 2048, findings.QRVulnerable),
+		asdFinding("RSA-2048", "pke", 2048, findings.QRVulnerable),
+		asdFinding("ECDSA", "signature", 0, findings.QRVulnerable),
+		asdFinding("ECDH", "key-agree", 0, findings.QRVulnerable),
+		asdFinding("X25519", "key-agree", 0, findings.QRVulnerable),
+		asdFinding("DH-2048", "key-agree", 0, findings.QRVulnerable),
+		asdFinding("Ed25519", "signature", 0, findings.QRVulnerable),
+		asdFinding("AES-128", "symmetric", 128, findings.QRWeakened),
+		asdFinding("SHA-256", "hash", 0, findings.QRResistant),
+		asdFinding("ML-KEM-768", "kem", 0, findings.QRSafe),
+		asdFinding("ML-DSA-65", "signature", 0, findings.QRSafe),
+		asdFinding("FrodoKEM-976", "kem", 0, findings.QRSafe),
+		asdFinding("Falcon-512", "signature", 0, findings.QRSafe),
+		{RawIdentifier: "openssl", QuantumRisk: findings.QRVulnerable},
+	}
+	for _, f := range cases {
+		label := f.RawIdentifier
+		if f.Algorithm != nil {
+			label = f.Algorithm.Name + "/" + f.Algorithm.Primitive
+		}
+		v := asd.Evaluate([]findings.UnifiedFinding{f})
+		if len(v) == 0 {
+			t.Errorf("%s: expected a violation", label)
+			continue
+		}
+		for _, vv := range v {
+			if vv.Deadline != "2030-12-31" {
+				t.Errorf("%s: rule %s deadline = %q, want 2030-12-31", label, vv.Rule, vv.Deadline)
+			}
+		}
+	}
+	for _, d := range asd.Deadlines() {
+		if d.Date > "2030-12-31" {
+			t.Errorf("ASD has no milestone after end-2030, got %s (%s)", d.Date, d.Description)
+		}
+	}
+}
+
+// TestASD_InterimParameterSetsWarn: ML-KEM-768 and ML-DSA-65 are approved
+// until the end of 2030, so they are warnings; ML-KEM-512 and ML-DSA-44 are
+// not approved at all and stay errors.
+func TestASD_InterimParameterSetsWarn(t *testing.T) {
+	tests := []struct {
+		name, prim, rule, severity string
+	}{
+		{"ML-KEM-768", "kem", "asd-ml-kem-grade", "warn"},
+		{"MLKEM768", "kem", "asd-ml-kem-grade", "warn"},
+		{"ML-KEM-512", "kem", "asd-ml-kem-grade", "error"},
+		{"ML-DSA-65", "signature", "asd-ml-dsa-grade", "warn"},
+		{"ML-DSA-44", "signature", "asd-ml-dsa-grade", "error"},
+		{"X25519MLKEM768", "key-agree", "asd-hybrid-sub-1024", "warn"},
+		{"mlkem768x25519-sha256", "kex", "asd-hybrid-sub-1024", "warn"},
+		{"X25519MLKEM512", "key-agree", "asd-hybrid-sub-1024", "error"},
+	}
+	for _, tt := range tests {
+		v := asd.Evaluate([]findings.UnifiedFinding{asdFinding(tt.name, tt.prim, 0, findings.QRSafe)})
+		if len(v) != 1 {
+			t.Fatalf("%s: expected 1 violation, got %d", tt.name, len(v))
+		}
+		if v[0].Rule != tt.rule || v[0].Severity != tt.severity {
+			t.Errorf("%s: got rule %q severity %q, want %q / %q", tt.name, v[0].Rule, v[0].Severity, tt.rule, tt.severity)
+		}
+		if v[0].Deadline != "2030-12-31" {
+			t.Errorf("%s: deadline = %q, want 2030-12-31", tt.name, v[0].Deadline)
+		}
+	}
+}
+
+// TestASD_PlanningMilestonesAndSource: the reference deadlines list ASD's
+// planning milestones and the description cites the current guidance.
+func TestASD_PlanningMilestonesAndSource(t *testing.T) {
+	var dates []string
+	for _, d := range asd.Deadlines() {
+		dates = append(dates, d.Date)
+	}
+	if got := strings.Join(dates, ","); got != "2026-12-31,2028-12-31,2030-12-31" {
+		t.Errorf("Deadlines() dates = %s, want 2026-12-31,2028-12-31,2030-12-31", got)
+	}
+	if desc := asd.Description(); !strings.Contains(desc, "Planning for post-quantum cryptography") || !strings.Contains(desc, "2025") {
+		t.Errorf("Description() should cite ASD's Sep 2025 planning guidance, got %q", desc)
+	}
+}
+
+// TestASD_ClassicallyDeprecatedRemediation: MD5 is not fixed by ML-KEM.
+func TestASD_ClassicallyDeprecatedRemediation(t *testing.T) {
+	v := asd.Evaluate([]findings.UnifiedFinding{asdFinding("MD5", "hash", 0, findings.QRDeprecated)})
+	if len(v) != 1 {
+		t.Fatalf("expected 1 violation, got %d", len(v))
+	}
+	if strings.Contains(v[0].Remediation, "ML-KEM") || strings.Contains(v[0].Message, "ML-KEM") {
+		t.Errorf("MD5 must not be told to migrate to ML-KEM: %+v", v[0])
+	}
+	if !strings.Contains(v[0].Remediation, "SHA-") {
+		t.Errorf("MD5 remediation should name a SHA-2 replacement, got %q", v[0].Remediation)
 	}
 }
