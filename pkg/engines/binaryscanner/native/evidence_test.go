@@ -116,6 +116,7 @@ func TestScanStrings(t *testing.T) {
 		{"ml-dsa and slh-dsa", "ML-DSA-65\x00SLH-DSA-SHA2-128s", []string{"ML-DSA-65", "SLH-DSA"}, []string{"ML-KEM-768"}, ""},
 		{"boringssl spelling", "MLDSA65 MLKEM1024", []string{"ML-DSA-65", "ML-KEM-1024"}, nil, ""},
 		{"ssh kex", "mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com", []string{"mlkem768x25519", "sntrup761x25519"}, nil, ""},
+		{"ssh nist hybrid kex", "mlkem768nistp256-sha256,mlkem1024nistp384-sha384", []string{"mlkem768nistp256", "mlkem1024nistp384"}, nil, ""},
 		{"prose is not evidence", "the OpenSSL project and ml-kem-768 in lowercase", nil, []string{"ML-KEM-768", "ML-KEM"}, ""},
 	}
 	for _, tc := range tests {

@@ -59,8 +59,11 @@ var pqcStrings = []pqcString{
 	{[]byte("X25519MLKEM768"), "X25519MLKEM768", "kem"},
 	{[]byte("SecP256r1MLKEM768"), "SecP256r1MLKEM768", "kem"},
 	{[]byte("SecP384r1MLKEM1024"), "SecP384r1MLKEM1024", "kem"},
-	// Hybrid OpenSSH key-exchange methods.
+	// Hybrid SSH key-exchange methods (OpenSSH; RFC 10042 per the
+	// research notes, formerly draft-ietf-sshm-mlkem-hybrid-kex).
 	{[]byte("mlkem768x25519-sha256"), "mlkem768x25519", "kem"},
+	{[]byte("mlkem768nistp256-sha256"), "mlkem768nistp256", "kem"},
+	{[]byte("mlkem1024nistp384-sha384"), "mlkem1024nistp384", "kem"},
 	{[]byte("sntrup761x25519-sha512"), "sntrup761x25519", "kem"},
 }
 
