@@ -1,8 +1,20 @@
+# Python crypto rules (hashlib, PyCryptodome, pyca/cryptography, liboqs-python).
+#
+# Arity matters: `$X` matches exactly one argument node, so `f($X)` misses
+# `f()` and `f(a, b)`. Call patterns therefore use `$$$` wherever the argument
+# list is open-ended. `f($A, $$$)` does NOT match the one-argument call `f(a)`
+# (verified against ast-grep 0.38.0), so rules that capture a leading argument
+# list both shapes under `any:`.
+#
+# Keyword arguments are located with a `has: kind: keyword_argument`
+# sub-rule so `key_size=2048` is found wherever it appears in the call.
 rules:
   - id: crypto-python-hashlib-new
     language: python
     rule:
-      pattern: hashlib.new($ALGO)
+      any:
+        - pattern: hashlib.new($ALGO)
+        - pattern: hashlib.new($ALGO, $$$)
     message: "Python hashlib.new: $ALGO"
     severity: warning
     metadata:
@@ -11,7 +23,7 @@ rules:
   - id: crypto-python-hashlib-sha256
     language: python
     rule:
-      pattern: hashlib.sha256($DATA)
+      pattern: hashlib.sha256($$$)
     message: "Python hashlib.sha256 usage"
     severity: warning
     metadata:
@@ -21,7 +33,7 @@ rules:
   - id: crypto-python-hashlib-sha1
     language: python
     rule:
-      pattern: hashlib.sha1($DATA)
+      pattern: hashlib.sha1($$$)
     message: "Python hashlib.sha1 usage"
     severity: warning
     metadata:
@@ -31,17 +43,32 @@ rules:
   - id: crypto-python-hashlib-md5
     language: python
     rule:
-      pattern: hashlib.md5($DATA)
+      pattern: hashlib.md5($$$)
     message: "Python hashlib.md5 usage"
     severity: warning
     metadata:
       algorithm: MD5
       primitive: hash
 
+  # Remaining hashlib constructors; the function name is the algorithm.
+  - id: crypto-python-hashlib-other
+    language: python
+    rule:
+      pattern: hashlib.$ALGO($$$)
+    constraints:
+      ALGO:
+        regex: "^(sha224|sha384|sha512|sha3_224|sha3_256|sha3_384|sha3_512|blake2b|blake2s|shake_128|shake_256)$"
+    message: "Python hashlib.$ALGO usage"
+    severity: info
+    metadata:
+      primitive: hash
+
   - id: crypto-python-pycryptodome-aes
     language: python
     rule:
-      pattern: AES.new($KEY, $MODE)
+      any:
+        - pattern: AES.new($KEY, $MODE)
+        - pattern: AES.new($KEY, $MODE, $$$)
     message: "Python PyCryptodome AES.new: $MODE"
     severity: warning
     metadata:
@@ -51,7 +78,9 @@ rules:
   - id: crypto-python-pycryptodome-rsa-generate
     language: python
     rule:
-      pattern: RSA.generate($BITS)
+      any:
+        - pattern: RSA.generate($BITS)
+        - pattern: RSA.generate($BITS, $$$)
     message: "Python PyCryptodome RSA.generate: $BITS-bit"
     severity: warning
     metadata:
@@ -68,10 +97,25 @@ rules:
       algorithm: AES
       primitive: symmetric
 
+  # rsa.generate_private_key(public_exponent=65537, key_size=2048[, backend])
+  # — keyword, positional, or mixed. $BITS binds from the key_size keyword
+  # when present, else from the second positional argument; the last branch
+  # keeps calls that pass neither in a recognizable way (e.g. **kwargs).
   - id: crypto-python-cryptography-hazmat-rsa
     language: python
     rule:
-      pattern: rsa.generate_private_key($PE, $KS, $BE)
+      pattern: rsa.generate_private_key($$$)
+      any:
+        - has:
+            stopBy: end
+            kind: keyword_argument
+            regex: "^key_size\\s*="
+            has:
+              field: value
+              pattern: $BITS
+        - pattern: rsa.generate_private_key($_PE, $BITS, $$$)
+        - pattern: rsa.generate_private_key($_PE, $BITS)
+        - pattern: rsa.generate_private_key($$$)
     message: "Python cryptography.hazmat RSA key generation"
     severity: warning
     metadata:
@@ -81,17 +125,113 @@ rules:
   - id: crypto-python-cryptography-hazmat-ec
     language: python
     rule:
-      pattern: ec.generate_private_key($CURVE, $BE)
+      any:
+        - pattern: ec.generate_private_key($CURVE)
+        - pattern: ec.generate_private_key($CURVE, $$$)
     message: "Python cryptography.hazmat EC key generation: $CURVE"
     severity: warning
     metadata:
       algorithm: ECDSA
       primitive: signature
 
+  - id: crypto-python-cryptography-hazmat-dsa
+    language: python
+    rule:
+      pattern: dsa.generate_private_key($$$)
+      any:
+        - has:
+            stopBy: end
+            kind: keyword_argument
+            regex: "^key_size\\s*="
+            has:
+              field: value
+              pattern: $BITS
+        - pattern: dsa.generate_private_key($BITS)
+        - pattern: dsa.generate_private_key($BITS, $$$)
+        - pattern: dsa.generate_private_key($$$)
+    message: "Python cryptography.hazmat DSA key generation"
+    severity: warning
+    metadata:
+      algorithm: DSA
+      primitive: signature
+
+  - id: crypto-python-cryptography-hazmat-dh
+    language: python
+    rule:
+      pattern: dh.generate_parameters($$$)
+      any:
+        - has:
+            stopBy: end
+            kind: keyword_argument
+            regex: "^key_size\\s*="
+            has:
+              field: value
+              pattern: $BITS
+        - pattern: dh.generate_parameters($_G, $BITS)
+        - pattern: dh.generate_parameters($_G, $BITS, $$$)
+        - pattern: dh.generate_parameters($$$)
+    message: "Python cryptography.hazmat finite-field DH parameter generation"
+    severity: warning
+    metadata:
+      algorithm: DH
+      primitive: key-agree
+
+  # x25519.X25519PrivateKey.generate(), ed25519.Ed25519PrivateKey.generate(),
+  # and the X448 / Ed448 equivalents. The class name carries the algorithm.
+  - id: crypto-python-cryptography-hazmat-curve25519-generate
+    language: python
+    rule:
+      pattern: $ALGO.generate()
+    constraints:
+      ALGO:
+        regex: "(^|\\.)(X25519|X448|Ed25519|Ed448)PrivateKey$"
+    message: "Python cryptography.hazmat key generation: $ALGO"
+    severity: warning
+    metadata:
+      primitive: key-agree
+
+  # pyca/cryptography ML-KEM / ML-DSA (modules mlkem and mldsa, cryptography
+  # 47+): MLKEM768PrivateKey.generate(), MLDSA65PrivateKey.generate(), ...
+  # Class names taken from the pyca/cryptography source tree.
+  - id: crypto-python-cryptography-pqc-generate
+    language: python
+    rule:
+      pattern: $ALGO.generate()
+    constraints:
+      ALGO:
+        regex: "(^|\\.)(MLKEM(768|1024)|MLDSA(44|65|87))PrivateKey$"
+    message: "Python cryptography.hazmat post-quantum key generation: $ALGO"
+    severity: info
+    metadata:
+      primitive: kem
+
+  # liboqs-python: oqs.KeyEncapsulation("ML-KEM-768"), oqs.Signature("ML-DSA-65")
+  - id: crypto-python-oqs-key-encapsulation
+    language: python
+    rule:
+      any:
+        - pattern: oqs.KeyEncapsulation($ALGO)
+        - pattern: oqs.KeyEncapsulation($ALGO, $$$)
+    message: "Python liboqs KeyEncapsulation: $ALGO"
+    severity: info
+    metadata:
+      primitive: kem
+
+  - id: crypto-python-oqs-signature
+    language: python
+    rule:
+      any:
+        - pattern: oqs.Signature($ALGO)
+        - pattern: oqs.Signature($ALGO, $$$)
+    message: "Python liboqs Signature: $ALGO"
+    severity: info
+    metadata:
+      primitive: signature
+
   - id: crypto-python-ssl-wrap-socket
     language: python
     rule:
-      pattern: ssl.wrap_socket($SOCK)
+      pattern: ssl.wrap_socket($$$)
     message: "Python ssl.wrap_socket usage (deprecated)"
     severity: warning
     metadata:

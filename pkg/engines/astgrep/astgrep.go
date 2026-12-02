@@ -9,7 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -22,14 +24,14 @@ var embeddedRules embed.FS
 
 // rawMatch mirrors a single entry in ast-grep's JSON array output.
 type rawMatch struct {
-	Text     string         `json:"text"`
-	Range    rawRange       `json:"range"`
-	File     string         `json:"file"`
-	Language string         `json:"language"`
-	RuleID   string         `json:"ruleId"`
-	Message  string         `json:"message"`
-	Severity string         `json:"severity"`
-	MetaVars rawMetaVars    `json:"metaVariables"`
+	Text     string      `json:"text"`
+	Range    rawRange    `json:"range"`
+	File     string      `json:"file"`
+	Language string      `json:"language"`
+	RuleID   string      `json:"ruleId"`
+	Message  string      `json:"message"`
+	Severity string      `json:"severity"`
+	MetaVars rawMetaVars `json:"metaVariables"`
 }
 
 type rawRange struct {
@@ -99,11 +101,85 @@ func (e *Engine) Name() string       { return "astgrep" }
 func (e *Engine) Tier() engines.Tier { return engines.Tier1Pattern }
 func (e *Engine) Available() bool    { return e.binaryPath != "" }
 func (e *Engine) Version() string    { return engines.ProbeVersion(e.binaryPath) }
+
+// SupportedLanguages returns the languages that have at least one embedded
+// rule, read from the rules' own `language:` fields. ast-grep itself parses
+// more languages, but advertising one with no rules would let the scanner
+// report a clean result for code nothing looked at.
 func (e *Engine) SupportedLanguages() []string {
-	return []string{
-		"c", "cpp", "java", "python", "go",
-		"javascript", "typescript", "rust", "ruby", "csharp", "kotlin", "php",
+	return embeddedRuleLanguages()
+}
+
+var (
+	ruleLanguagesOnce sync.Once
+	ruleLanguages     []string
+)
+
+// embeddedRuleLanguages returns the sorted, de-duplicated `language:` values
+// of the embedded rule set.
+func embeddedRuleLanguages() []string {
+	ruleLanguagesOnce.Do(func() {
+		set := map[string]bool{}
+		entries, err := fs.ReadDir(embeddedRules, "rules")
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yml") {
+				continue
+			}
+			data, err := embeddedRules.ReadFile("rules/" + entry.Name())
+			if err != nil {
+				continue
+			}
+			var wrapper struct {
+				Rules []struct {
+					Language string `yaml:"language"`
+				} `yaml:"rules"`
+			}
+			if err := yaml.Unmarshal(data, &wrapper); err != nil {
+				continue
+			}
+			for _, r := range wrapper.Rules {
+				if lang := strings.ToLower(strings.TrimSpace(r.Language)); lang != "" {
+					set[lang] = true
+				}
+			}
+		}
+		for lang := range set {
+			ruleLanguages = append(ruleLanguages, lang)
+		}
+		sort.Strings(ruleLanguages)
+	})
+	return append([]string(nil), ruleLanguages...)
+}
+
+// scanArgs builds the ast-grep command line. Exclude patterns are passed as
+// negated --globs so excluded trees are neither parsed nor reported; blank
+// patterns and ones that are already negations are dropped.
+//
+// ast-grep resolves --globs like .gitignore lines relative to its working
+// directory, not to the scan target, so a bare "vendor/**" excludes nothing
+// when the target is an absolute path (verified against ast-grep 0.38.0).
+// Unanchored patterns therefore get a "**/" prefix, which also gives them the
+// any-depth meaning the orchestrator's own exclude filter applies.
+func scanArgs(target, rulesFile string, excludes []string) []string {
+	args := []string{"scan", target, "--json"}
+	if rulesFile != "" {
+		args = append(args, "--rule", rulesFile)
 	}
+	for _, pattern := range excludes {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" || strings.HasPrefix(pattern, "!") {
+			continue
+		}
+		pattern = filepath.ToSlash(pattern)
+		if !strings.HasPrefix(pattern, "**/") && !strings.HasPrefix(pattern, "/") {
+			pattern = "**/" + pattern
+		}
+		args = append(args, "--globs", "!"+pattern)
+	}
+	return args
 }
 
 // Scan runs ast-grep and normalizes its JSON output into UnifiedFindings.
@@ -120,10 +196,7 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		defer tmpCleanup()
 	}
 
-	args := []string{"scan", opts.TargetPath, "--json"}
-	if rulesFile != "" {
-		args = append(args, "--rule", rulesFile)
-	}
+	args := scanArgs(opts.TargetPath, rulesFile, opts.ExcludePatterns)
 
 	out, stderrMsg, err := engines.RunSubprocess(ctx, e.binaryPath, args...)
 	if err != nil {
@@ -339,7 +412,7 @@ func normalize(m rawMatch, meta map[string]ruleMeta) findings.UnifiedFinding {
 	if algName != "" {
 		uf.Algorithm = &findings.Algorithm{
 			Name:      algName,
-			Primitive: extractPrimitive(m.RuleID, meta),
+			Primitive: primitiveFor(m, algName, meta),
 			KeySize:   keySize,
 			Mode:      mode,
 			Curve:     extractCurve(m),

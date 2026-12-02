@@ -1,0 +1,73 @@
+# C# crypto rules (System.Security.Cryptography) — a minimal pack covering
+# asymmetric key creation and the .NET 10 post-quantum types.
+#
+# `X.Create($$$)` matches any arity including zero arguments (verified against
+# ast-grep 0.38.0). Rules that capture a leading argument list the
+# zero-argument shape separately so the capture stays optional.
+rules:
+  - id: crypto-csharp-rsa-create
+    language: csharp
+    rule:
+      any:
+        - pattern: RSA.Create($BITS)
+        - pattern: RSA.Create()
+    message: "C# RSA.Create usage"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: pke
+
+  - id: crypto-csharp-rsa-crypto-service-provider
+    language: csharp
+    rule:
+      any:
+        - pattern: new RSACryptoServiceProvider($BITS)
+        - pattern: new RSACryptoServiceProvider()
+    message: "C# RSACryptoServiceProvider usage"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: pke
+
+  - id: crypto-csharp-ecdsa-create
+    language: csharp
+    rule:
+      pattern: ECDsa.Create($$$)
+    message: "C# ECDsa.Create usage"
+    severity: warning
+    metadata:
+      algorithm: ECDSA
+      primitive: signature
+
+  - id: crypto-csharp-ecdh-create
+    language: csharp
+    rule:
+      pattern: ECDiffieHellman.Create($$$)
+    message: "C# ECDiffieHellman.Create usage"
+    severity: warning
+    metadata:
+      algorithm: ECDH
+      primitive: key-agree
+
+  # .NET 10: MLKem.GenerateKey(MLKemAlgorithm.MLKem768) (FIPS 203) and
+  # MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65) (FIPS 204). The parameter-set
+  # selector is captured; a non-literal selector falls back to the family name.
+  - id: crypto-csharp-mlkem-generate-key
+    language: csharp
+    rule:
+      pattern: MLKem.GenerateKey($ALGO)
+    message: "C# MLKem.GenerateKey: $ALGO"
+    severity: info
+    metadata:
+      algorithm: ML-KEM
+      primitive: kem
+
+  - id: crypto-csharp-mldsa-generate-key
+    language: csharp
+    rule:
+      pattern: MLDsa.GenerateKey($ALGO)
+    message: "C# MLDsa.GenerateKey: $ALGO"
+    severity: info
+    metadata:
+      algorithm: ML-DSA
+      primitive: signature

@@ -1,0 +1,114 @@
+# Rust crypto rules — a minimal pack for the rsa, p256-family and ring crates.
+#
+# Rust paths appear both in expressions (`signature::ECDSA_P256_SHA256_FIXED`)
+# and in `use` declarations; the ring rules match a `$P::$NAME` path whose
+# last segment is one of ring's algorithm constants or key-pair types, so a
+# plain `use ring::signature;` import alone is not reported. The last
+# segment is bound to $NAME (not $ALGO) on purpose: each rule states its
+# algorithm in metadata, so the wrapper never has to guess one from a
+# SCREAMING_CASE constant.
+rules:
+  - id: crypto-rust-rsa-private-key-new
+    language: rust
+    rule:
+      any:
+        - pattern: RsaPrivateKey::new($RNG, $BITS)
+        - pattern: rsa::RsaPrivateKey::new($RNG, $BITS)
+    message: "Rust rsa::RsaPrivateKey::new: $BITS-bit"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: pke
+
+  # RustCrypto elliptic-curve ECDSA modules: p256::ecdsa, p384::ecdsa,
+  # p521::ecdsa, k256::ecdsa (in `use` paths and inline paths alike).
+  - id: crypto-rust-ecdsa-crate
+    language: rust
+    rule:
+      kind: scoped_identifier
+      regex: "^(p256|p384|p521|k256)::ecdsa$"
+    message: "Rust RustCrypto ECDSA module usage"
+    severity: warning
+    metadata:
+      algorithm: ECDSA
+      primitive: signature
+
+  # ring::signature ECDSA_* algorithm constants and EcdsaKeyPair.
+  - id: crypto-rust-ring-signature-ecdsa
+    language: rust
+    rule:
+      pattern: $P::$NAME
+    constraints:
+      P:
+        regex: "^(ring::)?signature$"
+      NAME:
+        regex: "^(ECDSA_[A-Z0-9_]+|EcdsaKeyPair)$"
+    message: "Rust ring::signature ECDSA usage: $NAME"
+    severity: warning
+    metadata:
+      algorithm: ECDSA
+      primitive: signature
+
+  # ring::signature RSA_* algorithm constants and RsaKeyPair.
+  - id: crypto-rust-ring-signature-rsa
+    language: rust
+    rule:
+      pattern: $P::$NAME
+    constraints:
+      P:
+        regex: "^(ring::)?signature$"
+      NAME:
+        regex: "^(RSA_[A-Z0-9_]+|RsaKeyPair)$"
+    message: "Rust ring::signature RSA usage: $NAME"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: signature
+
+  # ring::signature ED25519 and Ed25519KeyPair.
+  - id: crypto-rust-ring-signature-ed25519
+    language: rust
+    rule:
+      pattern: $P::$NAME
+    constraints:
+      P:
+        regex: "^(ring::)?signature$"
+      NAME:
+        regex: "^(ED25519|Ed25519KeyPair)$"
+    message: "Rust ring::signature Ed25519 usage: $NAME"
+    severity: warning
+    metadata:
+      algorithm: Ed25519
+      primitive: signature
+
+  # ring::agreement ECDH_P256 / ECDH_P384.
+  - id: crypto-rust-ring-agreement-ecdh
+    language: rust
+    rule:
+      pattern: $P::$NAME
+    constraints:
+      P:
+        regex: "^(ring::)?agreement$"
+      NAME:
+        regex: "^ECDH_P(256|384)$"
+    message: "Rust ring::agreement ECDH usage: $NAME"
+    severity: warning
+    metadata:
+      algorithm: ECDH
+      primitive: key-agree
+
+  # ring::agreement X25519.
+  - id: crypto-rust-ring-agreement-x25519
+    language: rust
+    rule:
+      pattern: $P::$NAME
+    constraints:
+      P:
+        regex: "^(ring::)?agreement$"
+      NAME:
+        regex: "^X25519$"
+    message: "Rust ring::agreement X25519 usage: $NAME"
+    severity: warning
+    metadata:
+      algorithm: X25519
+      primitive: key-agree

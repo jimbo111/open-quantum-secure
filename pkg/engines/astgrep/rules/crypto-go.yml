@@ -1,8 +1,18 @@
+# Go crypto rules (standard library).
+#
+# A bare `pkg.Func($ARG)` pattern with one argument — or with `$$$` — parses
+# as a Go type conversion (or fails to parse), not a call, and never matches
+# real code. Such patterns are written in the context/selector form, which
+# pins the match to the call_expression (verified against ast-grep 0.38.0).
+# Fixed-arity patterns with two or more arguments parse as calls and stay in
+# the short form.
 rules:
   - id: crypto-go-aes-new-cipher
     language: go
     rule:
-      pattern: aes.NewCipher($KEY)
+      pattern:
+        context: "func _() { aes.NewCipher($KEY) }"
+        selector: call_expression
     message: "Go crypto/aes NewCipher usage"
     severity: warning
     metadata:
@@ -29,11 +39,31 @@ rules:
       algorithm: RSA
       primitive: pke
 
+  - id: crypto-go-rsa-encrypt-pkcs1v15
+    language: go
+    rule:
+      pattern: rsa.EncryptPKCS1v15($RAND, $PUB, $MSG)
+    message: "Go crypto/rsa EncryptPKCS1v15 usage"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: pke
+
   - id: crypto-go-rsa-sign-pkcs1v15
     language: go
     rule:
       pattern: rsa.SignPKCS1v15($RAND, $PRIV, $HASH, $DIGEST)
     message: "Go crypto/rsa SignPKCS1v15 usage"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: signature
+
+  - id: crypto-go-rsa-sign-pss
+    language: go
+    rule:
+      pattern: rsa.SignPSS($RAND, $PRIV, $HASH, $DIGEST, $OPTS)
+    message: "Go crypto/rsa SignPSS usage"
     severity: warning
     metadata:
       algorithm: RSA
@@ -59,10 +89,36 @@ rules:
       algorithm: ECDSA
       primitive: signature
 
+  - id: crypto-go-ecdsa-sign-asn1
+    language: go
+    rule:
+      pattern: ecdsa.SignASN1($RAND, $PRIV, $DIGEST)
+    message: "Go crypto/ecdsa SignASN1 usage"
+    severity: warning
+    metadata:
+      algorithm: ECDSA
+      primitive: signature
+
+  - id: crypto-go-ed25519-generate-key
+    language: go
+    rule:
+      pattern:
+        context: "func _() { ed25519.GenerateKey($RAND) }"
+        selector: call_expression
+    message: "Go crypto/ed25519 GenerateKey usage"
+    severity: warning
+    metadata:
+      algorithm: Ed25519
+      primitive: signature
+
   - id: crypto-go-sha256-new
     language: go
     rule:
-      pattern: sha256.New()
+      any:
+        - pattern: sha256.New()
+        - pattern:
+            context: "func _() { sha256.Sum256($DATA) }"
+            selector: call_expression
     message: "Go crypto/sha256 usage"
     severity: info
     metadata:
@@ -72,17 +128,39 @@ rules:
   - id: crypto-go-sha512-new
     language: go
     rule:
-      pattern: sha512.New()
+      any:
+        - pattern: sha512.New()
+        - pattern:
+            context: "func _() { sha512.Sum512($DATA) }"
+            selector: call_expression
     message: "Go crypto/sha512 usage"
     severity: info
     metadata:
       algorithm: SHA-512
       primitive: hash
 
+  - id: crypto-go-sha1-new
+    language: go
+    rule:
+      any:
+        - pattern: sha1.New()
+        - pattern:
+            context: "func _() { sha1.Sum($DATA) }"
+            selector: call_expression
+    message: "Go crypto/sha1 usage"
+    severity: warning
+    metadata:
+      algorithm: SHA-1
+      primitive: hash
+
   - id: crypto-go-md5-new
     language: go
     rule:
-      pattern: md5.New()
+      any:
+        - pattern: md5.New()
+        - pattern:
+            context: "func _() { md5.Sum($DATA) }"
+            selector: call_expression
     message: "Go crypto/md5 usage"
     severity: warning
     metadata:
@@ -109,12 +187,79 @@ rules:
       algorithm: TLS
       primitive: protocol
 
+  # tls.Config{CurvePreferences: []tls.CurveID{...}} and
+  # cfg.CurvePreferences = []tls.CurveID{...}. Since Go 1.24 a nil
+  # CurvePreferences negotiates X25519MLKEM768 by default; an explicit list
+  # without a hybrid group silently turns post-quantum key exchange off. The
+  # wrapper reads the captured list ($GROUPS): a list containing an ML-KEM
+  # hybrid is reported as that hybrid (quantum-safe), a classical-only list as
+  # its first classical group (quantum-vulnerable). Only literal lists naming
+  # tls.* groups are matched; a variable cannot be judged statically.
+  - id: crypto-go-tls-curve-preferences
+    language: go
+    rule:
+      any:
+        - kind: keyed_element
+          all:
+            - has:
+                field: key
+                regex: "^CurvePreferences$"
+            - has:
+                field: value
+                pattern: $GROUPS
+        - pattern: $CFG.CurvePreferences = $GROUPS
+    constraints:
+      GROUPS:
+        regex: "tls\\.(X25519|X448|Curve|SecP|MLKEM)"
+    message: "Go crypto/tls explicit CurvePreferences: $GROUPS"
+    severity: warning
+    metadata:
+      primitive: key-agree
+
+  # ecdh.P256() / P384() / P521() / X25519(): the curve selector is captured
+  # and mapped by the wrapper (X25519 is reported as X25519, the NIST curves
+  # as ECDH with the curve name).
   - id: crypto-go-ecdh-generate-key
     language: go
     rule:
-      pattern: ecdh.P256().GenerateKey($RAND)
-    message: "Go crypto/ecdh P-256 key generation"
+      pattern: ecdh.$CURVE().GenerateKey($RAND)
+    message: "Go crypto/ecdh key generation: $CURVE"
     severity: warning
     metadata:
       algorithm: ECDH
       primitive: key-agree
+
+  # crypto/mlkem (Go 1.24+), FIPS 203.
+  - id: crypto-go-mlkem-768
+    language: go
+    rule:
+      any:
+        - pattern: mlkem.GenerateKey768()
+        - pattern:
+            context: "func _() { mlkem.NewDecapsulationKey768($SEED) }"
+            selector: call_expression
+        - pattern:
+            context: "func _() { mlkem.NewEncapsulationKey768($KEY) }"
+            selector: call_expression
+    message: "Go crypto/mlkem ML-KEM-768 usage"
+    severity: info
+    metadata:
+      algorithm: ML-KEM-768
+      primitive: kem
+
+  - id: crypto-go-mlkem-1024
+    language: go
+    rule:
+      any:
+        - pattern: mlkem.GenerateKey1024()
+        - pattern:
+            context: "func _() { mlkem.NewDecapsulationKey1024($SEED) }"
+            selector: call_expression
+        - pattern:
+            context: "func _() { mlkem.NewEncapsulationKey1024($KEY) }"
+            selector: call_expression
+    message: "Go crypto/mlkem ML-KEM-1024 usage"
+    severity: info
+    metadata:
+      algorithm: ML-KEM-1024
+      primitive: kem
