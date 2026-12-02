@@ -48,6 +48,18 @@ func classifyAlgorithmString(s string) *ClassifiedAlgorithm {
 
 	up := strings.ToUpper(s)
 
+	// --- Post-quantum algorithms and hybrid groups ---
+	if ca := classifyPQC(s, up); ca != nil {
+		return ca
+	}
+
+	// --- Padding-qualified RSA, DiffieHellman, ECIES, named curves ---
+	// Checked before the transform rule: "SHA256withRSA/PSS" contains a
+	// slash but is a signature name, not ALG/MODE/PADDING.
+	if ca := classifyClassicalAsymmetric(s, up); ca != nil {
+		return ca
+	}
+
 	// --- TLS / SSL protocol identifiers ---
 	if strings.HasPrefix(up, "TLSV") || strings.HasPrefix(up, "SSLV") ||
 		strings.EqualFold(s, "TLS") || strings.EqualFold(s, "SSL") ||
@@ -151,6 +163,8 @@ func classifyTransform(s string) *ClassifiedAlgorithm {
 			primitive = "symmetric"
 		}
 	case up == "RSA":
+		primitive = "pke"
+	case up == "ECIES" || strings.HasPrefix(up, "ECIESWITH") || up == "ELGAMAL":
 		primitive = "pke"
 	case up == "EC" || up == "ECDSA":
 		primitive = "signature"

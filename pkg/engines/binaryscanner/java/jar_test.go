@@ -333,6 +333,7 @@ func TestScanArchive_OversizedEntry(t *testing.T) {
 }
 
 func TestScanArchive_TooManyEntries(t *testing.T) {
+	lowerEntryBudget(t, 2000)
 	entries := make(map[string][]byte)
 	classData := buildClassBytes("SHA-256")
 	// maxTotalEntries+500 entries
@@ -735,6 +736,7 @@ func TestScanArchive_ZipBombInNestedArchive(t *testing.T) {
 // TestScanArchive_TooManyEntriesInNested verifies that the entry limit applies
 // within nested archives as well.
 func TestScanArchive_TooManyEntriesInNested(t *testing.T) {
+	lowerEntryBudget(t, 2000)
 	classData := buildClassBytes("SHA-256")
 	innerEntries := make(map[string][]byte)
 	for i := 0; i < maxTotalEntries+100; i++ {

@@ -84,6 +84,7 @@ var cryptoAPIPackages = []string{
 	"org/bouncycastle/",
 	"com/google/crypto/tink/",
 	"software/amazon/cryptography/",
+	"org/conscrypt/",
 }
 
 // ParseClassFile reads a Java class file from r, parses the constant pool, and
