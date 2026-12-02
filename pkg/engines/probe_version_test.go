@@ -82,3 +82,79 @@ func TestProbeVersion_EmptyOutputIsUnknown(t *testing.T) {
 		t.Errorf("ProbeVersion(empty output) = %q; want \"unknown\"", got)
 	}
 }
+
+func writeScript(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0755); err != nil {
+		t.Fatalf("write fake bin: %v", err)
+	}
+}
+
+// A scan asks each engine for its version several times; the binary must be
+// executed once per process, not once per call.
+func TestProbeVersion_MemoizedPerBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary not portable to Windows")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake")
+	calls := filepath.Join(dir, "calls")
+	writeScript(t, bin, "echo x >> '"+calls+"'\necho 'FakeTool 1.0'\n")
+
+	for i := 0; i < 5; i++ {
+		if got := ProbeVersion(bin); got != "FakeTool 1.0" {
+			t.Fatalf("ProbeVersion = %q", got)
+		}
+	}
+	data, _ := os.ReadFile(calls)
+	if n := len(data) / 2; n != 1 {
+		t.Errorf("binary executed %d times, want 1", n)
+	}
+}
+
+// Replacing the binary (engines install/update) must invalidate the cache.
+func TestProbeVersion_ReprobesReplacedBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary not portable to Windows")
+	}
+	bin := filepath.Join(t.TempDir(), "fake")
+	writeScript(t, bin, "echo 'FakeTool 1.0'\n")
+	if got := ProbeVersion(bin); got != "FakeTool 1.0" {
+		t.Fatalf("first probe = %q", got)
+	}
+	writeScript(t, bin, "echo 'FakeTool 2.0.0-longer'\n") // different size
+	if got := ProbeVersion(bin); got != "FakeTool 2.0.0-longer" {
+		t.Errorf("after replace = %q, want the new version", got)
+	}
+}
+
+// semgrep's --version phones home for an update check unless told not to,
+// which stalls ~25s offline. The probe must disable it.
+func TestProbeVersion_DisablesSemgrepVersionCheck(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary not portable to Windows")
+	}
+	bin := filepath.Join(t.TempDir(), "fake")
+	writeScript(t, bin, "echo \"check=$SEMGREP_ENABLE_VERSION_CHECK metrics=$SEMGREP_SEND_METRICS\"\n")
+	if got, want := ProbeVersion(bin), "check=0 metrics=off"; got != want {
+		t.Errorf("probe env = %q, want %q", got, want)
+	}
+}
+
+// A probe aborted by the caller's context says nothing about the binary and
+// must not poison later probes.
+func TestProbeVersionCombined_CancelledParentNotCached(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary not portable to Windows")
+	}
+	bin := filepath.Join(t.TempDir(), "fake")
+	writeScript(t, bin, "echo 'FakeTool 3.0'\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := ProbeVersionCombined(ctx, bin); got != "unknown" {
+		t.Fatalf("cancelled probe = %q, want unknown", got)
+	}
+	if got := ProbeVersionCombined(context.Background(), bin); got != "FakeTool 3.0" {
+		t.Errorf("probe after cancelled one = %q, want FakeTool 3.0", got)
+	}
+}

@@ -2,9 +2,11 @@ package engines
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -193,14 +195,58 @@ func ProbeVersionCombined(parent context.Context, binaryPath string) string {
 	return probeVersionOutput(parent, binaryPath, true)
 }
 
+// versionCacheKey identifies one binary file. Size and mtime are part of
+// the key so an engine replaced on disk mid-process (engines install or
+// update) is probed again.
+type versionCacheKey struct {
+	path     string
+	combined bool
+	size     int64
+	mtime    int64
+}
+
+// versionCache memoizes --version probes for the life of the process. A scan
+// asks each engine for its version several times (cache validation, cache
+// stamping, metadata); without this, a tool whose --version is slow pays
+// that cost on every call.
+var versionCache sync.Map // versionCacheKey -> string
+
+// probeEnv quiets tool-specific network checks during a version probe.
+// semgrep's --version otherwise contacts semgrep.dev to look for updates,
+// which takes about 25s to give up when the host is unreachable (offline,
+// air-gapped or proxied CI) and so blew through the 15s probe timeout on
+// every call. Unknown variables are ignored by other tools.
+var probeEnv = []string{
+	"SEMGREP_ENABLE_VERSION_CHECK=0",
+	"SEMGREP_SEND_METRICS=off",
+}
+
 func probeVersionOutput(parent context.Context, binaryPath string, combined bool) string {
 	if binaryPath == "" {
 		return "unknown"
 	}
+	key := versionCacheKey{path: binaryPath, combined: combined}
+	if fi, err := os.Stat(binaryPath); err == nil {
+		key.size, key.mtime = fi.Size(), fi.ModTime().UnixNano()
+	}
+	if v, ok := versionCache.Load(key); ok {
+		return v.(string)
+	}
+	v := runVersionProbe(parent, binaryPath, combined)
+	// A probe cut short by the caller's own deadline or cancellation says
+	// nothing about the binary, so only cache results the probe settled.
+	if parent.Err() == nil {
+		versionCache.Store(key, v)
+	}
+	return v
+}
+
+func runVersionProbe(parent context.Context, binaryPath string, combined bool) string {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, binaryPath, "--version")
+	cmd.Env = append(os.Environ(), probeEnv...)
 	var out []byte
 	var err error
 	if combined {
