@@ -56,8 +56,7 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		}
 
 		if d.IsDir() {
-			base := filepath.Base(path)
-			if base == "vendor" || base == "node_modules" || base == ".git" {
+			if path != opts.TargetPath && skipDirs[filepath.Base(path)] {
 				return filepath.SkipDir
 			}
 			return nil
@@ -88,6 +87,15 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		return result, err
 	}
 	return result, nil
+}
+
+// skipDirs are directories never descended into: VCS metadata and
+// dependency / module caches. .tf files are scanned wherever they live, so
+// the Terraform and Terragrunt module caches (third-party modules, like
+// vendor/) must be excluded explicitly.
+var skipDirs = map[string]bool{
+	".git": true, "vendor": true, "node_modules": true,
+	".terraform": true, ".terragrunt-cache": true,
 }
 
 // sniffFile reads the first sniffLen bytes of path and reports whether they

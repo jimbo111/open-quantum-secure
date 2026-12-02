@@ -273,3 +273,17 @@ func TestProtocolTokens_UnderscoreAndUpperForms(t *testing.T) {
 		}
 	}
 }
+
+// .tf files are now scanned wherever they live, which must not extend to
+// the module cache Terraform / Terragrunt download into: those are
+// third-party modules, the same as vendor/ and node_modules/.
+func TestScan_SkipsTerraformModuleCaches(t *testing.T) {
+	fds := scanTree(t, map[string]string{
+		".terraform/modules/kms/kms.tf":    "resource \"aws_kms_key\" \"k\" {\n  key_spec = \"RSA_2048\"\n}\n",
+		".terragrunt-cache/abc/def/kms.tf": "resource \"aws_kms_key\" \"k\" {\n  key_spec = \"RSA_3072\"\n}\n",
+		"infra/kms.tf":                     "resource \"aws_kms_key\" \"k\" {\n  key_spec = \"RSA_4096\"\n}\n",
+	})
+	if len(fds) != 1 || fds[0].Algorithm == nil || fds[0].Algorithm.KeySize != 4096 {
+		t.Fatalf("want only the project's RSA-4096 key, got %v", algNames(fds))
+	}
+}
