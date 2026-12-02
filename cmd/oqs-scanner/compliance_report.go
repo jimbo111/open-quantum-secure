@@ -75,12 +75,15 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 			// Determine project name: flag > git > directory basename.
 			project := projectOvr
 			if project == "" {
-				project = resolveProject(context.Background(), "", absPath)
+				project = resolveProject(cmdContext(cmd), "", absPath)
 			}
 
-			orch := buildOrchestrator()
+			orch, err := buildOrchestrator(absPath)
+			if err != nil {
+				return err
+			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			if timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)

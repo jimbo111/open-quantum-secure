@@ -78,7 +78,7 @@ In headless environments (SSH, CI), use --no-browser for device code flow.`,
 				endpoint = globalCfg.Endpoint
 			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 
 			da := &auth.DeviceAuth{Endpoint: endpoint}
 
@@ -178,7 +178,7 @@ func logoutCmd() *cobra.Command {
 		Use:   "logout",
 		Short: "Clear stored credentials and revoke tokens",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			store := &auth.Store{}
 
 			// Try to revoke on server (best effort).
@@ -205,7 +205,7 @@ func whoamiCmd() *cobra.Command {
 		Use:   "whoami",
 		Short: "Show current identity, organization, and plan",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			store := &auth.Store{}
 
 			cred, err := store.Load()

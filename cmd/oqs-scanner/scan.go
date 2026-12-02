@@ -149,7 +149,7 @@ Example with data lifetime adjustment for healthcare:
 
 			// Cache platform availability and project info once for the entire command.
 			platformAvailable := isPlatformAvailable(cfg)
-			projInfo, _ := gitutil.InferProject(context.Background(), absPath)
+			projInfo, _ := gitutil.InferProject(cmdContext(cmd), absPath)
 
 			// --remote-cache requires --incremental. Auto-enable with a warning.
 			if remoteCache && !incremental {
@@ -203,7 +203,10 @@ Example with data lifetime adjustment for healthcare:
 				return err
 			}
 
-			orch := buildOrchestrator()
+			orch, err := buildOrchestrator(absPath)
+			if err != nil {
+				return err
+			}
 
 			// Reject typos in --engine BEFORE the orchestrator filter
 			// silently reduces the engine set to 0 (which would then
@@ -213,7 +216,7 @@ Example with data lifetime adjustment for healthcare:
 				return err
 			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			if timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)

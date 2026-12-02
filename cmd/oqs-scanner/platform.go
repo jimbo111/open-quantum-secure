@@ -433,7 +433,7 @@ func uploadCmd() *cobra.Command {
 				return fmt.Errorf("--cbom is required")
 			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 
 			// Read CBOM file.
 			cbomData, err := os.ReadFile(cbomPath)
@@ -526,7 +526,7 @@ func historyCmd() *cobra.Command {
 When connected to an OQS platform, history is fetched from the remote API.
 Otherwise, history is read from local storage (~/.oqs/history/).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 
 			projectName := projectOvr
 			if projectName == "" {
@@ -596,7 +596,7 @@ func trendsCmd() *cobra.Command {
 Reads local scan history (~/.oqs/history/) and computes a QRS trend over
 the most recent N scans. Use --json for machine-readable output.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 
 			projectName := projectOvr
 			if projectName == "" {

@@ -51,6 +51,13 @@ func main() {
 	// files (oqs-astgrep-rules-*.yml in TMPDIR) on every run.
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	// Once the first signal has cancelled ctx, restore default signal
+	// handling so a second Ctrl+C terminates immediately instead of being
+	// swallowed while engines wind down.
+	go func() {
+		<-ctx.Done()
+		cancel()
+	}()
 
 	root := rootCmd()
 	root.SetContext(ctx)

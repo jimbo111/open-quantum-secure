@@ -38,8 +38,15 @@ func engineDir() string {
 	return filepath.Join(filepath.Dir(exe), "engines")
 }
 
-func buildOrchestrator() *orchestrator.Orchestrator {
-	dirs := enginesSearchDirs()
+// buildOrchestrator wires every engine, resolving subprocess engine binaries
+// from enginesSearchDirs(scanTarget). scanTarget is the absolute directory
+// about to be scanned ("" when nothing is scanned, e.g. `version`); engine
+// directories inside it are never trusted.
+func buildOrchestrator(scanTarget string) (*orchestrator.Orchestrator, error) {
+	dirs, err := enginesSearchDirs(scanTarget)
+	if err != nil {
+		return nil, err
+	}
 
 	// Tier 1: Pattern/AST engines
 	cs := cipherscope.New(dirs...)
@@ -82,7 +89,7 @@ func buildOrchestrator() *orchestrator.Orchestrator {
 	// Tier 5: Suricata eve.json log ingestion engine (pure Go, always available; Sprint 6).
 	suri := suricatalog.New()
 
-	return orchestrator.New(cs, cscan, ag, sg, cdeps, cdx, sy, cbk, bs, cfgs, kf, tlsp, ct, sshp, zeek, suri)
+	return orchestrator.New(cs, cscan, ag, sg, cdeps, cdx, sy, cbk, bs, cfgs, kf, tlsp, ct, sshp, zeek, suri), nil
 }
 
 // engineVersionsHash computes a stable SHA-256 hex digest over the

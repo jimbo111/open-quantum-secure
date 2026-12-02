@@ -117,7 +117,7 @@ Example:
 				return err
 			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			if timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
@@ -163,9 +163,12 @@ Example:
 			// Cache platform availability and project info once (before context creation
 			// so git calls are not subject to scan timeout).
 			platformAvailable := isPlatformAvailable(cfg)
-			projInfo, _ := gitutil.InferProject(context.Background(), absPath)
+			projInfo, _ := gitutil.InferProject(cmdContext(cmd), absPath)
 
-			orch := buildOrchestrator()
+			orch, err := buildOrchestrator(absPath)
+			if err != nil {
+				return err
+			}
 
 			// Reject typos in --engine BEFORE the orchestrator filter
 			// silently reduces the engine set to 0. See scanCmd for context.
