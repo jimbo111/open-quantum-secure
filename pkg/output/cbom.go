@@ -62,9 +62,12 @@ type cdxComponent struct {
 }
 
 type cdxCryptoProps struct {
-	AssetType           string             `json:"assetType"`
-	AlgorithmProperties *cdxAlgorithmProps `json:"algorithmProperties,omitempty"`
-	ProtocolProperties  *cdxProtocolProps  `json:"protocolProperties,omitempty"`
+	AssetType                       string                         `json:"assetType"`
+	AlgorithmProperties             *cdxAlgorithmProps             `json:"algorithmProperties,omitempty"`
+	CertificateProperties           *cdxCertificateProps           `json:"certificateProperties,omitempty"`
+	RelatedCryptoMaterialProperties *cdxRelatedCryptoMaterialProps `json:"relatedCryptoMaterialProperties,omitempty"`
+	ProtocolProperties              *cdxProtocolProps              `json:"protocolProperties,omitempty"`
+	OID                             string                         `json:"oid,omitempty"`
 }
 
 type cdxAlgorithmProps struct {
@@ -74,15 +77,41 @@ type cdxAlgorithmProps struct {
 	Mode                   string   `json:"mode,omitempty"`
 	ExecutionEnvironment   string   `json:"executionEnvironment,omitempty"`
 	CryptoFunctions        []string `json:"cryptoFunctions,omitempty"`
-	// algorithmFamily is intentionally NOT a field here. CycloneDX 1.7's
-	// algorithmProperties uses additionalProperties:false; any non-standard
-	// field would be rejected by strict validators (Dependency-Track,
-	// cyclonedx-cli). The family lives in component.properties[] as
+	// Pointers so that 0 (quantum-vulnerable) is emitted rather than omitted.
+	ClassicalSecurityLevel   *int `json:"classicalSecurityLevel,omitempty"`
+	NistQuantumSecurityLevel *int `json:"nistQuantumSecurityLevel,omitempty"`
+	// algorithmFamily: CycloneDX 1.7 reportedly adds algorithmFamily and
+	// ellipticCurve (backed by the Cryptography Registry) to
+	// algorithmProperties, which uses additionalProperties:false. That could
+	// not be confirmed against bom-1.7.schema.json (unreachable from the
+	// build sandbox), so the family stays in component.properties[] as
 	// `oqs:algorithmFamily` — see buildAlgorithmComponent.
+	// TODO: emit algorithmFamily/ellipticCurve once the schema is vendored.
 }
 
 type cdxProtocolProps struct {
-	Type string `json:"type,omitempty"`
+	Type         string           `json:"type,omitempty"`
+	Version      string           `json:"version,omitempty"`
+	CipherSuites []cdxCipherSuite `json:"cipherSuites,omitempty"`
+}
+
+type cdxCipherSuite struct {
+	Name        string   `json:"name,omitempty"`
+	Algorithms  []string `json:"algorithms,omitempty"`
+	Identifiers []string `json:"identifiers,omitempty"`
+}
+
+type cdxCertificateProps struct {
+	CertificateFormat     string `json:"certificateFormat,omitempty"`
+	NotValidAfter         string `json:"notValidAfter,omitempty"`
+	SignatureAlgorithmRef string `json:"signatureAlgorithmRef,omitempty"`
+	SubjectPublicKeyRef   string `json:"subjectPublicKeyRef,omitempty"`
+}
+
+type cdxRelatedCryptoMaterialProps struct {
+	Type         string `json:"type"`
+	AlgorithmRef string `json:"algorithmRef,omitempty"`
+	Size         int    `json:"size,omitempty"`
 }
 
 type cdxEvidence struct {
@@ -325,6 +354,7 @@ func buildCBOMGraph(result ScanResult, impactResult *impact.Result, rootRef stri
 			algRefsByFile[file] = append(algRefsByFile[file], comp.BOMRef)
 		}
 	}
+	components = append(components, buildEndpointAssets(result.Findings)...)
 
 	var libRefs []string
 	var libDeps []cdxDependency
@@ -448,26 +478,42 @@ func normalizeOccurrences(occ []cdxOccurrence) []cdxOccurrence {
 // zone is optional; when non-nil, oqs:impact:* properties are added to the component.
 func buildAlgorithmComponent(f findings.UnifiedFinding, occurrences []cdxOccurrence, sources []string, zone *impact.ImpactZone) cdxComponent {
 	alg := f.Algorithm
-	bomRef := generateBOMRef("crypto-asset", alg.Name, strconv.Itoa(alg.KeySize), alg.Mode, alg.Curve)
+	bomRef := algorithmBOMRef(alg)
 
-	algProps := &cdxAlgorithmProps{
-		Primitive: cdxAlgorithmPrimitive(alg),
-	}
-	// The algorithm runs in ordinary process memory only for source and
-	// binary findings. For a remote endpoint or observed traffic the
-	// execution environment is unknown, and the field is optional.
-	if !isNetworkFinding(f) {
-		algProps.ExecutionEnvironment = "software-plain-ram"
-	}
-
-	if alg.KeySize > 0 {
-		algProps.ParameterSetIdentifier = fmt.Sprintf("%d", alg.KeySize)
-	}
-	if alg.Mode != "" {
-		algProps.Mode = mapToCDXMode(alg.Mode)
-	}
-	if alg.Curve != "" {
-		algProps.Curve = alg.Curve
+	cryptoProps := &cdxCryptoProps{AssetType: "algorithm"}
+	if strings.EqualFold(alg.Primitive, "protocol") {
+		// Protocol findings (TLSv1.0 in a config, a TLS library in a
+		// binary) are protocol assets, not algorithms.
+		cryptoProps.AssetType = "protocol"
+		cryptoProps.ProtocolProperties = &cdxProtocolProps{
+			Type:    protocolType(alg.Name),
+			Version: protocolVersion(alg.Name),
+		}
+	} else {
+		algProps := &cdxAlgorithmProps{
+			Primitive: cdxAlgorithmPrimitive(alg),
+		}
+		// The algorithm runs in ordinary process memory only for source and
+		// binary findings. For a remote endpoint or observed traffic the
+		// execution environment is unknown, and the field is optional.
+		if !isNetworkFinding(f) {
+			algProps.ExecutionEnvironment = "software-plain-ram"
+		}
+		if ps := pqcParameterSet(alg.Name); ps != "" {
+			algProps.ParameterSetIdentifier = ps
+		} else if alg.KeySize > 0 {
+			algProps.ParameterSetIdentifier = fmt.Sprintf("%d", alg.KeySize)
+		}
+		if alg.Mode != "" {
+			algProps.Mode = mapToCDXMode(alg.Mode)
+		}
+		if alg.Curve != "" {
+			algProps.Curve = alg.Curve
+		}
+		algProps.CryptoFunctions = cryptoFunctionsFor(algProps.Primitive)
+		algProps.NistQuantumSecurityLevel, algProps.ClassicalSecurityLevel = securityLevels(alg)
+		cryptoProps.AlgorithmProperties = algProps
+		cryptoProps.OID = algorithmOID(alg)
 	}
 
 	// Build OQS custom properties.
@@ -532,13 +578,10 @@ func buildAlgorithmComponent(f findings.UnifiedFinding, occurrences []cdxOccurre
 	}
 
 	return cdxComponent{
-		Type:   "cryptographic-asset",
-		BOMRef: bomRef,
-		Name:   buildComponentName(alg),
-		CryptoProperties: &cdxCryptoProps{
-			AssetType:           "algorithm",
-			AlgorithmProperties: algProps,
-		},
+		Type:             "cryptographic-asset",
+		BOMRef:           bomRef,
+		Name:             buildComponentName(alg),
+		CryptoProperties: cryptoProps,
 		Evidence: &cdxEvidence{
 			Occurrences: occurrences,
 		},
