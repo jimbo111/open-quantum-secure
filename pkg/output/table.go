@@ -58,7 +58,7 @@ func WriteTable(w io.Writer, result ScanResult) error {
 	fmt.Fprintf(w, "\nOQS Scanner v%s — %s\n", result.Version, result.Target)
 	fmt.Fprintf(w, "Engines: %s\n", strings.Join(result.Engines, ", "))
 	fmt.Fprintf(w, "%s\n", strings.Repeat("─", 80))
-	fmt.Fprintf(w, "%s\n", colorize("90", "Legend: [QV]=Vulnerable [QW]=Weakened [QS]=Safe [QR]=Resistant [DEP]=Deprecated [HNDL:IMM/DEF]=Harvest-Now-Decrypt-Later [PQC]=PQC-negotiated [EFFORT:S/M/C]=Migration effort (Simple/Moderate/Complex)"))
+	fmt.Fprintf(w, "%s\n", colorize("90", "Legend: [QV]=Vulnerable [QW]=Weakened [QS]=Safe [QR]=Resistant [DEP]=Deprecated [HNDL:IMM/DEF]=Harvest-Now-Decrypt-Later [PQC]=PQC-negotiated [NET]=Network endpoint/log [BIN]=Binary artifact [CFG]=Config file [EFFORT:S/M/C]=Migration effort (Simple/Moderate/Complex)"))
 	fmt.Fprintln(w)
 
 	// Column widths
@@ -156,12 +156,17 @@ func WriteTable(w io.Writer, result ScanResult) error {
 			details += pqcBadge
 		}
 
-		// Binary artifact badge
-		if f.Location.ArtifactType != "" {
+		// Artifact badge: live endpoints and network logs are [NET], files
+		// pulled from binaries and archives are [BIN].
+		if at := f.Location.ArtifactType; at != "" {
 			if details != "" {
 				details += " "
 			}
-			details += "[BIN]"
+			if isNetworkArtifact(at) {
+				details += "[NET]"
+			} else {
+				details += "[BIN]"
+			}
 		}
 
 		// Config scanner badge
@@ -328,4 +333,15 @@ func shortenPath(path string, maxLen int) string {
 		short = filepath.Base(path)
 	}
 	return truncate(short, maxLen)
+}
+
+// isNetworkArtifact reports whether a Location.ArtifactType names a network
+// source (a probed TLS/SSH endpoint, a CT log entry, a captured handshake)
+// rather than a binary or archive on disk.
+func isNetworkArtifact(artifactType string) bool {
+	switch artifactType {
+	case "tls-endpoint", "ssh-endpoint", "ct-log", "tls-handshake":
+		return true
+	}
+	return strings.HasSuffix(artifactType, "-endpoint")
 }
