@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
 
 // ── sigAlgoName exhaustive table ──────────────────────────────────────────────
@@ -212,92 +214,129 @@ func TestX509ToRecord_RSA_3072(t *testing.T) {
 	}
 }
 
-// ── certRecordToFinding: algorithm selection logic ────────────────────────────
+// ── certRecordToFindings: signature and subject key are separate findings ────
 
-func TestCertRecordToFinding_SigAlgorithmPreferred(t *testing.T) {
+// findingOfKind returns the finding whose location carries "#<kind>:", failing
+// the test when it is absent.
+func findingOfKind(t *testing.T, ff []findings.UnifiedFinding, kind string) findings.UnifiedFinding {
+	t.Helper()
+	for _, f := range ff {
+		if strings.Contains(f.Location.File, "#"+kind+":") {
+			return f
+		}
+	}
+	t.Fatalf("no %q finding among %d findings", kind, len(ff))
+	return findings.UnifiedFinding{}
+}
+
+func TestCertRecordToFindings_SigAndKeyReportedSeparately(t *testing.T) {
 	rec := certRecord{
 		Serial:          "AABB",
 		SigAlgorithm:    "ECDSA",
 		PubKeyAlgorithm: "RSA",
-		PubKeySize:      256,
+		PubKeySize:      2048,
 	}
-	f := certRecordToFinding("host.com", rec)
-	if f.Algorithm.Name != "ECDSA" {
-		t.Errorf("SigAlgorithm should be preferred: got %q, want ECDSA", f.Algorithm.Name)
+	ff := certRecordToFindings("host.com", rec)
+	if len(ff) != 2 {
+		t.Fatalf("got %d findings, want 2 (signature + subject key)", len(ff))
+	}
+	if sig := findingOfKind(t, ff, "cert-sig"); sig.Algorithm.Name != "ECDSA" || sig.Algorithm.KeySize != 0 {
+		t.Errorf("signature finding = %q/%d, want ECDSA with no key size", sig.Algorithm.Name, sig.Algorithm.KeySize)
+	}
+	if key := findingOfKind(t, ff, "cert"); key.Algorithm.Name != "RSA" || key.Algorithm.KeySize != 2048 {
+		t.Errorf("key finding = %q/%d, want RSA/2048", key.Algorithm.Name, key.Algorithm.KeySize)
 	}
 }
 
-func TestCertRecordToFinding_FallsBackToPubKeyAlgo(t *testing.T) {
+func TestCertRecordToFindings_KeyOnlyWhenSigAlgorithmEmpty(t *testing.T) {
 	rec := certRecord{
 		Serial:          "CCDD",
 		SigAlgorithm:    "", // empty
 		PubKeyAlgorithm: "Ed25519",
 		PubKeySize:      256,
 	}
-	f := certRecordToFinding("host.com", rec)
-	if f.Algorithm.Name != "Ed25519" {
-		t.Errorf("PubKeyAlgorithm fallback: got %q, want Ed25519", f.Algorithm.Name)
+	ff := certRecordToFindings("host.com", rec)
+	if len(ff) != 1 || ff[0].Algorithm.Name != "Ed25519" {
+		t.Fatalf("got %+v, want a single Ed25519 key finding", ff)
 	}
 }
 
-func TestCertRecordToFinding_BothEmpty_EmptyName(t *testing.T) {
-	// When both SigAlgorithm and PubKeyAlgorithm are empty the engine passes ""
-	// to ClassifyAlgorithm; it does not synthesize a placeholder string.
-	rec := certRecord{Serial: "EE00"}
-	f := certRecordToFinding("host.com", rec)
-	// Just verify no panic; exact name is whatever ClassifyAlgorithm returns for "".
-	_ = f.Algorithm.Name
-}
-
-func TestCertRecordToFinding_AlgorithmPrimitive(t *testing.T) {
-	rec := certRecord{Serial: "FF11", SigAlgorithm: "ECDSA", PubKeySize: 256}
-	f := certRecordToFinding("host.com", rec)
-	if f.Algorithm.Primitive != "signature" {
-		t.Errorf("Primitive = %q, want signature", f.Algorithm.Primitive)
+func TestCertRecordToFindings_BothEmpty_NoFinding(t *testing.T) {
+	// With neither algorithm known there is nothing to inventory; a finding
+	// with an empty or placeholder name would only be noise.
+	for _, rec := range []certRecord{
+		{Serial: "EE00"},
+		{Serial: "EE01", SigAlgorithm: "0", PubKeyAlgorithm: "unknown"},
+	} {
+		if ff := certRecordToFindings("host.com", rec); len(ff) != 0 {
+			t.Errorf("record %+v produced %d findings, want 0", rec, len(ff))
+		}
 	}
 }
 
-func TestCertRecordToFinding_PartialInventoryFalse(t *testing.T) {
-	rec := certRecord{Serial: "1234", SigAlgorithm: "RSA", PubKeySize: 2048}
-	f := certRecordToFinding("resolved.com", rec)
-	if f.PartialInventory {
-		t.Error("CT-derived finding must have PartialInventory=false (CT resolves what ECH hid)")
+func TestCertRecordToFindings_AlgorithmPrimitive(t *testing.T) {
+	rec := certRecord{Serial: "FF11", SigAlgorithm: "ECDSA", PubKeyAlgorithm: "ECDSA", PubKeySize: 256}
+	for _, f := range certRecordToFindings("host.com", rec) {
+		if f.Algorithm.Primitive != "signature" {
+			t.Errorf("%s: Primitive = %q, want signature", f.Location.File, f.Algorithm.Primitive)
+		}
 	}
 }
 
-func TestCertRecordToFinding_LocationPrefix(t *testing.T) {
-	rec := certRecord{Serial: "5678", SigAlgorithm: "RSA"}
-	f := certRecordToFinding("host.example.com", rec)
-	// File must start with "(ct-lookup)/host.example.com#cert" and include serial.
-	if !strings.HasPrefix(f.Location.File, "(ct-lookup)/host.example.com#cert") {
-		t.Errorf("Location.File = %q, want prefix %q", f.Location.File, "(ct-lookup)/host.example.com#cert")
-	}
-	if !strings.Contains(f.Location.File, "5678") {
-		t.Errorf("Location.File = %q, expected serial %q to appear", f.Location.File, "5678")
-	}
-	if f.Location.ArtifactType != "ct-log" {
-		t.Errorf("ArtifactType = %q, want ct-log", f.Location.ArtifactType)
+func TestCertRecordToFindings_PartialInventoryFalse(t *testing.T) {
+	rec := certRecord{Serial: "1234", SigAlgorithm: "RSA", PubKeyAlgorithm: "RSA", PubKeySize: 2048}
+	for _, f := range certRecordToFindings("resolved.com", rec) {
+		if f.PartialInventory {
+			t.Error("CT-derived finding must have PartialInventory=false (CT resolves what ECH hid)")
+		}
 	}
 }
 
-func TestCertRecordToFinding_CurvePreserved(t *testing.T) {
+func TestCertRecordToFindings_LocationPrefix(t *testing.T) {
+	rec := certRecord{Serial: "5678", SigAlgorithm: "RSA", PubKeyAlgorithm: "RSA"}
+	ff := certRecordToFindings("host.example.com", rec)
+	want := map[string]bool{
+		"(ct-lookup)/host.example.com#cert-sig:5678": false,
+		"(ct-lookup)/host.example.com#cert:5678":     false,
+	}
+	for _, f := range ff {
+		if _, ok := want[f.Location.File]; !ok {
+			t.Errorf("unexpected Location.File %q", f.Location.File)
+		}
+		want[f.Location.File] = true
+		if f.Location.ArtifactType != "ct-log" {
+			t.Errorf("ArtifactType = %q, want ct-log", f.Location.ArtifactType)
+		}
+	}
+	for file, seen := range want {
+		if !seen {
+			t.Errorf("missing finding at %q", file)
+		}
+	}
+}
+
+func TestCertRecordToFindings_CurveOnKeyFindingOnly(t *testing.T) {
 	rec := certRecord{
-		Serial:        "9ABC",
-		SigAlgorithm:  "ECDSA",
-		PubKeySize:    384,
-		PubKeyCurve:   "P-384",
+		Serial:          "9ABC",
+		SigAlgorithm:    "RSA",
+		PubKeyAlgorithm: "ECDSA",
+		PubKeySize:      384,
+		PubKeyCurve:     "P-384",
 	}
-	f := certRecordToFinding("ec.host.com", rec)
-	if f.Algorithm.Curve != "P-384" {
-		t.Errorf("Curve = %q, want P-384", f.Algorithm.Curve)
+	ff := certRecordToFindings("ec.host.com", rec)
+	if key := findingOfKind(t, ff, "cert"); key.Algorithm.Curve != "P-384" || key.Algorithm.KeySize != 384 {
+		t.Errorf("key finding curve/size = %q/%d, want P-384/384", key.Algorithm.Curve, key.Algorithm.KeySize)
+	}
+	if sig := findingOfKind(t, ff, "cert-sig"); sig.Algorithm.Curve != "" || sig.Algorithm.KeySize != 0 {
+		t.Errorf("signature finding must not carry the subject key's curve/size, got %q/%d",
+			sig.Algorithm.Curve, sig.Algorithm.KeySize)
 	}
 }
 
-func TestCertRecordToFinding_KeySizePreserved(t *testing.T) {
-	rec := certRecord{Serial: "DEF0", SigAlgorithm: "RSA", PubKeySize: 4096}
-	f := certRecordToFinding("rsa.host.com", rec)
-	if f.Algorithm.KeySize != 4096 {
-		t.Errorf("KeySize = %d, want 4096", f.Algorithm.KeySize)
+func TestCertRecordToFindings_KeySizePreserved(t *testing.T) {
+	rec := certRecord{Serial: "DEF0", SigAlgorithm: "RSA", PubKeyAlgorithm: "RSA", PubKeySize: 4096}
+	if key := findingOfKind(t, certRecordToFindings("rsa.host.com", rec), "cert"); key.Algorithm.KeySize != 4096 {
+		t.Errorf("KeySize = %d, want 4096", key.Algorithm.KeySize)
 	}
 }
 
@@ -330,14 +369,14 @@ func TestParseTime_EdgeCases(t *testing.T) {
 		input    string
 		wantZero bool
 	}{
-		{"", true},                              // empty → zero time
-		{"garbage", true},                       // unparseable → zero time
-		{"9999-12-31T23:59:59", false},          // far future → parses OK
-		{"1970-01-01T00:00:00", false},          // epoch → parses OK
-		{"2024-01-15T12:00:00.999", false},      // milliseconds
-		{"2024-01-15 12:00:00", false},          // space separator
-		{"2024-01-15", false},                   // date only
-		{"2024-13-40T25:99:99", true},           // invalid date → zero
+		{"", true},                         // empty → zero time
+		{"garbage", true},                  // unparseable → zero time
+		{"9999-12-31T23:59:59", false},     // far future → parses OK
+		{"1970-01-01T00:00:00", false},     // epoch → parses OK
+		{"2024-01-15T12:00:00.999", false}, // milliseconds
+		{"2024-01-15 12:00:00", false},     // space separator
+		{"2024-01-15", false},              // date only
+		{"2024-13-40T25:99:99", true},      // invalid date → zero
 	}
 	for _, tc := range cases {
 		t.Run(tc.input, func(t *testing.T) {
@@ -409,30 +448,37 @@ func TestParseCrtShJSON_NameValueWithNewlines(t *testing.T) {
 	}
 }
 
-// ── certRecordToFinding: RawIdentifier format ─────────────────────────────────
+// ── certRecordToFindings: RawIdentifier format ────────────────────────────────
 
-func TestCertRecordToFinding_RawIdentifierFormat(t *testing.T) {
-	rec := certRecord{Serial: "ABCDEF01", SigAlgorithm: "RSA", PubKeySize: 2048}
-	f := certRecordToFinding("id-test.com", rec)
-	expected := "ct-cert:id-test.com|RSA|ABCDEF01"
-	if f.RawIdentifier != expected {
-		t.Errorf("RawIdentifier = %q, want %q", f.RawIdentifier, expected)
+func TestCertRecordToFindings_RawIdentifierFormat(t *testing.T) {
+	rec := certRecord{Serial: "ABCDEF01", SigAlgorithm: "RSA", PubKeyAlgorithm: "ECDSA", PubKeySize: 256}
+	ff := certRecordToFindings("id-test.com", rec)
+	if got, want := findingOfKind(t, ff, "cert-sig").RawIdentifier, "ct-cert-sig:id-test.com|RSA|ABCDEF01"; got != want {
+		t.Errorf("signature RawIdentifier = %q, want %q", got, want)
+	}
+	if got, want := findingOfKind(t, ff, "cert").RawIdentifier, "ct-cert:id-test.com|ECDSA|ABCDEF01"; got != want {
+		t.Errorf("key RawIdentifier = %q, want %q", got, want)
 	}
 }
 
-func TestCertRecordToFinding_Ed25519(t *testing.T) {
+func TestCertRecordToFindings_Ed25519(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("gen ed25519: %v", err)
 	}
 	cert := makeSelfSigned(t, pub, priv)
 	rec := x509ToRecord(cert)
-	f := certRecordToFinding("ed25519.host.com", rec)
-	if f.Algorithm.Name != "Ed25519" {
-		t.Errorf("Ed25519: Algorithm.Name = %q, want Ed25519", f.Algorithm.Name)
+	ff := certRecordToFindings("ed25519.host.com", rec)
+	if len(ff) != 2 {
+		t.Fatalf("got %d findings, want 2", len(ff))
 	}
-	if f.Algorithm.Primitive != "signature" {
-		t.Errorf("Ed25519: Primitive = %q, want signature", f.Algorithm.Primitive)
+	for _, f := range ff {
+		if f.Algorithm.Name != "Ed25519" {
+			t.Errorf("Ed25519: Algorithm.Name = %q, want Ed25519", f.Algorithm.Name)
+		}
+		if f.Algorithm.Primitive != "signature" {
+			t.Errorf("Ed25519: Primitive = %q, want signature", f.Algorithm.Primitive)
+		}
 	}
 }
 

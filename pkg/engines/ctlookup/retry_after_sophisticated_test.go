@@ -74,10 +74,10 @@ func TestRetryAfterDuration_AboveMaxRetryAfter(t *testing.T) {
 	t.Parallel()
 
 	cases := []float64{
-		3601,        // 1 hour + 1 second
-		7200,        // 2 hours
-		86400,       // 24 hours
-		1_000_000,   // ~11.5 days
+		3601,      // 1 hour + 1 second
+		7200,      // 2 hours
+		86400,     // 24 hours
+		1_000_000, // ~11.5 days
 	}
 	for _, secs := range cases {
 		secs := secs
@@ -101,10 +101,10 @@ func TestRetryAfterDuration_ExtremeValues(t *testing.T) {
 	t.Parallel()
 
 	extremes := []string{
-		"1e18",           // 1e18 seconds — well past maxRetryAfter
-		"9999999999999",  // ~317K years
+		"1e18",                             // 1e18 seconds — well past maxRetryAfter
+		"9999999999999",                    // ~317K years
 		fmt.Sprintf("%g", math.MaxFloat64), // maximum float64
-		"3.4028234663852886e+38", // float32 max as float string
+		"3.4028234663852886e+38",           // float32 max as float string
 	}
 	for _, s := range extremes {
 		s := s
@@ -183,20 +183,16 @@ func TestRetryAfterDuration_NonNumeric(t *testing.T) {
 	}
 }
 
-// TestRetryAfterDuration_SscanfLeadingNumeric verifies that fmt.Sscanf with %f
-// parses a leading float and ignores trailing non-numeric characters. So "1h"
-// parses as 1.0 → yields 1s (NOT the 2s default). This test documents the
-// production behaviour (not a bug — the RFC says Retry-After is seconds or
-// HTTP-date; "1h" is neither but Sscanf partial-parses it).
-func TestRetryAfterDuration_SscanfLeadingNumeric(t *testing.T) {
+// TestRetryAfterDuration_TrailingGarbageIsInvalid verifies that a value that
+// is neither delay-seconds nor an HTTP-date falls back to the default. The
+// old Sscanf-based parser read the leading "1" of "1h" and waited one second,
+// which treated a malformed header as a precise instruction.
+func TestRetryAfterDuration_TrailingGarbageIsInvalid(t *testing.T) {
 	t.Parallel()
-	// "1h" → Sscanf parses 1.0, yields time.Duration(1 * time.Second)
 	resp := retryAfterResponse("1h")
 	got := retryAfterDuration(resp)
-	// 1.0 > 0, and 1.0 < maxRetryAfter.Seconds() — so yields 1*time.Second (not clamped, not default).
-	want := 1 * time.Second
-	if got != want {
-		t.Errorf("Retry-After=\"1h\" (Sscanf parses 1.0): got %v, want %v", got, want)
+	if want := 2 * time.Second; got != want {
+		t.Errorf("Retry-After=\"1h\": got %v, want the %v default", got, want)
 	}
 }
 
@@ -223,8 +219,8 @@ func TestRetryAfterDuration_PropertyClampedAtMax(t *testing.T) {
 
 	// Values that must clamp to exactly 1h (at or above maxRetryAfter.Seconds()).
 	atOrAbove := []float64{
-		3600.0,   // exactly maxRetryAfter.Seconds()
-		3600.1,   // just above
+		3600.0, // exactly maxRetryAfter.Seconds()
+		3600.1, // just above
 		3601.0,
 		7200.0,
 		86400.0,

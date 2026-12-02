@@ -18,6 +18,10 @@ type rateLimiter struct {
 	// rate is tokens per nanosecond — avoids float64 division in the hot path.
 	rate float64
 	last time.Time
+	// pausedUntil, when in the future, blocks every caller until then. It is
+	// set when the server answers 429 so that all goroutines back off, not
+	// only the one that happened to receive the response.
+	pausedUntil time.Time
 }
 
 func newRateLimiter(ratePerSec, burst float64) *rateLimiter {
@@ -49,12 +53,28 @@ func (r *rateLimiter) Wait(ctx context.Context) error {
 	}
 }
 
+// Pause blocks all token consumption for d from now. A pause never shortens
+// one already in effect.
+func (r *rateLimiter) Pause(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if until := time.Now().Add(d); until.After(r.pausedUntil) {
+		r.pausedUntil = until
+	}
+}
+
 // tryConsume attempts to consume one token without blocking.
 // Returns (waitDuration, false) when no token is available, (0, true) on success.
 func (r *rateLimiter) tryConsume() (time.Duration, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
+	if now.Before(r.pausedUntil) {
+		return r.pausedUntil.Sub(now), false
+	}
 	r.tokens += float64(now.Sub(r.last)) * r.rate
 	r.last = now
 	if r.tokens > r.burst {
