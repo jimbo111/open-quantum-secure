@@ -125,8 +125,18 @@ func xfRules(vs []Violation) string {
 // TestCrossFramework_ViolationsWellFormed: whatever a framework reports for
 // any fixture must be a complete, renderable violation.
 func TestCrossFramework_ViolationsWellFormed(t *testing.T) {
-	if len(All()) < 7 {
-		t.Fatalf("expected at least 7 registered frameworks, got %d", len(All()))
+	// The table below runs over All(); make sure that really is every
+	// framework the scanner ships.
+	for _, id := range []string{
+		"anssi-guide-pqc", "asd-ism", "bsi-tr-02102", "canada-cccs", "cnsa-2.0",
+		"eu-pqc-roadmap", "ncsc-uk", "nist-ir-8547", "pci-dss-4.0",
+	} {
+		if _, ok := Get(id); !ok {
+			t.Fatalf("framework %q is not registered", id)
+		}
+	}
+	if len(All()) < 9 {
+		t.Fatalf("expected at least 9 registered frameworks, got %d", len(All()))
 	}
 	for _, fw := range All() {
 		for _, x := range xfFixtures {

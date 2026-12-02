@@ -28,6 +28,24 @@ func TestExpandComplianceAll_ExpandsSentinel(t *testing.T) {
 	}
 }
 
+// TestExpandComplianceAll_CoversEveryFrameworkOnce pins the set "all" expands
+// to: the nine shipped frameworks, each once. Aliases (pci-dss-4.0.1) resolve
+// for validation but must not make a framework run twice.
+func TestExpandComplianceAll_CoversEveryFrameworkOnce(t *testing.T) {
+	expanded := expandComplianceAll([]string{"all"})
+	want := []string{
+		"anssi-guide-pqc", "asd-ism", "bsi-tr-02102", "canada-cccs", "cnsa-2.0",
+		"eu-pqc-roadmap", "ncsc-uk", "nist-ir-8547", "pci-dss-4.0",
+	}
+	sort.Strings(expanded)
+	if !reflect.DeepEqual(expanded, want) {
+		t.Errorf("expandComplianceAll([\"all\"]) = %v, want %v", expanded, want)
+	}
+	if err := validateComplianceFlags([]string{"pci-dss-4.0.1", "eu-pqc-roadmap", "canada-cccs"}); err != nil {
+		t.Errorf("alias and new framework IDs should validate, got %v", err)
+	}
+}
+
 func TestExpandComplianceAll_NoSentinel(t *testing.T) {
 	in := []string{"cnsa-2.0", "pci-dss-4.0"}
 	out := expandComplianceAll(in)
