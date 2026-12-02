@@ -15,9 +15,12 @@ import (
 )
 
 // SignedCBOM wraps a CycloneDX CBOM with a detached Ed25519 signature.
-// The envelope is self-contained: consumers can verify provenance using
-// only the fields in this struct (no external key distribution required
-// for MVP ephemeral-key mode).
+// The envelope is self-contained: consumers can check the signature using
+// only the fields in this struct. Because the public key travels inside the
+// envelope, a valid signature proves integrity only (the CBOM was not
+// corrupted after signing), not provenance: anyone can re-sign an altered
+// CBOM with their own key. Provenance needs a key the verifier already
+// trusts.
 type SignedCBOM struct {
 	// CBOM is the original CycloneDX CBOM JSON, preserved byte-for-byte
 	// so the digest is reproducible.
@@ -122,6 +125,11 @@ func canonicaliseJSON(src []byte) ([]byte, error) {
 //
 // Note: Verify does NOT check SignedAt for expiry. Callers that need
 // freshness guarantees must enforce that separately.
+//
+// Verify trusts the public key embedded in the envelope, so a true result
+// means "not corrupted since signing", not "produced by a trusted party".
+// Callers that need provenance must also compare signed.PublicKey with a key
+// they already trust.
 func Verify(signed *SignedCBOM) (bool, error) {
 	if signed == nil {
 		return false, errors.New("cbomutil: signed CBOM must not be nil")

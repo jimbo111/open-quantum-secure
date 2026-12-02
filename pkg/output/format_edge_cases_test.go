@@ -322,8 +322,9 @@ func TestWriteCBOM_CryptoProperties(t *testing.T) {
 }
 
 // TestWriteCBOM_SerialNumberDeterministic verifies identical inputs produce the
-// same serialNumber (content-addressed hash).
+// same serialNumber (content-addressed hash) in SOURCE_DATE_EPOCH mode.
 func TestWriteCBOM_SerialNumberDeterministic(t *testing.T) {
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
 	ff := []findings.UnifiedFinding{findingWithAlg("RSA-2048", "/src/a.go", 1)}
 	r := BuildResult("1.0.0", "/src", []string{"cs"}, ff)
 

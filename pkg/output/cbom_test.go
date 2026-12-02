@@ -213,8 +213,10 @@ func TestWriteCBOM_AlgorithmFindings(t *testing.T) {
 	if algProps == nil {
 		t.Fatal("AES algorithmProperties is nil")
 	}
-	if algProps.Primitive != "block-cipher" {
-		t.Errorf("primitive = %q, want block-cipher (mapped from symmetric)", algProps.Primitive)
+	// symmetric + GCM is an authenticated-encryption construction, so the
+	// primitive is refined to "ae" rather than the generic block-cipher.
+	if algProps.Primitive != "ae" {
+		t.Errorf("primitive = %q, want ae (symmetric refined by GCM mode)", algProps.Primitive)
 	}
 	// algorithmFamily is emitted as a top-level OQS property (not inside
 	// algorithmProperties) because CycloneDX 1.7 schema enforces
@@ -243,8 +245,10 @@ func TestWriteCBOM_AlgorithmFindings(t *testing.T) {
 		if occ.Line != 42 {
 			t.Errorf("occurrence line = %d, want 42", occ.Line)
 		}
-		if occ.Offset != 5 {
-			t.Errorf("occurrence offset = %d, want 5", occ.Offset)
+		// The column must not be written into "offset", which CycloneDX
+		// defines as a byte offset into the file.
+		if strings.Contains(buf.String(), `"offset"`) {
+			t.Error("occurrence must not carry an offset")
 		}
 	}
 
@@ -334,12 +338,18 @@ func TestWriteCBOM_DependencyFindings(t *testing.T) {
 		t.Error("dep component bom-ref is empty")
 	}
 
-	// Dependencies graph: repo-root → [lib refs]
+	// Dependencies graph: metadata.component (the scan target) → [lib refs].
+	// The root ref must resolve to metadata.component's bom-ref; the old
+	// hard-coded "repo-root" dangled.
 	if len(bom.Dependencies) == 0 {
 		t.Fatal("dependency graph should not be empty when dep findings exist")
 	}
-	if bom.Dependencies[0].Ref != "repo-root" {
-		t.Errorf("dependencies[0].ref = %q, want repo-root", bom.Dependencies[0].Ref)
+	if bom.Metadata.Component == nil {
+		t.Fatal("metadata.component missing")
+	}
+	if bom.Dependencies[0].Ref != bom.Metadata.Component.BOMRef {
+		t.Errorf("dependencies[0].ref = %q, want metadata.component bom-ref %q",
+			bom.Dependencies[0].Ref, bom.Metadata.Component.BOMRef)
 	}
 	if len(bom.Dependencies[0].DependsOn) != 2 {
 		t.Errorf("dependsOn len = %d, want 2", len(bom.Dependencies[0].DependsOn))
@@ -794,61 +804,33 @@ func TestExtractFamily_Original(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// 9. generateSerialNumber — deterministic UUID generation
+// 9. Serial numbers — random v4 by default, content hash under SOURCE_DATE_EPOCH
 // ---------------------------------------------------------------------------
 
-func TestGenerateSerialNumber_Format(t *testing.T) {
-	comps := []cdxComponent{
-		{Name: "AES-256", BOMRef: "ref1", Type: "cryptographic-asset"},
+func TestRandomSerial_FormatAndUniqueness(t *testing.T) {
+	s1, err := randomSerial()
+	if err != nil {
+		t.Fatal(err)
 	}
-	serial := generateSerialNumber(comps)
-	if len(serial) < 36 {
-		t.Errorf("serial too short: %q", serial)
+	s2, _ := randomSerial()
+	if !uuidV4Re.MatchString(s1) {
+		t.Errorf("serial %q is not a urn:uuid v4", s1)
 	}
-	if !strings.HasPrefix(serial, "urn:uuid:") {
-		t.Errorf("serial should start with urn:uuid:, got %q", serial)
-	}
-}
-
-func TestGenerateSerialNumber_Deterministic(t *testing.T) {
-	comps := []cdxComponent{
-		{Name: "AES-256-GCM", BOMRef: "crypto-asset-abc123", Type: "cryptographic-asset"},
-		{Name: "RSA-2048", BOMRef: "crypto-asset-def456", Type: "cryptographic-asset"},
-	}
-
-	s1 := generateSerialNumber(comps)
-	s2 := generateSerialNumber(comps)
-
-	if s1 != s2 {
-		t.Errorf("generateSerialNumber is not deterministic: %q vs %q", s1, s2)
-	}
-}
-
-func TestGenerateSerialNumber_DifferentInputsDifferentSerials(t *testing.T) {
-	comps1 := []cdxComponent{
-		{Name: "AES-256-GCM", BOMRef: "ref1", Type: "cryptographic-asset"},
-	}
-	comps2 := []cdxComponent{
-		{Name: "RSA-2048", BOMRef: "ref2", Type: "cryptographic-asset"},
-	}
-
-	s1 := generateSerialNumber(comps1)
-	s2 := generateSerialNumber(comps2)
-
 	if s1 == s2 {
-		t.Errorf("different inputs produced the same serial number: %q", s1)
+		t.Errorf("two random serials are equal: %q", s1)
 	}
 }
 
-func TestGenerateSerialNumber_EmptyComponents(t *testing.T) {
-	serial := generateSerialNumber(nil)
-	if !strings.HasPrefix(serial, "urn:uuid:") {
-		t.Errorf("empty components: serial should still start with urn:uuid:, got %q", serial)
+func TestSerialFromContent_Deterministic(t *testing.T) {
+	a := serialFromContent([]byte("bom-a"))
+	if a != serialFromContent([]byte("bom-a")) {
+		t.Error("serialFromContent is not deterministic")
 	}
-	// Should be a fixed value every time (hash of empty input is stable)
-	serial2 := generateSerialNumber(nil)
-	if serial != serial2 {
-		t.Errorf("empty components: serial not stable: %q vs %q", serial, serial2)
+	if a == serialFromContent([]byte("bom-b")) {
+		t.Error("different content produced the same serial")
+	}
+	if !strings.HasPrefix(a, "urn:uuid:") || len(a) != len("urn:uuid:")+36 {
+		t.Errorf("malformed serial %q", a)
 	}
 }
 
@@ -857,56 +839,44 @@ func TestGenerateSerialNumber_EmptyComponents(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGenerateBOMRef_Format(t *testing.T) {
-	ref := generateBOMRef("crypto-asset", "AES-256-GCM", 256, "GCM")
+	ref := generateBOMRef("crypto-asset", "AES-256-GCM", "256", "GCM")
 	if !strings.HasPrefix(ref, "crypto-asset-") {
 		t.Errorf("bom-ref %q does not start with prefix crypto-asset-", ref)
 	}
 }
 
 func TestGenerateBOMRef_Deterministic(t *testing.T) {
-	r1 := generateBOMRef("crypto-asset", "AES-256-GCM", 256, "GCM")
-	r2 := generateBOMRef("crypto-asset", "AES-256-GCM", 256, "GCM")
+	r1 := generateBOMRef("crypto-asset", "AES-256-GCM", "256", "GCM")
+	r2 := generateBOMRef("crypto-asset", "AES-256-GCM", "256", "GCM")
 	if r1 != r2 {
 		t.Errorf("generateBOMRef not deterministic: %q vs %q", r1, r2)
 	}
 }
 
 func TestGenerateBOMRef_DifferentInputsDifferentRefs(t *testing.T) {
-	tests := []struct {
-		prefix  string
-		name    string
-		keySize int
-		mode    string
-	}{
-		{"crypto-asset", "AES-256-GCM", 256, "GCM"},
-		{"crypto-asset", "AES-128-GCM", 128, "GCM"},
-		{"crypto-asset", "AES-256-CBC", 256, "CBC"},
-		{"lib", "openssl", 0, ""},
-		{"lib", "boringssl", 0, ""},
+	tests := [][]string{
+		{"crypto-asset", "AES-256-GCM", "256", "GCM", ""},
+		{"crypto-asset", "AES-128-GCM", "128", "GCM", ""},
+		{"crypto-asset", "AES-256-CBC", "256", "CBC", ""},
+		{"crypto-asset", "ECDSA", "0", "", "P-256"},
+		{"crypto-asset", "ECDSA", "0", "", "P-384"},
+		{"crypto-asset", "AB", "C"},
+		{"crypto-asset", "A", "BC"},
+		{"lib", "openssl", ""},
+		{"lib", "openssl", "3.0.0"},
+		{"lib", "boringssl", ""},
 	}
 
 	seen := map[string]string{}
 	for _, tt := range tests {
-		ref := generateBOMRef(tt.prefix, tt.name, tt.keySize, tt.mode)
-		key := fmt.Sprintf("%s|%s|%d|%s", tt.prefix, tt.name, tt.keySize, tt.mode)
+		ref := generateBOMRef(tt[0], tt[1:]...)
+		key := strings.Join(tt, "|")
 		for prevKey, prevRef := range seen {
 			if prevKey != key && prevRef == ref {
 				t.Errorf("collision: %q and %q produced same bom-ref %q", prevKey, key, ref)
 			}
 		}
 		seen[key] = ref
-	}
-}
-
-func TestGenerateBOMRef_ZeroKeySizeAndEmptyMode(t *testing.T) {
-	// KeySize=0 and empty mode should not contribute to hash differently from each other
-	ref := generateBOMRef("lib", "openssl", 0, "")
-	if ref == "" {
-		t.Error("generateBOMRef returned empty string")
-	}
-	// Calling again must be stable
-	if generateBOMRef("lib", "openssl", 0, "") != ref {
-		t.Error("generateBOMRef with zero keySize not stable")
 	}
 }
 
@@ -1205,6 +1175,9 @@ func TestWriteCBOM_MultipleOccurrences_DifferentModes_NotGrouped(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestWriteCBOM_Deterministic(t *testing.T) {
+	// Serial numbers are only reproducible in SOURCE_DATE_EPOCH mode; by
+	// default every BOM gets a fresh random serial.
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
 	ff := []findings.UnifiedFinding{
 		{
 			Location:     findings.Location{File: "/a.go", Line: 1},

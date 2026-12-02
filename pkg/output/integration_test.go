@@ -356,7 +356,7 @@ func TestIntegration_AllFormats_SARIF(t *testing.T) {
 	result := BuildResult("1.0.0", "/repo", []string{"cipherscope", "cryptoscan"}, ff)
 
 	var buf bytes.Buffer
-	if err := WriteSARIF(&buf, result); err != nil {
+	if err := WriteSARIFWithOptions(&buf, result, SARIFOptions{IncludeSafe: true}); err != nil {
 		t.Fatalf("WriteSARIF: %v", err)
 	}
 
@@ -999,7 +999,7 @@ func TestIntegration_LargeFindingSet(t *testing.T) {
 		t.Error("WriteTable(large): empty output")
 	}
 
-	if err := WriteSARIF(&sarifBuf, result); err != nil {
+	if err := WriteSARIFWithOptions(&sarifBuf, result, SARIFOptions{IncludeSafe: true}); err != nil {
 		t.Errorf("WriteSARIF(large): %v", err)
 	}
 	if !json.Valid(sarifBuf.Bytes()) {
@@ -1223,7 +1223,7 @@ func TestIntegration_UnicodePaths_AllFormats(t *testing.T) {
 
 	// SARIF: must be valid JSON with 4 results
 	var sarifBuf bytes.Buffer
-	if err := WriteSARIF(&sarifBuf, result); err != nil {
+	if err := WriteSARIFWithOptions(&sarifBuf, result, SARIFOptions{IncludeSafe: true}); err != nil {
 		t.Fatalf("WriteSARIF(unicode): %v", err)
 	}
 	if !json.Valid(sarifBuf.Bytes()) {

@@ -9,10 +9,33 @@ import (
 	"unicode/utf8"
 )
 
-var useColor = os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+// useColor forces colour on regardless of the writer. Tests set it; normal
+// runs leave it false and rely on tableColorEnabled.
+var useColor = false
 
-func colorize(code, s string) string {
-	if !useColor {
+// tableColorEnabled reports whether ANSI colour should be written to w:
+// only for a terminal (character device), and never when NO_COLOR is set or
+// TERM is "dumb". Files, pipes and buffers get plain text.
+func tableColorEnabled(w io.Writer) bool {
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// painter applies ANSI colour when enabled.
+type painter bool
+
+func (p painter) colorize(code, s string) string {
+	if !p {
 		return s
 	}
 	return "\033[" + code + "m" + s + "\033[0m"
@@ -20,6 +43,8 @@ func colorize(code, s string) string {
 
 // WriteTable writes findings as a human-readable table.
 func WriteTable(w io.Writer, result ScanResult) error {
+	p := painter(useColor || tableColorEnabled(w))
+	colorize := p.colorize
 	if len(result.Findings) == 0 {
 		fmt.Fprintf(w, "No findings detected in %s\n", result.Target)
 		if len(result.Engines) > 0 {
@@ -100,7 +125,7 @@ func WriteTable(w io.Writer, result ScanResult) error {
 
 		// Quantum risk badge
 		if f.QuantumRisk != "" && string(f.QuantumRisk) != "unknown" {
-			badge := riskBadge(string(f.QuantumRisk))
+			badge := p.riskBadge(string(f.QuantumRisk))
 			if details != "" {
 				details += " "
 			}
@@ -148,7 +173,7 @@ func WriteTable(w io.Writer, result ScanResult) error {
 		}
 
 		// Migration effort badge
-		if badge := effortBadge(f.MigrationEffort); badge != "" {
+		if badge := p.effortBadge(f.MigrationEffort); badge != "" {
 			if details != "" {
 				details += " "
 			}
@@ -259,7 +284,8 @@ func truncate(s string, maxLen int) string {
 	return string(runes[:maxLen-1]) + "…"
 }
 
-func riskBadge(risk string) string {
+func (p painter) riskBadge(risk string) string {
+	colorize := p.colorize
 	switch risk {
 	case "quantum-vulnerable":
 		return colorize("1;31", "[QV]") // bold red
@@ -276,7 +302,8 @@ func riskBadge(risk string) string {
 	}
 }
 
-func effortBadge(effort string) string {
+func (p painter) effortBadge(effort string) string {
+	colorize := p.colorize
 	switch effort {
 	case "simple":
 		return colorize("32", "[EFFORT:S]")

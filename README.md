@@ -288,7 +288,7 @@ oqs-scanner scan --path . --format html      # Standalone HTML report
 oqs-scanner scan --path . --format csv       # RFC 4180 CSV for Excel/BI pipelines
 ```
 
-The HTML report and JSON output include migration snippets. SARIF carries them in the `properties` block. The table format shows the summary — use `--format html` when you want the full migration guidance. CSV output is RFC 4180 compliant with CRLF line endings and is hardened against Excel formula injection (values starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'`).
+The HTML report and JSON output include migration snippets. SARIF carries them in the `properties` block. SARIF is tuned for GitHub code scanning: rules carry `security-severity`, fingerprints are independent of the checkout path, quantum-safe and info findings are left out, and at most 5000 results are emitted (most severe first; set `OQS_SARIF_MAX_RESULTS` to change the cap, the dropped counts are recorded in `run.properties`). Use JSON, CSV or CBOM for the complete inventory. The table format shows the summary — use `--format html` when you want the full migration guidance. CSV output is RFC 4180 compliant with CRLF line endings and is hardened against Excel formula injection (values starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'`).
 
 ---
 
@@ -427,9 +427,13 @@ All data stored locally in `~/.oqs/history/`. No cloud, no telemetry.
 ```bash
 oqs-scanner scan --path . --format cbom --output cbom.json
 
-# With Ed25519 signing for provenance
+# Wrapped in an envelope signed with an ephemeral Ed25519 key
 oqs-scanner scan --path . --format cbom --sign-cbom --output signed-cbom.json
 ```
+
+`--sign-cbom` is an integrity checksum only (no provenance): the key is generated per scan and its public half is embedded in the envelope, so anyone who edits the CBOM can re-sign it. It detects accidental corruption, not tampering. The envelope wraps the BOM (`{"cbom": ...}`), so CycloneDX tools need the plain `--format cbom` output.
+
+The CBOM `serialNumber` is a random UUID per scan. Set `SOURCE_DATE_EPOCH` for reproducible output: the timestamp is fixed to that instant and the serial number is derived from the BOM content.
 
 ---
 
@@ -441,7 +445,7 @@ oqs-scanner scan --path . --format cbom --sign-cbom --output signed-cbom.json
 | `--ci-mode advisory` | Non-blocking CI |
 | `--no-config` | Skip loading `.oqs-scanner.yaml` from the scanned repo (use in CI to prevent policy bypass) |
 | `--offline` / `--no-network` | Disable all outbound network calls (TLS/SSH probe + CT lookup) |
-| `--sign-cbom` | Ed25519 CBOM signing |
+| `--sign-cbom` | Ephemeral-key Ed25519 envelope: integrity checksum only (no provenance) |
 | `--data-lifetime-years 30` | Amplify HNDL urgency for long-lived data |
 | `--sector medical` | Industry preset for HNDL shelf-life (`medical`/`finance`/`state`/`infra`/`code`/`generic`; overridden by `--data-lifetime-years`) |
 | `--webhook-url https://...` | POST results to Jira, ServiceNow, etc. |

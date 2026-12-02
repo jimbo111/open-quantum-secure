@@ -181,6 +181,14 @@ tr:hover td { background: #eff6ff; }
 .badge-info       { background: #f0f9ff; color: #075985; }
 .badge-reachable   { background: #fef3c7; color: #92400e; }
 .badge-unreachable { background: #f1f5f9; color: #475569; }
+.badge-hndl-immediate { background: #fee2e2; color: #991b1b; }
+.badge-hndl-deferred  { background: #fef9c3; color: #854d0e; }
+.badge-effort-complex  { background: #fee2e2; color: #991b1b; }
+.badge-effort-moderate { background: #fef9c3; color: #854d0e; }
+.badge-effort-simple   { background: #dcfce7; color: #166534; }
+.note { font-size: 0.8125rem; color: #64748b; margin-bottom: 8px; }
+.std { color: #64748b; font-size: 0.75rem; }
+details.occurrences > summary { font-size: 0.875rem; margin-bottom: 8px; }
 
 /* Data Flow */
 details { margin-top: 6px; }
@@ -302,12 +310,52 @@ summary:hover { text-decoration: underline; }
     </div>
   </div>
 
+  <!-- Executive summary: one row per algorithm / library -->
+  {{if .Groups}}
+  <div class="card">
+    <h2>Migration summary by algorithm</h2>
+    <p class="note">Each row groups every occurrence of one algorithm or library, most severe first. "Migrate to" is the recommended post-quantum replacement.</p>
+    <div class="table-wrapper">
+      <table id="algorithm-summary" class="sortable">
+        <thead>
+          <tr>
+            <th data-col="0">Algorithm</th>
+            <th data-col="1">Occurrences</th>
+            <th data-col="2">Files</th>
+            <th data-col="3">Worst severity</th>
+            <th data-col="4">Quantum risk</th>
+            <th data-col="5">Migrate to</th>
+            <th data-col="6">HNDL / effort</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Groups}}
+          <tr>
+            <td>{{.Name}}</td>
+            <td data-sort="{{.Count}}">{{.Count}}</td>
+            <td data-sort="{{.Files}}">{{.Files}}</td>
+            <td data-sort="{{sevRank .WorstSeverity}}"><span class="badge badge-{{sevColor .WorstSeverity}}">{{if .WorstSeverity}}{{.WorstSeverity}}{{else}}&mdash;{{end}}</span></td>
+            <td data-sort="{{riskRank .WorstRisk}}"><span class="badge badge-{{riskColor .WorstRisk}}">{{riskLabel .WorstRisk}}</span></td>
+            <td>{{if .TargetAlgorithm}}<strong>{{.TargetAlgorithm}}</strong>{{if .TargetStandard}} <span class="std">({{.TargetStandard}})</span>{{end}}{{else}}&mdash;{{end}}</td>
+            <td>{{if .HNDLRisk}}<span class="badge badge-hndl-{{.HNDLRisk}}">HNDL {{.HNDLRisk}}</span>{{end}} {{if .MigrationEffort}}<span class="badge badge-effort-{{.MigrationEffort}}">{{.MigrationEffort}}</span>{{end}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if .GroupsTruncated}}<p class="note">{{.GroupsTruncated}} further algorithms are not shown; see the JSON or CSV output.</p>{{end}}
+  </div>
+  {{end}}
+
   <!-- Findings Table -->
   <div class="card">
     <h2>Findings <span style="font-weight:400;color:#64748b;font-size:0.9rem;">({{.Summary.TotalFindings}} total)</span></h2>
-    {{if .Findings}}
+    {{if .Rows}}
+    {{if .RowsTruncated}}<p class="note">This report is showing the {{.MaxRows}} most severe of {{len .Findings}} occurrences ({{.RowsTruncated}} not shown). Use <code>--format json</code> or <code>--format csv</code> for the full list.</p>{{end}}
+    <details class="occurrences"{{if le (len .Rows) 200}} open{{end}}>
+    <summary>Show {{len .Rows}} individual occurrences</summary>
     <div class="table-wrapper">
-      <table id="findings-table">
+      <table id="findings-table" class="sortable">
         <thead>
           <tr>
             <th data-col="0">File</th>
@@ -316,18 +364,19 @@ summary:hover { text-decoration: underline; }
             <th data-col="3">Quantum Risk</th>
             <th data-col="4">Severity</th>
             <th data-col="5">Recommendation</th>
-            <th data-col="6">Migration</th>
-            <th data-col="7">Confidence</th>
-            <th data-col="8">Engine</th>
-            <th data-col="9">Corroborated By</th>
-            <th data-col="10">Reachable</th>
+            <th data-col="6">Migrate to</th>
+            <th data-col="7">Migration</th>
+            <th data-col="8">Confidence</th>
+            <th data-col="9">Engine</th>
+            <th data-col="10">Corroborated By</th>
+            <th data-col="11">Reachable</th>
           </tr>
         </thead>
         <tbody>
-          {{range .Findings}}
+          {{range .Rows}}
           <tr>
             <td title="{{.Location.File}}">{{shortPath .Location.File}}</td>
-            <td>{{if gt .Location.Line 0}}{{.Location.Line}}{{else}}-{{end}}</td>
+            <td data-sort="{{.Location.Line}}">{{if gt .Location.Line 0}}{{.Location.Line}}{{else}}-{{end}}</td>
             <td data-sort="{{if .Algorithm}}{{.Algorithm.Name}}{{else if .Dependency}}{{.Dependency.Library}}{{else}}{{.RawIdentifier}}{{end}}">
               {{if .Algorithm}}{{.Algorithm.Name}}{{else if .Dependency}}{{.Dependency.Library}}{{else}}{{.RawIdentifier}}{{end}}
               {{if hasFlowPath .DataFlowPath}}
@@ -344,9 +393,10 @@ summary:hover { text-decoration: underline; }
               </details>
               {{end}}
             </td>
-            <td><span class="badge badge-{{riskColor .QuantumRisk}}" aria-label="Quantum risk: {{riskLabel .QuantumRisk}}">{{riskLabel .QuantumRisk}}</span></td>
-            <td><span class="badge badge-{{sevColor .Severity}}">{{.Severity}}</span></td>
+            <td data-sort="{{riskRank .QuantumRisk}}"><span class="badge badge-{{riskColor .QuantumRisk}}" aria-label="Quantum risk: {{riskLabel .QuantumRisk}}">{{riskLabel .QuantumRisk}}</span></td>
+            <td data-sort="{{sevRank .Severity}}"><span class="badge badge-{{sevColor .Severity}}">{{.Severity}}</span></td>
             <td data-sort="{{if .Recommendation}}{{.Recommendation}}{{end}}" title="{{if .Recommendation}}{{.Recommendation}}{{end}}">{{if .Recommendation}}{{.Recommendation}}{{else}}&mdash;{{end}}</td>
+            <td data-sort="{{.TargetAlgorithm}}">{{if .TargetAlgorithm}}{{.TargetAlgorithm}}{{if .TargetStandard}} <span class="std">({{.TargetStandard}})</span>{{end}}{{else}}&mdash;{{end}}{{if .HNDLRisk}} <span class="badge badge-hndl-{{.HNDLRisk}}">HNDL {{.HNDLRisk}}</span>{{end}}{{if .MigrationEffort}} <span class="badge badge-effort-{{.MigrationEffort}}">{{.MigrationEffort}}</span>{{end}}</td>
             <td data-sort="{{if .MigrationSnippet}}1{{else}}0{{end}}">
               {{if .MigrationSnippet}}
               <details>
@@ -369,6 +419,7 @@ summary:hover { text-decoration: underline; }
         </tbody>
       </table>
     </div>
+    </details>
     {{else}}
     <div class="no-findings">No findings detected.</div>
     {{end}}
@@ -408,69 +459,76 @@ summary:hover { text-decoration: underline; }
 
 <script>
 (function() {
-  var table = document.getElementById('findings-table');
-  if (!table) return;
+  // Sort keys are read once per sort into an array (row.cells is O(1)),
+  // instead of querying the DOM inside the comparator.
+  function sortKey(row, col) {
+    var cell = row.cells[col];
+    if (!cell) return '';
+    var attr = cell.getAttribute('data-sort');
+    var v = attr !== null ? attr : (cell.textContent || '');
+    return v.trim().toLowerCase();
+  }
 
-  var headers = table.querySelectorAll('th');
-  var tbody = table.querySelector('tbody');
-  var sortCol = -1;
-  var sortAsc = true;
+  function makeSortable(table) {
+    var headers = table.querySelectorAll('th');
+    var tbody = table.tBodies[0];
+    var sortCol = -1;
+    var sortAsc = true;
 
-  headers.forEach(function(th) {
-    th.setAttribute('tabindex', '0');
-    th.setAttribute('role', 'columnheader');
-    th.setAttribute('aria-sort', 'none');
-
-    function doSort() {
-      var col = parseInt(th.getAttribute('data-col'), 10);
-      if (sortCol === col) {
-        sortAsc = !sortAsc;
-      } else {
-        sortCol = col;
-        sortAsc = true;
-      }
-      headers.forEach(function(h) {
-        h.classList.remove('sort-asc', 'sort-desc');
-        h.setAttribute('aria-sort', 'none');
+    function sortTable(col, asc) {
+      var rows = Array.prototype.slice.call(tbody.rows);
+      var keyed = rows.map(function(r) {
+        var k = sortKey(r, col);
+        var n = parseFloat(k);
+        return { row: r, key: k, num: isNaN(n) ? null : n };
       });
-      th.classList.add(sortAsc ? 'sort-asc' : 'sort-desc');
-      th.setAttribute('aria-sort', sortAsc ? 'ascending' : 'descending');
-      sortTable(col, sortAsc);
+      keyed.sort(function(a, b) {
+        var d;
+        if (a.num !== null && b.num !== null) {
+          d = a.num - b.num;
+        } else {
+          d = a.key < b.key ? -1 : (a.key > b.key ? 1 : 0);
+        }
+        return asc ? d : -d;
+      });
+      var frag = document.createDocumentFragment();
+      keyed.forEach(function(k) { frag.appendChild(k.row); });
+      tbody.appendChild(frag);
     }
 
-    th.addEventListener('click', doSort);
-    th.addEventListener('keydown', function(e) {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        doSort();
-      }
-    });
-  });
+    Array.prototype.forEach.call(headers, function(th) {
+      th.setAttribute('tabindex', '0');
+      th.setAttribute('role', 'columnheader');
+      th.setAttribute('aria-sort', 'none');
 
-  function sortTable(col, asc) {
-    var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
-    rows.sort(function(a, b) {
-      var aVal = cellText(a, col);
-      var bVal = cellText(b, col);
-      var aNum = parseFloat(aVal);
-      var bNum = parseFloat(bVal);
-      if (!isNaN(aNum) && !isNaN(bNum)) {
-        return asc ? aNum - bNum : bNum - aNum;
+      function doSort() {
+        var col = parseInt(th.getAttribute('data-col'), 10);
+        if (sortCol === col) {
+          sortAsc = !sortAsc;
+        } else {
+          sortCol = col;
+          sortAsc = true;
+        }
+        Array.prototype.forEach.call(headers, function(h) {
+          h.classList.remove('sort-asc', 'sort-desc');
+          h.setAttribute('aria-sort', 'none');
+        });
+        th.classList.add(sortAsc ? 'sort-asc' : 'sort-desc');
+        th.setAttribute('aria-sort', sortAsc ? 'ascending' : 'descending');
+        sortTable(col, sortAsc);
       }
-      return asc ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+
+      th.addEventListener('click', doSort);
+      th.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          doSort();
+        }
+      });
     });
-    var frag = document.createDocumentFragment();
-    rows.forEach(function(r) { frag.appendChild(r); });
-    tbody.appendChild(frag);
   }
 
-  function cellText(row, col) {
-    var cells = row.querySelectorAll('td');
-    if (!cells[col]) return '';
-    var sortAttr = cells[col].getAttribute('data-sort');
-    if (sortAttr !== null) return sortAttr.trim().toLowerCase();
-    return (cells[col].textContent || '').trim().toLowerCase();
-  }
+  Array.prototype.forEach.call(document.querySelectorAll('table.sortable'), makeSortable);
 })();
 </script>
 </body>
