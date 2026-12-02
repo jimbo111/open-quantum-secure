@@ -10,7 +10,9 @@ import (
 
 // mlVariantRe captures the parameter-set number that directly follows an
 // ML-KEM / ML-DSA token, wherever that token sits in the name.
-var mlVariantRe = regexp.MustCompile(`(?i)ML-?(?:KEM|DSA)-?(\d+)`)
+// Hyphen, underscore or space may separate the parts ("ML-KEM-768",
+// "MLKEM_512", "ML-DSA 65"): the base implementation accepted all of them.
+var mlVariantRe = regexp.MustCompile(`(?i)ML[-_ ]?(?:KEM|DSA)[-_ ]?(\d+)`)
 
 // mlVariantLevel extracts the numeric parameter level from an ML-KEM or ML-DSA
 // name ("ML-KEM-768", "MLKEM768", "X25519MLKEM768" → 768; "ML-DSA-87" → 87).

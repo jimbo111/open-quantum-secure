@@ -343,3 +343,31 @@ func TestCrossFramework_SHA1IsNotSHA2(t *testing.T) {
 		t.Errorf("resolveHashOutputSize(SHA-512/256) = %d, want 256", got)
 	}
 }
+
+// TestMLVariantLevel_SeparatorVariants: the base-commit implementation took
+// the trailing digits after stripping hyphens, so "MLKEM_512" (which
+// isMLKEMName accepts) resolved to 512. Anchoring the number to the ML-KEM
+// token must not lose underscore- or space-separated parameter sets, or a
+// sub-1024 ML-KEM slips past the CNSA 2.0 / ASD grade checks.
+func TestMLVariantLevel_SeparatorVariants(t *testing.T) {
+	levels := map[string]int{
+		"MLKEM_512":  512,
+		"MLKEM 768":  768,
+		"ML_KEM_512": 512,
+		"ML-KEM_768": 768,
+		"MLDSA_44":   44,
+		"ML-DSA 65":  65,
+	}
+	for name, want := range levels {
+		if got := mlVariantLevel(name); got != want {
+			t.Errorf("mlVariantLevel(%q) = %d, want %d", name, got, want)
+		}
+	}
+	f := findings.UnifiedFinding{
+		Algorithm:   &findings.Algorithm{Name: "MLKEM_512", Primitive: "kem"},
+		QuantumRisk: findings.QRSafe,
+	}
+	if !xfHasRule(cnsa20Framework{}.Evaluate([]findings.UnifiedFinding{f}), "cnsa2-ml-kem-key-size") {
+		t.Error("cnsa-2.0: MLKEM_512 should get cnsa2-ml-kem-key-size")
+	}
+}
