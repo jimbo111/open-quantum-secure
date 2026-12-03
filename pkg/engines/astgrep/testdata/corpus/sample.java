@@ -19,5 +19,8 @@ class Sample {
         KeyAgreement ka = KeyAgreement.getInstance("ECDH"); // want: crypto-java-key-agreement => ECDH
         ka.init(priv); // nohit: crypto-java-key-agreement
         Signature dyn = Signature.getInstance(algo); // want: crypto-java-signature => -
+        SSLContext pinned = SSLContext.getInstance("TLSv1.2"); // want: crypto-java-ssl-context-max-version => -
+        SSLContext current = SSLContext.getInstance("TLS"); // nohit: crypto-java-ssl-context-max-version
+        SSLContext tls13 = SSLContext.getInstance("TLSv1.3"); // nohit: crypto-java-ssl-context-max-version
     }
 }

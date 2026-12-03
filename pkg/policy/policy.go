@@ -33,6 +33,13 @@ type Policy struct {
 	// MinQRS sets the minimum required Quantum Readiness Score (0-100).
 	// 0 (zero value) disables this check. Any positive value enforces a floor.
 	MinQRS int `yaml:"minQRS"`
+
+	// MinAgility sets the minimum required crypto-agility score (0-100),
+	// the mean of the assessed agility dimensions. 0 (zero value) disables
+	// the check. When the scan found nothing to assess (no crypto call
+	// sites, endpoints, libraries or size constraints) the rule passes:
+	// there is nothing to migrate.
+	MinAgility int `yaml:"minAgility"`
 }
 
 // Validate returns an error when the policy contains values that cannot be
@@ -47,6 +54,9 @@ type Policy struct {
 func (p Policy) Validate() error {
 	if p.MinQRS < 0 || p.MinQRS > 100 {
 		return fmt.Errorf("policy.minQRS must be in [0, 100] (got %d); 0 disables the check, 100 requires a perfect score", p.MinQRS)
+	}
+	if p.MinAgility < 0 || p.MinAgility > 100 {
+		return fmt.Errorf("policy.minAgility must be in [0, 100] (got %d); 0 disables the check", p.MinAgility)
 	}
 	if p.MaxQuantumVulnerable != nil && *p.MaxQuantumVulnerable < 0 {
 		return fmt.Errorf("policy.maxQuantumVulnerable must be >= 0 (got %d); negative values make 0-finding scans fail (0 > -1 is true). Omit the field to disable the check, or set 0 to require zero quantum-vulnerable findings", *p.MaxQuantumVulnerable)

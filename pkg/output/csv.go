@@ -26,6 +26,8 @@ func WriteCSV(w io.Writer, result ScanResult) error {
 		"library", "version", "mode", "curve", "hndlRisk", "migrationEffort",
 		"recommendation", "targetAlgorithm", "targetStandard", "corroboratedBy",
 		"relativeFile",
+		// Crypto-agility columns (appended; earlier positions unchanged).
+		"algorithmSource", "pqcReady", "pqcMinVersion",
 	}
 	if err := cw.Write(header); err != nil {
 		return err
@@ -56,10 +58,12 @@ func findingToCSVRecord(f findings.UnifiedFinding, target string) []string {
 			keySize = strconv.Itoa(f.Algorithm.KeySize)
 		}
 	}
-	library, version := "", ""
+	library, version, pqcReady, pqcMinVersion := "", "", "", ""
 	if f.Dependency != nil {
 		library = f.Dependency.Library
 		version = f.Dependency.Version
+		pqcReady = f.Dependency.PQCReady
+		pqcMinVersion = f.Dependency.PQCMinVersion
 	}
 	relFile := f.Location.File
 	if endpoint, frag, ok := splitSyntheticPath(relFile); ok {
@@ -107,6 +111,9 @@ func findingToCSVRecord(f findings.UnifiedFinding, target string) []string {
 		nf(f.TargetStandard),
 		nf(strings.Join(f.CorroboratedBy, ";")),
 		nf(relFile),
+		nf(f.AlgorithmSource),
+		nf(pqcReady),
+		nf(pqcMinVersion),
 	}
 }
 

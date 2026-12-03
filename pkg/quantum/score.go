@@ -261,6 +261,11 @@ func calculateQRS(ff []findings.UnifiedFinding, impactResult *impact.Result, lif
 	units := make([]exposureUnit, 0, len(ff))
 	index := make(map[string]int, len(ff))
 	for _, f := range ff {
+		// Agility notes describe a setting, not a cryptographic asset; the
+		// assets on the same line are already in the inventory.
+		if f.IsAgilityNote() {
+			continue
+		}
 		penalty := adjustedPenalty(f, impactResult, lifetimeMult)
 		key, ok := exposureKey(f)
 		i, seen := 0, false

@@ -21,12 +21,15 @@ func WithMetrics(data json.RawMessage) BuildOption {
 
 // ScanResult is the top-level JSON output structure.
 type ScanResult struct {
-	Version      string                    `json:"version"`
-	Target       string                    `json:"target"`
-	Engines      []string                  `json:"engines"`
-	ScanDuration string                    `json:"scanDuration,omitempty"`
-	Summary      Summary                   `json:"summary"`
-	QRS          *quantum.QRS              `json:"quantumReadinessScore,omitempty"`
+	Version      string       `json:"version"`
+	Target       string       `json:"target"`
+	Engines      []string     `json:"engines"`
+	ScanDuration string       `json:"scanDuration,omitempty"`
+	Summary      Summary      `json:"summary"`
+	QRS          *quantum.QRS `json:"quantumReadinessScore,omitempty"`
+	// Agility is the crypto-agility report: how hard the inventory is to
+	// migrate, as per-dimension sub-scores with evidence.
+	Agility      *quantum.AgilityReport    `json:"agility,omitempty"`
 	Findings     []findings.UnifiedFinding `json:"findings"`
 	ImpactResult *impact.Result            `json:"impact,omitempty"`
 	Metrics      json.RawMessage           `json:"metrics,omitempty"`
@@ -141,6 +144,9 @@ func BuildResult(version, target string, engineNames []string, f []findings.Unif
 		qrs = quantum.CalculateQRSWithImpact(f, result.ImpactResult)
 	}
 	result.QRS = &qrs
+
+	// Crypto-agility report over the same findings (cheap: one pass).
+	result.Agility = quantum.ComputeAgility(f, result.ImpactResult, engineNames, target)
 
 	return result
 }

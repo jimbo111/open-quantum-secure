@@ -161,6 +161,18 @@ func WriteHTML(w io.Writer, result ScanResult) error {
 		"reachLabel":  reachLabelFunc,
 		"reachSort":   reachSortFunc,
 		"shortPath":   shortPathFunc,
+		"agilityColor": func(score *int) string {
+			if score == nil {
+				return "#94a3b8"
+			}
+			switch {
+			case *score >= 70:
+				return "#22c55e"
+			case *score >= 40:
+				return "#f59e0b"
+			}
+			return "#ef4444"
+		},
 	}
 
 	tmpl, err := template.New("report.html.tmpl").Funcs(funcMap).ParseFS(htmlTemplateFS, "templates/report.html.tmpl")

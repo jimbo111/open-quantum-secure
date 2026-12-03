@@ -419,7 +419,65 @@ func normalize(m rawMatch, meta map[string]ruleMeta) findings.UnifiedFinding {
 		}
 	}
 
+	// Crypto-agility: say where the algorithm at this call site comes from.
+	var runtimeValue string
+	uf.AlgorithmSource, runtimeValue = algorithmSource(m, algName)
+	if PinnedProtocolRules[m.RuleID] {
+		uf.AlgorithmSource = findings.AlgSourceHardcoded
+		uf.Severity = findings.SevLow
+		uf.Recommendation = "The TLS version is capped below TLS 1.3 in code. Hybrid ML-KEM key exchange (X25519MLKEM768) exists only in TLS 1.3, " +
+			"so this connection cannot become quantum-safe by upgrading the library or changing configuration. Remove the cap or take the maximum version from configuration."
+	}
+	if uf.AlgorithmSource == findings.AlgSourceVariable {
+		uf.Recommendation = "The algorithm is chosen at runtime from `" + runtimeValue + "`, not fixed at this call site, " +
+			"so it could not be classified statically. This is the crypto-agile pattern when the value comes from configuration: " +
+			"check where it is set, and make sure a post-quantum algorithm name can be supplied there without a code change."
+	}
+
 	return uf
+}
+
+// PinnedProtocolRules are the rules that report a TLS version capped below
+// 1.3 in code. Their findings carry no algorithm: they are crypto-agility
+// observations (the cap blocks any post-quantum key exchange), identified by
+// rule ID in RawIdentifier.
+var PinnedProtocolRules = map[string]bool{
+	findings.RuleGoTLSMaxVersion:          true,
+	findings.RuleJavaSSLContextMaxVersion: true,
+}
+
+// algorithmSource classifies where the algorithm of a match comes from:
+//
+//   - hardcoded: the match resolved to an algorithm — a string literal or
+//     constant captured at the call site, or an algorithm-specific API
+//     (rsa.GenerateKey) whose rule names the algorithm;
+//   - variable: a value-generic rule (Cipher.getInstance($ALGO)) captured an
+//     argument that is not a literal and names no known algorithm, i.e. a
+//     variable or expression evaluated at runtime. The captured text is
+//     returned for the finding's note;
+//   - unknown: no algorithm and no algorithm argument (the algorithm is
+//     fixed elsewhere, e.g. by the EVP_PKEY_CTX passed to EVP_PKEY_keygen).
+func algorithmSource(m rawMatch, algName string) (source, runtimeValue string) {
+	if algName != "" {
+		return findings.AlgSourceHardcoded, ""
+	}
+	for _, key := range []string{"ALGO", "CIPHER", "TYPE", "METHOD"} {
+		mv, ok := m.MetaVars[key]
+		if !ok {
+			continue
+		}
+		text := strings.TrimSpace(mv.Text)
+		if text == "" || isQuotedLiteral(text) {
+			continue
+		}
+		// One line, bounded: the capture can be an arbitrary expression.
+		text = strings.Join(strings.Fields(text), " ")
+		if len(text) > 60 {
+			text = text[:57] + "..."
+		}
+		return findings.AlgSourceVariable, strings.ReplaceAll(text, "`", "'")
+	}
+	return findings.AlgSourceUnknown, ""
 }
 
 // extractAlgorithm derives a canonical algorithm name from the match. Thin

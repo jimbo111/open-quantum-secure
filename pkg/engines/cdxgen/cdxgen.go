@@ -10,6 +10,7 @@ import (
 
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
 // rawBOM mirrors the CycloneDX JSON schema fields we need.
@@ -153,6 +154,7 @@ func normalize(c rawComponent, targetPath string) findings.UnifiedFinding {
 		RawIdentifier: rawID,
 		Dependency: &findings.Dependency{
 			Library: library,
+			Version: componentVersion(c.Version, c.PURL),
 		},
 	}
 
@@ -202,4 +204,13 @@ func (e *Engine) findBinary(extraDirs []string) string {
 
 func isExecutable(path string) bool {
 	return engines.IsExecutable(path)
+}
+
+// componentVersion returns the component's version, falling back to the
+// version in its Package URL ("pkg:npm/node-forge@1.3.1" -> "1.3.1").
+func componentVersion(version, purl string) string {
+	if version != "" {
+		return version
+	}
+	return quantum.PURLVersion(purl)
 }

@@ -193,6 +193,39 @@ to 0 on large repos. Any critical quantum-vulnerable finding caps the score at
 `--data-lifetime-years N` or `--sector medical|finance|state|gov|infra|telecom|code|generic`
 to weigh harvest-now-decrypt-later risk for long-lived data.
 
+**Crypto-agility.** The QRS says how much quantum-vulnerable cryptography
+you have; the agility report says how hard it is to swap. NIST CSWP 39
+(*Considerations for Achieving Crypto Agility*) defines crypto agility as the
+ability to replace algorithms in protocols, applications and infrastructure
+without disrupting operations, and RFC 7696 (BCP 201) asks for algorithm
+identifiers, negotiation and a transition path. CSWP 39 leaves a maturity
+model to future work, so the scanner does not invent a level: it reports five
+independent dimensions, each a 0–100 sub-score with the counts and locations
+behind it.
+
+| Dimension | What is measured | Evidence used |
+|---|---|---|
+| Algorithm indirection | Share of crypto call sites whose algorithm comes from configuration or a runtime value rather than a literal | per-finding `algorithmSource`: `hardcoded`, `variable`, `config`, `negotiated`, `library-default`, `unknown` |
+| Negotiation & hybrid readiness | Share of negotiation points that offer a hybrid ML-KEM key exchange | probed TLS/SSH endpoints, key-exchange lists in configs (`ssl_ecdh_curve`, `Groups`, `KexAlgorithms`, Go `CurvePreferences`), settings and code that exclude TLS 1.3 |
+| Library PQC readiness | Share of crypto libraries at a version that ships ML-KEM / ML-DSA | dependency versions against a table of first PQC-capable releases (OpenSSL 3.5, Go 1.24, JDK 24, Bouncy Castle 1.79, OpenSSH 10.0, liboqs 0.12, rustls 0.23.27, .NET 10) |
+| Size headroom | Share of fixed-size buffers and columns on crypto data paths that can hold PQC keys, signatures and ciphertexts | impact-graph constraints |
+| Inventory coverage | Which layers were scanned: code, dependencies, binaries, config, network | engines that ran |
+
+A dimension the scan could not observe is reported as **not assessed** with
+the reason and stays out of the overall score (the mean of the assessed
+dimensions) — it is never given a number. The report ends with up to five
+concrete actions, for example *"Upgrade Bouncy Castle (bcprov) 1.78 to >=
+1.79"* or *"Add X25519MLKEM768 as the first entry of ssl_ecdh_curve at
+deploy/nginx.conf:7"*.
+
+The report is the `agility` object in JSON, a section in the HTML report, a
+short block in the table summary, `oqs:agility:*` run properties in SARIF and
+metadata properties in the CBOM. Each finding carries `algorithmSource`
+(`oqs:algorithmSource` in SARIF/CBOM, a CSV column), and CBOM library
+components carry `oqs:pqcReady` / `oqs:pqcMinVersion`. To gate CI on it, pass
+`--min-agility N` or set `policy.minAgility` in `.oqs-scanner.yaml`; a scan
+with nothing to assess passes.
+
 **Compliance gates.** Running with `--compliance` adds a pass/fail section
 per framework, and the exit code follows `--ci-mode`. Here is the same demo
 directory checked against CNSA 2.0 (real output, trimmed):
@@ -328,6 +361,7 @@ needs.
 | `--compliance id[,id]` | Enforce one or more frameworks, or `all` |
 | `--ci-mode blocking\|advisory\|silent` | `blocking` (default) exits 1 on violations. `advisory` warns and exits 0. `silent` prints no policy output and exits 0. |
 | `--fail-on critical\|high\|medium\|low` | Exit 1 if any finding is at or above this severity |
+| `--min-agility N` | Exit 1 if the crypto-agility score (0–100) is below `N`; also `policy.minAgility` in the config file |
 | `--webhook-url https://...` | POST the JSON results when the scan finishes |
 | `--upload`, `--api-key`, `--remote-cache`, `--remote-cache-branch` | Optional OQS platform integration |
 

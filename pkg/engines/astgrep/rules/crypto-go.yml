@@ -216,6 +216,32 @@ rules:
     metadata:
       primitive: key-agree
 
+  # tls.Config{MaxVersion: tls.VersionTLS12} and cfg.MaxVersion =
+  # tls.VersionTLS12 (or older): the connection can never negotiate TLS 1.3,
+  # the only TLS version with ML-KEM key exchange, so no toolchain upgrade
+  # makes it quantum-safe. Reported as a crypto-agility observation without
+  # an algorithm (the protocol itself is inventoried by crypto-go-tls-config).
+  - id: crypto-go-tls-max-version
+    language: go
+    rule:
+      any:
+        - kind: keyed_element
+          all:
+            - has:
+                field: key
+                regex: "^MaxVersion$"
+            - has:
+                field: value
+                pattern: $VERSION
+        - pattern: $CFG.MaxVersion = $VERSION
+    constraints:
+      VERSION:
+        regex: "^tls\\.Version(TLS1[012]|SSL30)$"
+    message: "Go crypto/tls MaxVersion below TLS 1.3: $VERSION"
+    severity: warning
+    metadata:
+      primitive: protocol
+
   # ecdh.P256() / P384() / P521() / X25519(): the curve selector is captured
   # and mapped by the wrapper (X25519 is reported as X25519, the NIST curves
   # as ECDH with the curve name).

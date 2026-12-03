@@ -162,5 +162,5 @@ func (e *Engine) scanConfigFile(path string) ([]findings.UnifiedFinding, error) 
 	// On partial parse errors (e.g., multi-doc YAML with one bad doc),
 	// continue with whatever key-value pairs were successfully extracted.
 
-	return matchCryptoParams(path, kvPairs), nil
+	return append(matchCryptoParams(path, kvPairs), agilityNotes(path, kvPairs)...), nil
 }

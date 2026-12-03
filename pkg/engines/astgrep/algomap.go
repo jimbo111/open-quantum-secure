@@ -42,6 +42,7 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-go-hmac-new":              {"HMAC", "mac"},
 	"crypto-go-tls-config":            {"TLS", "protocol"},
 	"crypto-go-tls-curve-preferences": {"", "key-agree"},
+	"crypto-go-tls-max-version":       {"", "protocol"},
 	"crypto-go-ecdh-generate-key":     {"ECDH", "key-agree"},
 	"crypto-go-mlkem-768":             {"ML-KEM-768", "kem"},
 	"crypto-go-mlkem-1024":            {"ML-KEM-1024", "kem"},
@@ -54,6 +55,8 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-java-mac":                {"", "mac"},
 	"crypto-java-signature":          {"", "signature"},
 	"crypto-java-key-agreement":      {"", "key-agree"},
+	// Agility observation, no algorithm (see pinnedProtocolRules).
+	"crypto-java-ssl-context-max-version": {"", "protocol"},
 	// Python
 	"crypto-python-hashlib-new":                             {"", "hash"},
 	"crypto-python-hashlib-sha256":                          {"SHA-256", "hash"},

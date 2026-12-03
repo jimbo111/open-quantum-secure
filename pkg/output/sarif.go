@@ -233,14 +233,48 @@ func WriteSARIFWithOptions(w io.Writer, result ScanResult, opts SARIFOptions) er
 		},
 		Results: results,
 	}
+	if a := result.Agility; a != nil {
+		// Crypto-agility report as run properties: overall score plus each
+		// dimension's sub-score ("not-assessed" when the scan could not
+		// observe it) and the recommended actions.
+		run.Properties = map[string]any{}
+		if a.Assessed && a.Score != nil {
+			run.Properties["oqs:agility:score"] = *a.Score
+			run.Properties["oqs:agility:grade"] = a.Grade
+		} else {
+			run.Properties["oqs:agility:score"] = "not-assessed"
+		}
+		for _, d := range a.Dimensions {
+			if d.Assessed && d.Score != nil {
+				run.Properties["oqs:agility:"+d.ID] = *d.Score
+				run.Properties["oqs:agility:"+d.ID+":summary"] = d.Summary
+			} else {
+				run.Properties["oqs:agility:"+d.ID] = "not-assessed"
+				run.Properties["oqs:agility:"+d.ID+":summary"] = d.Reason
+			}
+		}
+		if len(a.Actions) > 0 {
+			actions := make([]string, 0, len(a.Actions))
+			for _, act := range a.Actions {
+				actions = append(actions, act.Action)
+			}
+			run.Properties["oqs:agility:actions"] = actions
+		}
+	}
 	if droppedSafe > 0 || droppedCap > 0 {
-		run.Properties = map[string]any{
+		dropped := map[string]any{
 			"oqs:totalFindings":     len(result.Findings),
 			"oqs:emittedResults":    len(results),
 			"oqs:droppedSafeOrInfo": droppedSafe,
 			"oqs:droppedOverCap":    droppedCap,
 			"oqs:maxResults":        opts.MaxResults,
 			"oqs:fullInventoryHint": "Use --format json, csv or cbom for the complete inventory.",
+		}
+		if run.Properties == nil {
+			run.Properties = map[string]any{}
+		}
+		for k, v := range dropped {
+			run.Properties[k] = v
 		}
 		msg := fmt.Sprintf("SARIF output contains %d of %d findings: %d quantum-safe or info findings omitted",
 			len(results), len(result.Findings), droppedSafe)

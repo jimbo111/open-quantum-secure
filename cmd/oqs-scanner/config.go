@@ -175,6 +175,7 @@ policy:
   #   - "SHA-1"
   # requirePQC: false
   # minQRS: 0
+  # minAgility: 0       # minimum crypto-agility score (0 = off); also --min-agility
 
 upload:
   # autoUpload: false   # auto-upload CBOM after scan

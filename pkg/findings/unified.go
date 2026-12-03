@@ -55,6 +55,15 @@ type Dependency struct {
 	// known. Participates in DedupeKey so two findings for the same library
 	// at different versions don't collapse into one.
 	Version string `json:"version,omitempty"`
+
+	// PQC readiness of the library at this version (crypto-agility
+	// analysis, see pkg/quantum/agility_libs.go). PQCReady is "yes", "no"
+	// or "unknown"; empty when the library is not in the readiness table.
+	// PQCMinVersion is the first release with standardized PQC support and
+	// PQCNote says what that release provides / what to upgrade to.
+	PQCReady      string `json:"pqcReady,omitempty"`
+	PQCMinVersion string `json:"pqcMinVersion,omitempty"`
+	PQCNote       string `json:"pqcNote,omitempty"`
 }
 
 // QuantumRisk represents the quantum computing threat level.
@@ -110,6 +119,11 @@ type UnifiedFinding struct {
 	TargetAlgorithm  string            `json:"targetAlgorithm,omitempty"`  // PQC replacement algorithm
 	TargetStandard   string            `json:"targetStandard,omitempty"`   // NIST standard reference
 	MigrationSnippet *MigrationSnippet `json:"migrationSnippet,omitempty"` // language-specific PQC migration example
+
+	// AlgorithmSource says where the algorithm choice at this location comes
+	// from, which decides how hard it is to swap (crypto-agility): one of the
+	// AlgSource* constants. Not part of DedupeKey.
+	AlgorithmSource string `json:"algorithmSource,omitempty"`
 
 	// TLS network probe fields (populated by tls-probe engine, Sprint 1).
 	NegotiatedGroup     uint16 `json:"negotiatedGroup,omitempty"`     // IANA TLS SupportedGroup codepoint (0 = none/unknown)

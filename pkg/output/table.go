@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/findings"
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
 // useColor forces colour on regardless of the writer. Tests set it; normal
@@ -113,6 +116,11 @@ func WriteTable(w io.Writer, result ScanResult) error {
 		// IDENTIFIER cell.
 		if name == "" && f.RawIdentifier != "" {
 			name = truncate(f.RawIdentifier, 40)
+		}
+		// Crypto-agility observations are settings, not assets.
+		if f.IsAgilityNote() || f.IsCodeTLSPin() {
+			typ = "agility"
+			name = truncate(strings.TrimPrefix(f.RawIdentifier, findings.AgilityNotePrefix), 40)
 		}
 
 		// Migration target hint (compact, e.g. "→ ML-KEM-768").
@@ -261,6 +269,8 @@ func WriteTable(w io.Writer, result ScanResult) error {
 			colorize(gradeColor, fmt.Sprintf("%d/100", result.QRS.Score)),
 			colorize(gradeColor, result.QRS.Grade))
 
+		writeAgilitySummary(w, result.Agility, colorize)
+
 		if result.Summary.QuantumVulnerable > 0 {
 			fmt.Fprintf(w, "\n%s\n", colorize("90", "Tip: run with --format html for a detailed report, or --compliance cnsa-2.0 to evaluate CNSA 2.0 posture."))
 		}
@@ -344,4 +354,42 @@ func isNetworkArtifact(artifactType string) bool {
 		return true
 	}
 	return strings.HasSuffix(artifactType, "-endpoint")
+}
+
+// writeAgilitySummary prints the short crypto-agility block of the table
+// summary: the overall score, one compact line of per-dimension sub-scores
+// ("n/a" = not assessed) and the top three actions. Nothing is printed when
+// no substantive dimension could be assessed.
+func writeAgilitySummary(w io.Writer, a *quantum.AgilityReport, colorize func(code, s string) string) {
+	if a == nil || !a.Assessed || a.Score == nil {
+		return
+	}
+	color := "1;31"
+	switch {
+	case *a.Score >= 85:
+		color = "1;32"
+	case *a.Score >= 70:
+		color = "34"
+	case *a.Score >= 50:
+		color = "33"
+	case *a.Score >= 30:
+		color = "1;33"
+	}
+	fmt.Fprintf(w, "Crypto-Agility Score:    %s (Grade: %s)\n",
+		colorize(color, fmt.Sprintf("%d/100", *a.Score)), colorize(color, a.Grade))
+	parts := make([]string, 0, len(a.Dimensions))
+	for _, d := range a.Dimensions {
+		v := "n/a"
+		if d.Assessed && d.Score != nil {
+			v = fmt.Sprintf("%d", *d.Score)
+		}
+		parts = append(parts, strings.ToLower(d.Name)+" "+v)
+	}
+	fmt.Fprintf(w, "  %s\n", colorize("90", strings.Join(parts, " · ")))
+	for i, act := range a.Actions {
+		if i == 3 {
+			break
+		}
+		fmt.Fprintf(w, "  %d. %s\n", i+1, act.Action)
+	}
 }

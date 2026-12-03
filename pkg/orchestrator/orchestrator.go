@@ -966,6 +966,9 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	classifyStart := time.Now()
 	classifyFindings(allFindings)
 	attachMigrationSnippets(allFindings)
+	// Crypto-agility annotations: library PQC readiness and where each
+	// algorithm choice comes from (hardcoded / variable / config / ...).
+	quantum.AnnotateAgility(allFindings)
 	metrics.ClassifyDur = time.Since(classifyStart)
 
 	// Run impact analysis when requested and mode is full (not diff/quick).
@@ -1076,6 +1079,10 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 			} else {
 				mergeAlgorithm(winner, f)
 			}
+
+			// Keep the most specific statement of where the algorithm comes
+			// from (an engine that saw the literal beats a generic default).
+			winner.AlgorithmSource = findings.MoreSpecificAlgSource(winner.AlgorithmSource, f.AlgorithmSource)
 
 			// Propagate reachability: ReachableYes > ReachableUnknown > ReachableNo.
 			// Any engine confirming reachability overrides unknown/no.

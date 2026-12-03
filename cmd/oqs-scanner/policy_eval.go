@@ -227,6 +227,7 @@ func evaluatePolicy(cfg config.Config, failOn string, results []findings.Unified
 		RequirePQC:           cfg.Policy.RequirePQC,
 		MaxQuantumVulnerable: cfg.Policy.MaxQuantumVulnerable,
 		MinQRS:               cfg.Policy.MinQRS,
+		MinAgility:           cfg.Policy.MinAgility,
 	}
 	// Reject MinQRS out of [0,100] and negative MaxQuantumVulnerable BEFORE
 	// running Evaluate — otherwise a typo'd `policy.minQRS: 200` silently
@@ -240,6 +241,7 @@ func evaluatePolicy(cfg config.Config, failOn string, results []findings.Unified
 		QuantumSafe:       scanResult.Summary.QuantumSafe,
 		QuantumResistant:  scanResult.Summary.QuantumResistant,
 	}
+	setAgilitySummary(&summary, scanResult)
 	policyResult := policy.Evaluate(pol, results, scanResult.QRS, summary)
 	if !policyResult.Pass {
 		for _, v := range policyResult.Violations {
@@ -355,6 +357,7 @@ func evaluatePolicyAdvisory(cfg config.Config, failOn string, results []findings
 		RequirePQC:           cfg.Policy.RequirePQC,
 		MaxQuantumVulnerable: cfg.Policy.MaxQuantumVulnerable,
 		MinQRS:               cfg.Policy.MinQRS,
+		MinAgility:           cfg.Policy.MinAgility,
 	}
 	// Advisory mode never exits non-zero — surface validation errors as
 	// warnings instead of blocking the scan.
@@ -366,6 +369,7 @@ func evaluatePolicyAdvisory(cfg config.Config, failOn string, results []findings
 		QuantumSafe:       scanResult.Summary.QuantumSafe,
 		QuantumResistant:  scanResult.Summary.QuantumResistant,
 	}
+	setAgilitySummary(&summary, scanResult)
 	policyResult := policy.Evaluate(pol, results, scanResult.QRS, summary)
 	if !policyResult.Pass {
 		for _, v := range policyResult.Violations {
@@ -387,4 +391,16 @@ func evaluateComplianceAdvisory(standards []string, results []findings.UnifiedFi
 		}
 		printComplianceResult("[ADVISORY] ", fw, results, strict)
 	}
+}
+
+// setAgilitySummary copies the crypto-agility verdict into the policy
+// summary for the minAgility rule.
+func setAgilitySummary(summary *policy.ScanSummary, scanResult output.ScanResult) {
+	a := scanResult.Agility
+	if a == nil || !a.Assessed || a.Score == nil {
+		return
+	}
+	summary.AgilityAssessed = true
+	summary.AgilityScore = *a.Score
+	summary.AgilityGrade = a.Grade
 }

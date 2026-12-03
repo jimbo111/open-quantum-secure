@@ -66,4 +66,8 @@ func tlsConfigs(groups []tls.CurveID) {
 	e := &tls.Config{CurvePreferences: groups}                                        // want: crypto-go-tls-config => TLS | nohit: crypto-go-tls-curve-preferences
 	b.CurvePreferences = []tls.CurveID{tls.CurveP256, tls.CurveP384}                  // want: crypto-go-tls-curve-preferences => ECDH
 	b.CurvePreferences = nil                                                          // nohit: crypto-go-tls-curve-preferences
+	f := &tls.Config{MaxVersion: tls.VersionTLS12}                                    // want: crypto-go-tls-config => TLS | want: crypto-go-tls-max-version => -
+	b.MaxVersion = tls.VersionTLS12                                                   // want: crypto-go-tls-max-version => -
+	b.MaxVersion = tls.VersionTLS13                                                   // nohit: crypto-go-tls-max-version
+	g := &tls.Config{MinVersion: tls.VersionTLS12}                                    // want: crypto-go-tls-config => TLS | nohit: crypto-go-tls-max-version
 }

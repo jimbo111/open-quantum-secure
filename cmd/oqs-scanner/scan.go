@@ -32,6 +32,7 @@ func scanCmd() *cobra.Command {
 		maxFileMB         int
 		engineNames       []string
 		failOn            string
+		minAgility        int
 		outputFile        string
 		excludePatterns   []string
 		noConfig          bool
@@ -139,6 +140,12 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 
 			// Apply config file as defaults; CLI flags override when explicitly set.
 			applyCommonConfigFallbacks(cmd, cfg, &format, &timeout, &maxFileMB, &engineNames, &excludePatterns, &failOn)
+			if cmd.Flags().Changed("min-agility") {
+				if minAgility < 0 || minAgility > 100 {
+					return fmt.Errorf("--min-agility must be in [0, 100] (got %d)", minAgility)
+				}
+				cfg.Policy.MinAgility = minAgility
+			}
 			if err := validateFailOn(failOn); err != nil {
 				return err
 			}
@@ -468,6 +475,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 	cmd.Flags().IntVar(&timeout, "timeout", 300, "Scan timeout in seconds (0 = no timeout)")
 	cmd.Flags().IntVar(&maxFileMB, "max-file-mb", 50, "Skip files larger than this (MB)")
 	cmd.Flags().StringSliceVar(&engineNames, "engine", nil, "Engines to use (default: all available). Example: --engine cipherscope,cryptoscan")
+	cmd.Flags().IntVar(&minAgility, "min-agility", 0, "Exit with code 1 if the crypto-agility score (0-100, see the agility section of the report) is below this value; 0 disables the check")
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit with code 1 if any finding is at or above this severity (critical, high, medium, low)")
 	cmd.Flags().StringVar(&outputFile, "output", "", "Write output to file instead of stdout")
 	cmd.Flags().StringSliceVar(&excludePatterns, "exclude", nil, "Glob patterns to exclude from scan (comma-separated)")

@@ -61,6 +61,16 @@ h2 { font-size: 1.125rem; font-weight: 600; color: #1e293b; margin-bottom: 12px;
 }
 .score-na { font-size: 2rem; font-weight: 600; color: #94a3b8; }
 
+/* Crypto-agility */
+table.agility td { white-space: normal; max-width: none; overflow: visible; text-overflow: unset; }
+table.agility td.agility-score { white-space: nowrap; font-weight: 700; }
+.agility-bar { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: #e2e8f0; vertical-align: middle; margin-right: 8px; overflow: hidden; }
+.agility-bar span { display: block; height: 100%; }
+.agility-evidence { margin: 6px 0 0; padding-left: 18px; color: #64748b; font-size: 0.8125rem; }
+.agility-actions { margin: 8px 0 0; padding-left: 22px; }
+.agility-actions li { margin-bottom: 6px; }
+.agility-na { color: #94a3b8; font-weight: 600; }
+
 /* Risk Breakdown */
 .risk-grid {
   display: flex;
@@ -309,6 +319,42 @@ summary:hover { text-decoration: underline; }
       </div>
     </div>
   </div>
+
+  <!-- Crypto-agility: how hard the inventory is to migrate -->
+  {{with .Agility}}
+  <div class="card" id="crypto-agility">
+    <h2>Crypto-agility</h2>
+    <p class="note">How hard is this cryptography to replace? Each dimension is scored 0&ndash;100 from the evidence listed; a dimension the scan could not observe is marked &ldquo;not assessed&rdquo; and left out of the overall score.
+      {{if .Assessed}}Overall: <strong>{{.Score}}/100</strong> <span class="badge" style="background:{{gradeColor .Grade}};color:#fff">{{.Grade}}</span>{{else}}Overall: <span class="agility-na">not assessed</span> (nothing to assess beyond inventory coverage).{{end}}</p>
+    <div class="table-wrapper">
+      <table class="agility">
+        <thead><tr><th>Dimension</th><th>Score</th><th>Evidence</th></tr></thead>
+        <tbody>
+        {{range .Dimensions}}
+          <tr>
+            <td><strong>{{.Name}}</strong></td>
+            {{if .Assessed}}
+            <td class="agility-score"><span class="agility-bar"><span style="width:{{.Score}}%;background:{{agilityColor .Score}}"></span></span>{{.Score}}</td>
+            <td>{{.Summary}}
+              {{if .Evidence}}<ul class="agility-evidence">{{range .Evidence}}<li>{{.}}</li>{{end}}</ul>{{end}}</td>
+            {{else}}
+            <td class="agility-score"><span class="agility-na">not assessed</span></td>
+            <td>{{.Reason}}</td>
+            {{end}}
+          </tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if .Actions}}
+    <h3 style="margin-top:16px;font-size:0.9375rem;">Top actions</h3>
+    <ol class="agility-actions">
+      {{range .Actions}}<li>{{.Action}}{{if .Evidence}} <span style="color:#64748b;font-size:0.8125rem;">({{joinStrings .Evidence ", "}})</span>{{end}}</li>{{end}}
+    </ol>
+    {{end}}
+    <p class="note" style="margin-top:12px;">{{.Method}}</p>
+  </div>
+  {{end}}
 
   <!-- Executive summary: one row per algorithm / library -->
   {{if .Groups}}
