@@ -285,3 +285,78 @@ func TestNormalizeClassify_BrokenDigestSignaturesKeepName(t *testing.T) {
 		}
 	}
 }
+
+// ct-lookup reports a certificate as two findings at two synthetic
+// locations: "#cert-sig:<serial>" for the issuer's signature and
+// "#cert:<serial>" for the subject key. When the signature is over a broken
+// digest its name ("SHA1-RSA", "md2WithRSAEncryption") starts with or
+// contains the key's family, so the pipeline must neither normalize it down
+// to that family nor fold or merge it with the key finding, in either input
+// order: the deprecated verdict has to survive next to the plain
+// quantum-vulnerable key.
+func TestPipeline_CTLookupBrokenDigestSigNotFoldedIntoKey(t *testing.T) {
+	ct := func(kind, name string, keySize int) findings.UnifiedFinding {
+		return findings.UnifiedFinding{
+			Location: findings.Location{
+				File:         "(ct-lookup)/legacy.example#" + kind + ":5A17C0DE",
+				ArtifactType: "ct-log",
+			},
+			Algorithm:     alg(name, "signature", keySize),
+			Confidence:    findings.ConfidenceMedium,
+			SourceEngine:  "ct-lookup",
+			RawIdentifier: "ct-" + kind + ":legacy.example|" + name + "|5A17C0DE",
+		}
+	}
+	for _, sigName := range []string{
+		"SHA1-RSA", "MD5-RSA", "ECDSA-SHA1", "DSA-SHA1",
+		"md2WithRSAEncryption", "md4WithRSAEncryption", "md5WithRSA", "dsaWithSHA",
+	} {
+		for _, sigFirst := range []bool{true, false} {
+			sig, key := ct("cert-sig", sigName, 0), ct("cert", "RSA", 2048)
+			// A second certificate of the host with a sound signature.
+			other := ct("cert-sig", "RSA", 0)
+			other.Location.File = "(ct-lookup)/legacy.example#cert-sig:0DDBA11"
+			ff := []findings.UnifiedFinding{key, other, sig}
+			if sigFirst {
+				ff = []findings.UnifiedFinding{sig, other, key}
+			}
+			normalizeFindings(ff)
+			ff = dedupe(ff)
+			classifyFindings(ff)
+			if len(ff) != 3 {
+				t.Fatalf("%s: %d findings after dedupe, want 3", sigName, len(ff))
+			}
+			var gotSig, gotKey, gotOther *findings.UnifiedFinding
+			for i := range ff {
+				switch ff[i].Location.File {
+				case sig.Location.File:
+					gotSig = &ff[i]
+				case key.Location.File:
+					gotKey = &ff[i]
+				case other.Location.File:
+					gotOther = &ff[i]
+				}
+			}
+			if gotSig == nil || gotKey == nil || gotOther == nil {
+				t.Fatalf("%s: a finding lost its location: %+v", sigName, ff)
+			}
+			if gotSig.Algorithm.Name != sigName || gotSig.QuantumRisk != findings.QRDeprecated ||
+				gotSig.Severity != findings.SevCritical || gotSig.TargetAlgorithm != "ML-DSA-65" {
+				t.Errorf("%s: cert-sig = %q %s/%s → %q, want the name kept, deprecated/critical → ML-DSA-65",
+					sigName, gotSig.Algorithm.Name, gotSig.QuantumRisk, gotSig.Severity, gotSig.TargetAlgorithm)
+			}
+			// The registry spells a sized RSA key "RSA-2048"; that is the
+			// key finding's own canonical name, not the signature's.
+			for f, want := range map[*findings.UnifiedFinding]string{gotKey: "RSA-2048", gotOther: "RSA"} {
+				if f.Algorithm.Name != want || f.QuantumRisk != findings.QRVulnerable || f.Severity == findings.SevCritical {
+					t.Errorf("%s: %s = %q %s/%s, want %s quantum-vulnerable", sigName, f.Location.File,
+						f.Algorithm.Name, f.QuantumRisk, f.Severity, want)
+				}
+			}
+			if gotKey.Algorithm.KeySize != 2048 || gotSig.Algorithm.KeySize != 0 {
+				t.Errorf("%s: key size leaked between findings: key %d, sig %d", sigName,
+					gotKey.Algorithm.KeySize, gotSig.Algorithm.KeySize)
+			}
+		}
+	}
+}

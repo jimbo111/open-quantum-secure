@@ -27,15 +27,12 @@ import (
 
 func TestSigAlgoName_AllRSAVariants(t *testing.T) {
 	rsaCases := []x509.SignatureAlgorithm{
-		x509.SHA1WithRSA,
 		x509.SHA256WithRSA,
 		x509.SHA384WithRSA,
 		x509.SHA512WithRSA,
 		x509.SHA256WithRSAPSS,
 		x509.SHA384WithRSAPSS,
 		x509.SHA512WithRSAPSS,
-		x509.MD2WithRSA,
-		x509.MD5WithRSA,
 	}
 	for _, alg := range rsaCases {
 		if got := sigAlgoName(alg); got != "RSA" {
@@ -46,7 +43,6 @@ func TestSigAlgoName_AllRSAVariants(t *testing.T) {
 
 func TestSigAlgoName_AllECDSAVariants(t *testing.T) {
 	ecdsaCases := []x509.SignatureAlgorithm{
-		x509.ECDSAWithSHA1,
 		x509.ECDSAWithSHA256,
 		x509.ECDSAWithSHA384,
 		x509.ECDSAWithSHA512,
@@ -59,7 +55,7 @@ func TestSigAlgoName_AllECDSAVariants(t *testing.T) {
 }
 
 func TestSigAlgoName_DSA(t *testing.T) {
-	for _, alg := range []x509.SignatureAlgorithm{x509.DSAWithSHA1, x509.DSAWithSHA256} {
+	for _, alg := range []x509.SignatureAlgorithm{x509.DSAWithSHA256} {
 		if got := sigAlgoName(alg); got != "DSA" {
 			t.Errorf("sigAlgoName(%v) = %q, want DSA", alg, got)
 		}

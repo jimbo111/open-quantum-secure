@@ -40,7 +40,7 @@ type certRecord struct {
 	IssuerName      string
 	CommonName      string
 	NameValue       string
-	SigAlgorithm    string // family name compatible with quantum.ClassifyAlgorithm ("RSA", "ECDSA", etc.)
+	SigAlgorithm    string // name compatible with quantum.ClassifyAlgorithm: the family ("RSA", "ECDSA"), or a digest-qualified name when the digest is broken ("SHA1-RSA", "md2WithRSAEncryption")
 	PubKeyAlgorithm string // same family; may differ from SigAlgorithm for cross-signed certs
 	PubKeySize      int    // bits; 0 when unavailable
 	PubKeyCurve     string // curve name for ECDSA (e.g. "P-256"); empty otherwise
@@ -206,7 +206,7 @@ func x509ToRecord(cert *x509.Certificate) certRecord {
 	if cert.SignatureAlgorithm == x509.UnknownSignatureAlgorithm {
 		// crypto/x509 has no constant for ML-DSA, SLH-DSA or other algorithms
 		// it cannot verify; String() would yield "0". Name it from the OID.
-		rec.SigAlgorithm = algorithmNameFromOID(tbsSignatureOID(cert.RawTBSCertificate))
+		rec.SigAlgorithm = sigAlgorithmNameFromOID(tbsSignatureOID(cert.RawTBSCertificate))
 	}
 	rec.PubKeyAlgorithm, rec.PubKeySize, rec.PubKeyCurve = pubKeyDetails(cert.PublicKey)
 	if rec.PubKeyAlgorithm == "unknown" {
@@ -337,22 +337,44 @@ func isDottedOID(name string) bool {
 	return true
 }
 
-// sigAlgoName maps an x509.SignatureAlgorithm to a family name recognised by
-// quantum.ClassifyAlgorithm (e.g. "RSA", "ECDSA", "Ed25519").
+// sigAlgorithmNameFromOID names a certificate signature algorithm from its
+// OID. It is algorithmNameFromOID, except that a signature over a classically
+// broken digest (md2/md4WithRSAEncryption, which crypto/x509 does not parse,
+// and the OIW md5WithRSA / dsaWithSHA forms) keeps its X.509 object name:
+// the bare family would hide that the certificate is forgeable today.
+func sigAlgorithmNameFromOID(oid string) string {
+	if name := quantum.LookupClassicalSigAlgName(oid); quantum.BrokenSignatureDigest(name) != "" {
+		return name
+	}
+	return algorithmNameFromOID(oid)
+}
+
+// sigAlgoName maps an x509.SignatureAlgorithm to a name recognised by
+// quantum.ClassifyAlgorithm. A signature over a sound digest is reported as
+// its family ("RSA", "ECDSA", "Ed25519"). One over a classically broken
+// digest (MD2, MD5, SHA-1) keeps Go's digest-qualified spelling ("MD5-RSA",
+// "SHA1-RSA", "ECDSA-SHA1", "DSA-SHA1"), which the classifier rates
+// deprecated rather than merely quantum-vulnerable.
 func sigAlgoName(alg x509.SignatureAlgorithm) string {
+	full := alg.String()
+	if alg == x509.MD2WithRSA {
+		full = "MD2-RSA" // Go has the constant but no name for it
+	}
+	if quantum.BrokenSignatureDigest(full) != "" {
+		return full
+	}
 	switch alg {
-	case x509.SHA1WithRSA, x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA,
-		x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS,
-		x509.MD2WithRSA, x509.MD5WithRSA:
+	case x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA,
+		x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS:
 		return "RSA"
-	case x509.ECDSAWithSHA1, x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512:
+	case x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512:
 		return "ECDSA"
 	case x509.PureEd25519:
 		return "Ed25519"
-	case x509.DSAWithSHA1, x509.DSAWithSHA256:
+	case x509.DSAWithSHA256:
 		return "DSA"
 	default:
-		return alg.String()
+		return full
 	}
 }
 

@@ -131,7 +131,6 @@ func TestSigAlgoName_RSA(t *testing.T) {
 		x509.SHA384WithRSA,
 		x509.SHA512WithRSA,
 		x509.SHA256WithRSAPSS,
-		x509.MD5WithRSA,
 	}
 	for _, alg := range cases {
 		if got := sigAlgoName(alg); got != "RSA" {
