@@ -503,6 +503,9 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 	if kex, ok := resolveWeakSSHKex(upperName); ok {
 		return classifyWeakSSHKex(kex)
 	}
+	if upperName == strings.ToUpper(TLS12FallbackName) {
+		return classifyTLS12Fallback()
+	}
 	if sig, ok := goX509SignatureNames[upperName]; ok {
 		// Go's x509.SignatureAlgorithm.String() spelling ("SHA256-RSA",
 		// "ECDSA-SHA384"): always a certificate signature, whatever the
@@ -564,6 +567,15 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 				Recommendation:  "HMAC-MD5 is not collision-dependent, but MD5 is not an approved hash and gives at most 128-bit keys/tags. Migrate to HMAC-SHA-256 or HMAC-SHA-384.",
 				TargetAlgorithm: "HMAC-SHA-256",
 			}
+		}
+	}
+
+	// 0a. A bare digest name on a signature finding (Node's
+	// crypto.createSign('SHA256'), OpenSSL's EVP_DigestSign* with a digest):
+	// the digest only picks the hash, the signing key decides the scheme.
+	if normalizePrimitive(primitive) == "signature" {
+		if broken, ok := bareSignatureDigest(upperName, baseName); ok {
+			return classifyDigestSignature(name, broken)
 		}
 	}
 
@@ -755,6 +767,39 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 	return Classification{
 		Risk:     RiskUnknown,
 		Severity: SeverityLow,
+	}
+}
+
+// TLS12FallbackName is the algorithm name tls-probe puts on its
+// "<host:port>#tls12-fallback" finding: a server that negotiates a
+// post-quantum group in TLS 1.3 but still completes a classical TLS 1.2
+// handshake.
+const TLS12FallbackName = "TLS_1.2_Fallback"
+
+// TLS12FallbackTarget is the migration target of the TLS 1.2 fallback
+// finding: the hybrid group every client negotiates once TLS 1.2 is off.
+// Standard names the PQ component's FIPS, like the draft-hybrid entries in
+// migrationTargets.
+var TLS12FallbackTarget = MigrationTarget{Algorithm: "X25519MLKEM768", Standard: "FIPS 203"}
+
+// TLS12FallbackRemediation is the remediation sentence shared by the
+// classifier and tls-probe's suite-specific recommendation.
+const TLS12FallbackRemediation = "Disable TLS 1.2 on this endpoint (or, until legacy clients are gone, at least remove its static-RSA suites) so every client negotiates TLS 1.3 with a hybrid ML-KEM group (X25519MLKEM768)."
+
+// classifyTLS12Fallback classifies the TLS 1.2 fallback finding. It is not
+// an algorithm, so no family table can reach it; without this branch it was
+// an "unrecognized key exchange" with no migration target. The exposure is
+// limited to TLS-1.2-only clients (RFC 8446 downgrade protection covers the
+// rest), hence medium — the same rating as the TLSv1.2 protocol finding.
+func classifyTLS12Fallback() Classification {
+	return Classification{
+		Risk:     RiskVulnerable,
+		Severity: SeverityMedium,
+		HNDLRisk: HNDLImmediate,
+		Recommendation: "HNDL risk: IMMEDIATE — the server negotiates a post-quantum group in TLS 1.3 but still accepts TLS 1.2, which has no post-quantum key exchange: sessions of TLS-1.2-only clients can be recorded now and decrypted later. " +
+			TLS12FallbackRemediation,
+		TargetAlgorithm: TLS12FallbackTarget.Algorithm,
+		TargetStandard:  TLS12FallbackTarget.Standard,
 	}
 }
 
@@ -1828,6 +1873,97 @@ func resolveCompoundSignature(name, upper string) (family, brokenDigest string, 
 		family = "SM2"
 	}
 	return family, brokenSignatureDigest(upper[:m[0]]), true
+}
+
+// bareDigestPrefixes are the hash-family prefixes (uppercase) that mark a
+// name as a plain message digest. MAC and KDF constructions (HMAC, HKDF,
+// PBKDF2, ...) are deliberately absent: a MAC tagged "signature" (JWT HS256)
+// is symmetric, not a key-determined public-key signature.
+var bareDigestPrefixes = []string{"MD2", "MD4", "MD5", "RIPEMD", "WHIRLPOOL", "BLAKE", "SM3", "LSH", "HAS-160", "GOST R 34.11", "GOST3411", "STREEBOG"}
+
+// signatureSchemeTokens are the scheme names whose presence means a name is
+// more than a bare digest; such names are left to the family tables.
+var signatureSchemeTokens = []string{"RSA", "DSA", "ECC", "ED25519", "ED448", "SM2", "MAC", "WITH"}
+
+// bareSignatureDigest reports whether upper names nothing but a message
+// digest ("SHA256", "SHA-512/256", "SHA3-384", "MD5"). broken is the display
+// name of the digest when it is classically broken and "" otherwise. base is
+// the extractBaseName result for the same name. Inputs must be uppercase /
+// canonical as in classifyAlgorithm.
+func bareSignatureDigest(upper, base string) (broken string, ok bool) {
+	if pqcSafeFamilies[base] || preStandardPQC[base] || quantumVulnerableFamilies[base] {
+		return "", false
+	}
+	for _, tok := range signatureSchemeTokens {
+		if strings.Contains(upper, tok) {
+			return "", false
+		}
+	}
+	isDigest := false
+	if rest, found := strings.CutPrefix(upper, "SHA"); found {
+		// "SHA", "SHA1", "SHA-256", "SHA_384", "SHA3-256", "SHAKE128" — but
+		// not an unrelated word that merely starts with the letters.
+		isDigest = rest == "" || rest[0] == '-' || rest[0] == '_' ||
+			(rest[0] >= '0' && rest[0] <= '9') || strings.HasPrefix(rest, "KE")
+	} else {
+		for _, p := range bareDigestPrefixes {
+			if strings.HasPrefix(upper, p) {
+				isDigest = true
+				break
+			}
+		}
+	}
+	if !isDigest {
+		return "", false
+	}
+	if b := brokenSignatureDigest(upper); b != "" {
+		return b, true
+	}
+	if deprecatedAlgorithms[base] {
+		return base, true
+	}
+	return "", true
+}
+
+// IsKeyDeterminedSignature reports whether a finding names only the message
+// digest of a signature operation (name "SHA-256", primitive "signature"),
+// so the signature scheme is decided by the signing key and is not known.
+// Such a finding is a different asset from the hash of the same name.
+func IsKeyDeterminedSignature(name, primitive string) bool {
+	if normalizePrimitive(primitive) != "signature" {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	upper := strings.ToUpper(name)
+	if _, ok := goX509SignatureNames[upper]; ok {
+		return false
+	}
+	_, ok := bareSignatureDigest(upper, extractBaseNameUpper(name, upper))
+	return ok
+}
+
+// classifyDigestSignature classifies a signature finding that names only its
+// digest. Every scheme the key can select (RSA, ECDSA, DSA, EdDSA) is
+// classical, so the finding is quantum-vulnerable whichever it is; the
+// target is the ML-DSA-65 floor used for signatures of unknown strength. A
+// classically broken digest makes the signature forgeable today, like the
+// compound "<digest>with<scheme>" names.
+func classifyDigestSignature(digest, broken string) Classification {
+	c := Classification{
+		Risk:     RiskVulnerable,
+		Severity: SeverityHigh,
+		HNDLRisk: HNDLDeferred,
+		Recommendation: "HNDL risk: DEFERRED — " + digest + " only selects the message digest of this signature; the signing key's type decides the scheme (RSA, ECDSA, DSA or EdDSA), and every one of them is classical and broken by Shor's algorithm. " +
+			"Identify the key type, then migrate the signature to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Only future signatures are at risk (past signatures remain valid).",
+		TargetAlgorithm: "ML-DSA-65",
+		TargetStandard:  "FIPS 204",
+	}
+	if broken != "" {
+		c.Risk = RiskDeprecated
+		c.Severity = SeverityCritical
+		c.Recommendation = "The " + broken + " digest in this signature is classically broken (collisions): signatures over it can be forged today. Re-sign with SHA-256 or stronger now. " + c.Recommendation
+	}
+	return c
 }
 
 // brokenSignatureDigest returns the display name of the digest part of a

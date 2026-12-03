@@ -469,12 +469,12 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 		detail := "TLS-1.2-only clients negotiate classical KEX (HNDL-exposed): the server offers " +
 			groupInfo.Name + " in TLS 1.3 but still accepts TLS 1.2, where no post-quantum key exchange exists. " +
 			"TLS 1.3 clients are not affected (RFC 8446 downgrade protection). " +
-			"Disable TLS 1.2 once no legacy clients remain."
+			quantum.TLS12FallbackRemediation
 		if isStaticRSASuite(result.TLS12CipherSuite, result.TLS12CipherSuiteName) {
 			sev = findings.SevHigh
 			detail = "TLS-1.2-only clients negotiate static RSA key transport (HNDL-exposed, no forward secrecy): " +
 				"every recorded session is decryptable with the server key alone. " +
-				"Remove TLS_RSA_* suites now and disable TLS 1.2 once no legacy clients remain."
+				"Remove TLS_RSA_* suites now. " + quantum.TLS12FallbackRemediation
 		}
 		f := findings.UnifiedFinding{
 			Location: findings.Location{
@@ -483,7 +483,7 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 				ArtifactType: "tls-endpoint",
 			},
 			Algorithm: &findings.Algorithm{
-				Name:      "TLS_1.2_Fallback",
+				Name:      quantum.TLS12FallbackName,
 				Primitive: "key-exchange",
 			},
 			Confidence:     findings.ConfidenceHigh,
@@ -493,7 +493,12 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 			Severity:       sev,
 			HNDLRisk:       "immediate",
 			Recommendation: detail + " TLS 1.2 cipher: " + result.TLS12CipherSuiteName + ".",
-			RawIdentifier:  "tls12-fallback:" + result.TLS12CipherSuiteName + "|" + result.Target,
+			// The migration target is the hybrid group every client reaches
+			// once TLS 1.2 is off; the orchestrator keeps this verdict (see
+			// keepEngineDetail) because the suite decides the severity.
+			TargetAlgorithm: quantum.TLS12FallbackTarget.Algorithm,
+			TargetStandard:  quantum.TLS12FallbackTarget.Standard,
+			RawIdentifier:   "tls12-fallback:" + result.TLS12CipherSuiteName + "|" + result.Target,
 		}
 		applyGroupFields(&f, result.NegotiatedGroupID, groupInfo, groupKnown)
 		ff = append(ff, f)

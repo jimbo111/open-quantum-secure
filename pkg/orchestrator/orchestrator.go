@@ -1364,12 +1364,15 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 				}
 				continue
 			}
+			keepDetail := keepEngineDetail(f, c)
 			f.QuantumRisk = findings.QuantumRisk(c.Risk)
-			f.Severity = findings.Severity(c.Severity)
+			if !keepDetail {
+				f.Severity = findings.Severity(c.Severity)
+			}
 			// A network engine's own note survives when the classifier has
 			// nothing to say about the algorithm (tls-probe explains how a
 			// quantum-safe ML-DSA finding was inferred and what it covers).
-			if c.Recommendation != "" || !networkEngineNames[f.SourceEngine] {
+			if !keepDetail && (c.Recommendation != "" || !networkEngineNames[f.SourceEngine]) {
 				f.Recommendation = c.Recommendation
 			}
 			f.HNDLRisk = c.HNDLRisk
@@ -1410,6 +1413,21 @@ func keepEngineVerdict(f *findings.UnifiedFinding) bool {
 	}
 	safe := f.QuantumRisk == findings.QRSafe || f.QuantumRisk == findings.QRResistant
 	return safe && networkEngineNames[f.SourceEngine]
+}
+
+// keepEngineDetail reports whether a finding's engine-assigned severity and
+// recommendation outrank the classifier's. tls-probe's TLS 1.2 fallback
+// finding is the case: the classifier knows the finding only by name and
+// rates it medium, while the engine saw the negotiated TLS 1.2 suite — a
+// static-RSA suite (no forward secrecy) is high, and the recommendation
+// names the suite. The engine's verdict is kept only when it agrees with the
+// classifier on both the risk and the migration target.
+func keepEngineDetail(f *findings.UnifiedFinding, c quantum.Classification) bool {
+	return f.SourceEngine == "tls-probe" &&
+		strings.EqualFold(f.Algorithm.Name, quantum.TLS12FallbackName) &&
+		f.Severity != "" && f.Recommendation != "" &&
+		f.QuantumRisk == findings.QuantumRisk(c.Risk) &&
+		f.TargetAlgorithm == c.TargetAlgorithm
 }
 
 // attachMigrationSnippets generates language-specific PQC migration code for each finding.

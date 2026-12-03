@@ -426,3 +426,62 @@ func TestWriteCBOM_OfficialSchema(t *testing.T) {
 		t.Skip("bom-1.7.schema.json not vendored; see TODO")
 	}
 }
+
+// crypto.createSign('SHA256') (SHA-256 tagged "signature") and
+// crypto.createHash('sha256') are different assets: the first is a classical
+// signature whose scheme the key decides. They must not collapse into one
+// component whose primitive depends on finding order.
+func TestWriteCBOM_DigestNamedSignatureKeptApartFromHash(t *testing.T) {
+	hash := findings.UnifiedFinding{
+		Location:     findings.Location{File: "/repo/sample.ts", Line: 3},
+		Algorithm:    &findings.Algorithm{Name: "SHA-256", Primitive: "hash"},
+		SourceEngine: "ast-grep",
+		QuantumRisk:  findings.QRResistant,
+	}
+	sign := findings.UnifiedFinding{
+		Location:        findings.Location{File: "/repo/sample.ts", Line: 16},
+		Algorithm:       &findings.Algorithm{Name: "SHA-256", Primitive: "signature"},
+		SourceEngine:    "ast-grep",
+		QuantumRisk:     findings.QRVulnerable,
+		TargetAlgorithm: "ML-DSA-65",
+	}
+	verify := sign
+	verify.Location.Line = 18
+
+	for _, tt := range []struct {
+		name  string
+		order []findings.UnifiedFinding
+	}{
+		{"hash-first", []findings.UnifiedFinding{hash, sign, verify}},
+		{"signature-first", []findings.UnifiedFinding{sign, hash, verify}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bom := parseCBOM(t, writeCBOMOrFatal(t, ScanResult{Target: "/repo", Findings: tt.order}))
+			byPrimitive := map[string]cdxComponent{}
+			for _, c := range bom.Components {
+				if c.Name != "SHA-256" || c.CryptoProperties == nil || c.CryptoProperties.AlgorithmProperties == nil {
+					continue
+				}
+				p := c.CryptoProperties.AlgorithmProperties.Primitive
+				if _, dup := byPrimitive[p]; dup {
+					t.Errorf("two SHA-256 components with primitive %q", p)
+				}
+				byPrimitive[p] = c
+			}
+			h, okH := byPrimitive["hash"]
+			s, okS := byPrimitive["signature"]
+			if !okH || !okS || len(byPrimitive) != 2 {
+				t.Fatalf("want one hash and one signature SHA-256 component, got %v", byPrimitive)
+			}
+			if h.BOMRef == s.BOMRef {
+				t.Errorf("hash and signature share bom-ref %s", h.BOMRef)
+			}
+			if h.Evidence == nil || len(h.Evidence.Occurrences) != 1 {
+				t.Errorf("hash component occurrences = %+v, want 1", h.Evidence)
+			}
+			if s.Evidence == nil || len(s.Evidence.Occurrences) != 2 {
+				t.Errorf("signature component occurrences = %+v, want 2 (sign + verify)", s.Evidence)
+			}
+		})
+	}
+}

@@ -398,3 +398,98 @@ func TestClassifyFindings_NetworkEngineNoteKeptWhenClassifierHasNone(t *testing.
 		t.Errorf("file-engine recommendation kept: %q", ff[2].Recommendation)
 	}
 }
+
+// Node's crypto.createSign('SHA256') reaches the pipeline as SHA-256 with a
+// signature primitive: it must come out with a migration target, and the
+// SHA-256 hash on another line must stay quantum-resistant.
+func TestClassifyFindings_DigestNamedSignature(t *testing.T) {
+	tests := []struct {
+		name, primitive string
+		wantRisk        findings.QuantumRisk
+		wantSeverity    findings.Severity
+		wantTarget      string
+		wantEffort      string
+	}{
+		{"SHA-256", "signature", findings.QRVulnerable, findings.SevHigh, "ML-DSA-65", "moderate"},
+		{"SHA-1", "signature", findings.QRDeprecated, findings.SevCritical, "ML-DSA-65", "simple"},
+		{"MD5", "signature", findings.QRDeprecated, findings.SevCritical, "ML-DSA-65", "simple"},
+		{"SHA-256", "hash", findings.QRResistant, findings.SevInfo, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+"/"+tt.primitive, func(t *testing.T) {
+			ff := []findings.UnifiedFinding{{
+				Location:     findings.Location{File: "/repo/sign.ts", Line: 16},
+				Algorithm:    alg(tt.name, tt.primitive, 0),
+				SourceEngine: "ast-grep",
+			}}
+			normalizeFindings(ff)
+			classifyFindings(ff)
+			f := ff[0]
+			if f.Algorithm.Name != tt.name || f.Algorithm.Primitive != tt.primitive {
+				t.Errorf("algorithm rewritten to %q/%q", f.Algorithm.Name, f.Algorithm.Primitive)
+			}
+			if f.QuantumRisk != tt.wantRisk || f.Severity != tt.wantSeverity {
+				t.Errorf("risk/severity = %q/%q, want %q/%q", f.QuantumRisk, f.Severity, tt.wantRisk, tt.wantSeverity)
+			}
+			if f.TargetAlgorithm != tt.wantTarget || f.MigrationEffort != tt.wantEffort {
+				t.Errorf("target/effort = %q/%q, want %q/%q", f.TargetAlgorithm, f.MigrationEffort, tt.wantTarget, tt.wantEffort)
+			}
+			if tt.wantTarget != "" && (f.TargetStandard != "FIPS 204" || f.HNDLRisk != "deferred") {
+				t.Errorf("standard/HNDL = %q/%q, want FIPS 204/deferred", f.TargetStandard, f.HNDLRisk)
+			}
+		})
+	}
+}
+
+// tls-probe's TLS 1.2 fallback finding keeps the suite-specific severity and
+// recommendation the engine gave it and leaves the pipeline with a target.
+func TestClassifyFindings_TLS12Fallback(t *testing.T) {
+	tests := []struct {
+		label          string
+		severity       findings.Severity
+		recommendation string
+		target         string // target the engine set; "" for a bare finding
+		wantSeverity   findings.Severity
+		wantEngineRec  bool
+	}{
+		{"ecdhe", findings.SevMedium, "TLS-1.2-only clients negotiate classical KEX. TLS 1.2 cipher: TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256.", "X25519MLKEM768", findings.SevMedium, true},
+		{"static-rsa", findings.SevHigh, "TLS-1.2-only clients negotiate static RSA key transport. TLS 1.2 cipher: TLS_RSA_WITH_AES_128_GCM_SHA256.", "X25519MLKEM768", findings.SevHigh, true},
+		{"no-engine-target", findings.SevHigh, "legacy note", "", findings.SevMedium, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			ff := []findings.UnifiedFinding{{
+				Location:        findings.Location{File: "(tls-probe)/example.com:443#tls12-fallback", ArtifactType: "tls-endpoint"},
+				Algorithm:       alg("TLS_1.2_Fallback", "key-exchange", 0),
+				SourceEngine:    "tls-probe",
+				QuantumRisk:     findings.QRVulnerable,
+				Severity:        tt.severity,
+				HNDLRisk:        "immediate",
+				Recommendation:  tt.recommendation,
+				TargetAlgorithm: tt.target,
+				PQCPresent:      true,
+			}}
+			normalizeFindings(ff)
+			classifyFindings(ff)
+			f := ff[0]
+			if f.Algorithm.Name != "TLS_1.2_Fallback" {
+				t.Errorf("name rewritten to %q", f.Algorithm.Name)
+			}
+			if f.QuantumRisk != findings.QRVulnerable || f.HNDLRisk != "immediate" {
+				t.Errorf("risk/HNDL = %q/%q, want quantum-vulnerable/immediate", f.QuantumRisk, f.HNDLRisk)
+			}
+			if f.Severity != tt.wantSeverity {
+				t.Errorf("severity = %q, want %q", f.Severity, tt.wantSeverity)
+			}
+			if f.TargetAlgorithm != "X25519MLKEM768" || f.TargetStandard != "FIPS 203" {
+				t.Errorf("target = %q (%q), want X25519MLKEM768 (FIPS 203)", f.TargetAlgorithm, f.TargetStandard)
+			}
+			if (f.Recommendation == tt.recommendation) != tt.wantEngineRec {
+				t.Errorf("engine recommendation kept = %v, want %v: %q", f.Recommendation == tt.recommendation, tt.wantEngineRec, f.Recommendation)
+			}
+			if f.MigrationEffort != "moderate" {
+				t.Errorf("effort = %q, want moderate", f.MigrationEffort)
+			}
+		})
+	}
+}

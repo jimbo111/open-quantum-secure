@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
 // Protocol, certificate and key assets derived from live TLS/SSH endpoint
@@ -14,10 +15,21 @@ import (
 // protocol runs on which endpoint, with which cipher suite and which
 // certificate, each linked by bom-ref to its algorithm components.
 
+// keyDeterminedSignatureTag discriminates a digest-named signature finding
+// from the hash of the same name in bom-refs and grouping keys.
+const keyDeterminedSignatureTag = "key-determined-signature"
+
 // algorithmBOMRef is the bom-ref of the algorithm component a finding's
 // algorithm is grouped into (see algorithmGroupKey).
 func algorithmBOMRef(alg *findings.Algorithm) string {
-	return generateBOMRef("crypto-asset", alg.Name, strconv.Itoa(alg.KeySize), alg.Mode, alg.Curve)
+	parts := []string{alg.Name, strconv.Itoa(alg.KeySize), alg.Mode, alg.Curve}
+	if quantum.IsKeyDeterminedSignature(alg.Name, alg.Primitive) {
+		// crypto.createSign('SHA256') is a signature whose scheme the key
+		// decides, not the SHA-256 hash: it must not share a component (and
+		// a primitive) with the hash of the same name.
+		parts = append(parts, keyDeterminedSignatureTag)
+	}
+	return generateBOMRef("crypto-asset", parts...)
 }
 
 var protocolVersionRe = regexp.MustCompile(`(?i)^(?:D?TLS|SSL)[\s_-]*v?(\d+(?:[._]\d+)?)`)

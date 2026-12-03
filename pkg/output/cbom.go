@@ -15,6 +15,7 @@ import (
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 	"github.com/jimbo111/open-quantum-secure/pkg/impact"
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
 // CycloneDX 1.7 CBOM structures
@@ -706,7 +707,11 @@ func algorithmGroupKey(f findings.UnifiedFinding) string {
 		return ""
 	}
 	a := f.Algorithm
-	return fmt.Sprintf("%s|%d|%s|%s", a.Name, a.KeySize, a.Mode, a.Curve)
+	key := fmt.Sprintf("%s|%d|%s|%s", a.Name, a.KeySize, a.Mode, a.Curve)
+	if quantum.IsKeyDeterminedSignature(a.Name, a.Primitive) {
+		key += "|" + keyDeterminedSignatureTag
+	}
+	return key
 }
 
 // cdxAlgorithmPrimitive maps an algorithm to the CycloneDX primitive enum,

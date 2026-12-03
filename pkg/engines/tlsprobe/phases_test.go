@@ -20,6 +20,7 @@ import (
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/engines/tlsprobe/rawhello"
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
 // stubPhases replaces the three network hooks for the duration of a test.
@@ -429,5 +430,43 @@ func TestExtractKeyInfo_PQCKeyNamedFromSPKIOID(t *testing.T) {
 	name, _ = extractKeyInfo(&x509.Certificate{})
 	if name == "0" || name == "" {
 		t.Errorf("extractKeyInfo with no SPKI = %q, want a non-numeric placeholder", name)
+	}
+}
+
+// TestTLS12Fallback_MigrationTarget: the fallback finding names what to
+// migrate to — TLS 1.3 only, with the hybrid ML-KEM group — whatever TLS 1.2
+// suite the server picked.
+func TestTLS12Fallback_MigrationTarget(t *testing.T) {
+	tests := []struct {
+		name         string
+		suite        uint16
+		wantSeverity findings.Severity
+	}{
+		{"ecdhe-rsa", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, findings.SevMedium},
+		{"ecdhe-ecdsa", tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, findings.SevMedium},
+		{"static-rsa", tls.TLS_RSA_WITH_AES_128_GCM_SHA256, findings.SevHigh},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := fallbackFinding(t, tt.suite)
+			if f.TargetAlgorithm != "X25519MLKEM768" || f.TargetStandard != "FIPS 203" {
+				t.Errorf("target = %q (%q), want X25519MLKEM768 (FIPS 203)", f.TargetAlgorithm, f.TargetStandard)
+			}
+			if f.Severity != tt.wantSeverity || f.QuantumRisk != findings.QRVulnerable || f.HNDLRisk != "immediate" {
+				t.Errorf("got %q/%q/%q, want %q/quantum-vulnerable/immediate", f.Severity, f.QuantumRisk, f.HNDLRisk, tt.wantSeverity)
+			}
+			for _, want := range []string{"Disable TLS 1.2", "TLS 1.3 with a hybrid ML-KEM group (X25519MLKEM768)", tls.CipherSuiteName(tt.suite)} {
+				if !strings.Contains(f.Recommendation, want) {
+					t.Errorf("recommendation lacks %q: %q", want, f.Recommendation)
+				}
+			}
+			// The engine and the generic classifier must agree on the target,
+			// or the orchestrator drops the engine's suite-specific verdict.
+			c := quantum.ClassifyAlgorithm(f.Algorithm.Name, f.Algorithm.Primitive, 0)
+			if c.TargetAlgorithm != f.TargetAlgorithm || c.TargetStandard != f.TargetStandard || string(c.Risk) != string(f.QuantumRisk) {
+				t.Errorf("classifier says %s -> %q (%q), engine says %s -> %q (%q)",
+					c.Risk, c.TargetAlgorithm, c.TargetStandard, f.QuantumRisk, f.TargetAlgorithm, f.TargetStandard)
+			}
+		})
 	}
 }
