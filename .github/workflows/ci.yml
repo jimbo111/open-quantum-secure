@@ -89,9 +89,21 @@ jobs:
           ast-grep --version
           go test -count=1 -v -run 'TestE2E_' ./pkg/engines/astgrep/
 
-      # Same version as the Dockerfile (TestSemgrepVersionPinsAgree).
+      # The Python e2e steps run on uv-managed CPython rather than the
+      # runner's default python3: that moves (3.14 at the time of writing)
+      # and semgrep 1.113.0's pinned protobuf does not import on 3.14.
+      - name: Install pinned uv
+        run: pipx install uv==0.13.12
+
+      # Same version as the Dockerfile (TestSemgrepVersionPinsAgree), on the
+      # same Python minor (python:3.12-slim). uv venvs carry no setuptools,
+      # and semgrep's OpenTelemetry instrumentation imports pkg_resources.
       - name: Install pinned semgrep
-        run: pipx install semgrep==1.113.0
+        run: |
+          set -eu
+          uv venv -q -p 3.12 --managed-python "$RUNNER_TEMP/sgvenv"
+          uv pip install -q -p "$RUNNER_TEMP/sgvenv/bin/python" semgrep==1.113.0 setuptools==75.8.0
+          echo "$RUNNER_TEMP/sgvenv/bin" >> "$GITHUB_PATH"
 
       - name: semgrep accepts the embedded rules and the scanner's flags
         env:
@@ -108,8 +120,9 @@ jobs:
           OQS_SSH_E2E: "1"
           OQS_SSH_E2E_PYTHON: ${{ runner.temp }}/sshvenv/bin/python
         run: |
-          python3 -m venv "$RUNNER_TEMP/sshvenv"
-          "$RUNNER_TEMP/sshvenv/bin/pip" install --quiet asyncssh==2.24.2
+          set -eu
+          uv venv -q -p 3.12 --managed-python "$RUNNER_TEMP/sshvenv"
+          uv pip install -q -p "$RUNNER_TEMP/sshvenv/bin/python" asyncssh==2.24.2
           go test -count=1 -v -run 'TestE2E_' ./pkg/engines/sshprobe/
 
       # TLS servers authenticated with real ML-DSA-44/65/87 certificates,
@@ -123,7 +136,6 @@ jobs:
           OQS_TLS_MLDSA_E2E_PYTHON: ${{ runner.temp }}/mldsavenv/bin/python
         run: |
           set -euo pipefail
-          pipx install uv==0.13.12
           uv venv -q -p 3.13 --managed-python "$RUNNER_TEMP/mldsavenv"
           uv pip install -q -p "$RUNNER_TEMP/mldsavenv/bin/python" cryptography==51.0.0
           "$OQS_TLS_MLDSA_E2E_PYTHON" -c 'import ssl, sys; print(ssl.OPENSSL_VERSION); sys.exit(ssl.OPENSSL_VERSION_INFO < (3, 5))'
