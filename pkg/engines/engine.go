@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -248,11 +249,22 @@ func probeVersionOutput(parent context.Context, binaryPath string, combined bool
 	return v
 }
 
+// versionProbeArgs returns the arguments that make a binary print its
+// version. Almost every tool takes --version; cryptodeps 1.x rejects it
+// ("unknown flag", exit 2) and only has a `version` subcommand.
+func versionProbeArgs(binaryPath string) []string {
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(binaryPath)), ".exe")
+	if name == "cryptodeps" {
+		return []string{"version"}
+	}
+	return []string{"--version"}
+}
+
 func runVersionProbe(parent context.Context, binaryPath string, combined bool) string {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, binaryPath, "--version")
+	cmd := exec.CommandContext(ctx, binaryPath, versionProbeArgs(binaryPath)...)
 	cmd.Env = append(os.Environ(), probeEnv...)
 	var out []byte
 	var err error

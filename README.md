@@ -144,7 +144,7 @@ own licenses. The scanner never bundles them and only discovers them on
 | `semgrep` | external | `semgrep` on `PATH` | Data-flow/taint rules (key sizes, keygen calls) |
 | `cipherscope`, `cryptoscan` | external | binary installed | Pattern scanners for many languages |
 | `cryptodeps`, `syft`, `cdxgen` | external | binary installed | Dependency/SBOM crypto inventory |
-| `cbomkit-theia` | external | binary installed | Container and filesystem artifact scanning |
+| `cbomkit-theia` | external | binary installed | Certificates, private keys and `openssl.cnf` TLS settings in a directory tree |
 | `binary-scanner` | embedded | `--scan-type binary\|all` | JAR, Go binaries, Python wheels, ELF/PE/Mach-O, .NET. `--binary-path` narrows it to specific files. |
 | `tls-probe` | embedded | `--tls-targets` | Live TLS handshake, negotiated group, certificate key and signature algorithm |
 | `ssh-probe` | embedded | `--ssh-targets` | SSH banner and KEXINIT: `mlkem768x25519-sha256`, `sntrup761x25519-sha512@openssh.com` and other PQ KEX names |
@@ -152,7 +152,13 @@ own licenses. The scanner never bundles them and only discovers them on
 | `zeek-log` | embedded | `--zeek-ssl-log` / `--zeek-x509-log` | Zeek `ssl.log` / `x509.log` (TSV, JSON or `.gz`) |
 | `suricata-log` | embedded | `--suricata-eve` | Suricata `eve.json` (plain or `.gz`) |
 
-`oqs-scanner engines install` downloads ast-grep and syft from their upstream releases and checks each against a pinned SHA-256. cipherscope, cryptoscan, cryptodeps and cbomkit-theia are separate open-source projects; `engines install <name>` prints the upstream install command for the release the manifest names. The scanner's adapters for those four have not yet been tested against those releases.
+`oqs-scanner engines install` downloads ast-grep and syft from their upstream releases and checks each against a pinned SHA-256. cipherscope, cryptoscan, cryptodeps and cbomkit-theia are separate open-source projects; `engines install <name>` prints the upstream install command for the release the manifest names. CI runs the scanner's adapters against those releases (cipherscope 0.3.0, cryptoscan 1.5.0, cryptodeps 1.3.1, cbomkit-theia 1.1.2) on every change; the cbomkit-theia adapter is exercised there only.
+
+Three things the adapters decide for you:
+
+- cryptoscan runs with `--no-config` and `--include-quantum-safe`: a `.cryptoscan.yaml` in the scanned tree cannot hide findings, and AES and SHA-2 uses are inventoried. Inline `cryptoscan:ignore` comments still apply.
+- cryptodeps runs with `--offline`, so a scan makes no network requests and uses the package database built into the binary. Run `cryptodeps update` yourself to download the larger one. It reads `go.mod`, `package.json`, `requirements.txt`, `pyproject.toml` and `pom.xml`.
+- cbomkit-theia is run as `cbomkit-theia dir <path>`; it creates `~/.cbomkit-theia/config.yaml` on first use and honours a `.cbomkitignore` in the scanned directory.
 
 Pick a subset with `--engine config-scanner,keyfile`. `oqs-scanner engines list`
 shows what is installed, and `oqs-scanner engines doctor` shows install hints

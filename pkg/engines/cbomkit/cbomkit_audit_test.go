@@ -1,6 +1,9 @@
 package cbomkit
 
-// Adversarial / cross-layer audit tests for the cbomkit-theia Tier 2 SBOM engine.
+// Subprocess contract tests for the cbomkit-theia adapter, against fake
+// binaries: the command line, where the CBOM is read from, and what counts
+// as failure. cbomkit-theia v1.x prints the CBOM on stdout and logs errors
+// to stderr without changing its exit status.
 
 import (
 	"context"
@@ -14,288 +17,209 @@ import (
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 )
 
+// writeFakeBin writes a shell script standing in for the engine binary.
 func writeFakeBin(t *testing.T, name, body string) string {
 	t.Helper()
-	dir := t.TempDir()
-	var p string
 	if runtime.GOOS == "windows" {
-		p = filepath.Join(dir, name+".bat")
-		_ = os.WriteFile(p, []byte("@echo off\r\n"+body+"\r\n"), 0o755)
-	} else {
-		p = filepath.Join(dir, name)
-		_ = os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+		t.Skip("fake-binary tests need a POSIX shell")
+	}
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	return p
 }
 
-// TestAudit_CbomkitToleratesNonZeroExitWithValidOutput — cbomkit-theia writes
-// a valid asset list to --output then exits non-zero (simulating partial
-// internal-scanner failure). The findings on disk must be consumed; only
-// missing-output should promote the exit code into an error. Matches
-// cdxgen's tolerant pattern.
-// 2026-04-21: was TestAudit_CbomkitHardFailsWithValidOutput; flipped after
-// F5 fix made cbomkit read the output file regardless of exit code.
-func TestAudit_CbomkitToleratesNonZeroExitWithValidOutput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping on windows")
-	}
+const fakeBOM = `{"bomFormat":"CycloneDX","specVersion":"1.6","components":[
+ {"bom-ref":"k","type":"cryptographic-asset","name":"RSA-4096",
+  "evidence":{"occurrences":[{"location":"keys/id_rsa","line":1}]},
+  "cryptoProperties":{"assetType":"related-crypto-material","relatedCryptoMaterialProperties":{"type":"private-key","size":4096}}}
+]}`
+
+// The fake fails unless it is invoked exactly as `dir --log-level error -- <target>`.
+func TestAudit_CbomkitInvocation(t *testing.T) {
+	t.Parallel()
+	target := t.TempDir()
 	body := `
-target=""
-# Parse "--output X" pairs
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --output) target="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-cat > "$target" <<'JSON'
-{"assets":[{"type":"certificate","algorithm":"RSA","keySize":2048,"file":"/etc/ssl/cert.pem","line":0}]}
+if [ "$#" -ne 5 ] || [ "$1" != dir ] || [ "$2" != --log-level ] || [ "$3" != error ] || [ "$4" != -- ] || [ "$5" != "` + target + `" ]; then
+  echo "unexpected arguments: $*" >&2
+  exit 64
+fi
+cat <<'JSON'
+` + fakeBOM + `
+JSON
+`
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", body)}
+	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: target})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(res) != 1 {
+		t.Fatalf("got %d findings, want 1", len(res))
+	}
+	f := res[0]
+	if f.Algorithm.Name != "RSA" || f.Algorithm.KeySize != 4096 || f.RawIdentifier != "private-key" {
+		t.Errorf("finding = %+v alg %+v", f, f.Algorithm)
+	}
+	if want := filepath.Join(target, "keys", "id_rsa"); f.Location.File != want || f.Location.Line != 1 {
+		t.Errorf("location = %s:%d, want %s:1", f.Location.File, f.Location.Line, want)
+	}
+}
+
+// cbomkit-theia prints a plain line on stdout when it cannot create its
+// config folder; the CBOM that follows must still be read.
+func TestAudit_CbomkitStdoutPreamble(t *testing.T) {
+	t.Parallel()
+	body := `echo "Could not create cbomkit-theia folder in home directory"
+cat <<'JSON'
+` + fakeBOM + `
+JSON
+`
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", body)}
+	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
+	if err != nil || len(res) != 1 {
+		t.Fatalf("got %d findings, err %v", len(res), err)
+	}
+}
+
+// A CBOM on stdout is used even when the exit status is non-zero.
+func TestAudit_CbomkitToleratesNonZeroExitWithValidOutput(t *testing.T) {
+	t.Parallel()
+	body := `cat <<'JSON'
+` + fakeBOM + `
 JSON
 exit 1
 `
-	bin := writeFakeBin(t, "cbomkit-theia", body)
-	e := &Engine{binaryPath: bin}
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", body)}
 	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("expected tolerance of non-zero exit with valid JSON, got err: %v", err)
-	}
-	if len(res) != 1 {
-		t.Fatalf("expected 1 finding from valid JSON, got %d", len(res))
-	}
-	if res[0].Algorithm == nil || res[0].Algorithm.Name != "RSA" {
-		t.Errorf("unexpected algorithm on recovered finding: %+v", res[0].Algorithm)
+	if err != nil || len(res) != 1 {
+		t.Fatalf("got %d findings, err %v", len(res), err)
 	}
 }
 
-// TestAudit_CbomkitMalformedJSON — malformed JSON → parse error, not panic.
-func TestAudit_CbomkitMalformedJSON(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping on windows")
-	}
-	body := `
-target=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --output) target="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-printf '{"assets":[{"type":' > "$target"
-exit 0
-`
-	bin := writeFakeBin(t, "cbomkit-theia", body)
-	e := &Engine{binaryPath: bin}
-	_, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
+// cbomkit-theia logs a failed scan and exits 0 with nothing on stdout. That
+// is an engine failure, reported with what it logged.
+func TestAudit_CbomkitExitZeroEmptyOutputIsError(t *testing.T) {
+	t.Parallel()
+	body := `echo 'level=error msg="could not scan: no such directory"' >&2
+exit 0`
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", body)}
+	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
 	if err == nil {
-		t.Fatal("expected JSON parse error")
+		t.Fatal("expected an error for exit 0 with empty stdout")
 	}
-	if !strings.Contains(err.Error(), "JSON parse") && !strings.Contains(err.Error(), "unexpected") {
-		t.Errorf("expected parse error, got %v", err)
+	if res != nil {
+		t.Errorf("findings = %v, want nil", res)
+	}
+	if !strings.Contains(err.Error(), "no output") || !strings.Contains(err.Error(), "no such directory") {
+		t.Errorf("error should say there was no output and carry stderr: %v", err)
 	}
 }
 
-// TestAudit_CbomkitContextTimeout — slow subprocess; ctx times out.
-// See F-SYFT-CTX: Go's os/exec can block on stderr-copy goroutine beyond
-// ctx cancel when subprocess has children keeping the stderr pipe open.
-// Use a bounded sleep so the test is not flaky.
-func TestAudit_CbomkitContextTimeout(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping on windows")
+func TestAudit_CbomkitExitZeroSilentIsError(t *testing.T) {
+	t.Parallel()
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", `exit 0`)}
+	if _, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()}); err == nil ||
+		!strings.Contains(err.Error(), "no output") {
+		t.Fatalf("err = %v, want a no-output error", err)
 	}
-	body := `sleep 2; exit 0`
-	bin := writeFakeBin(t, "cbomkit-theia", body)
-	e := &Engine{binaryPath: bin}
+}
+
+// The old adapter's flags make cbomkit-theia v1.x print a usage error; that
+// shape of failure (non-zero exit, stderr only) must be an error too.
+func TestAudit_CbomkitNonZeroExitNoOutput(t *testing.T) {
+	t.Parallel()
+	body := `echo "Error: unknown flag: --dir" >&2
+exit 1`
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", body)}
+	_, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("err = %v, want the usage error", err)
+	}
+}
+
+func TestAudit_CbomkitMalformedJSON(t *testing.T) {
+	t.Parallel()
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", `echo '{"bomFormat":"CycloneDX","components":[{'`)}
+	_, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "JSON parse") {
+		t.Fatalf("err = %v, want a JSON parse error", err)
+	}
+}
+
+// An empty CBOM (no components key at all) is a clean scan with no findings.
+func TestAudit_CbomkitEmptyBOM(t *testing.T) {
+	t.Parallel()
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", `echo '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1}'`)}
+	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
+	if err != nil || len(res) != 0 {
+		t.Fatalf("got %d findings, err %v", len(res), err)
+	}
+}
+
+func TestAudit_CbomkitContextTimeout(t *testing.T) {
+	t.Parallel()
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", `sleep 5`)}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-
 	start := time.Now()
 	_, err := e.Scan(ctx, engines.ScanOptions{TargetPath: t.TempDir()})
-	elapsed := time.Since(start)
 	if err == nil {
-		t.Fatal("expected context error")
+		t.Fatal("expected an error on timeout")
 	}
-	t.Logf("cbomkit-theia Scan returned after %v — err=%v", elapsed, err)
-}
-
-// TestAudit_CbomkitEmptyAssetFileKey — asset with empty File field; the
-// resulting UnifiedFinding has Location.File="" which produces DedupeKey
-// "|0|alg|RSA". Multiple unrelated assets with empty File collapse into one
-// deduped finding → information loss. Severity: medium.
-func TestAudit_CbomkitEmptyAssetFileKey(t *testing.T) {
-	// 2026-04-21: after fix, empty-File assets use a synthetic "cbom://<type>"
-	// path so distinct asset types produce distinct DedupeKeys.
-	a1 := normalize(rawAsset{Type: "certificate", Algorithm: "RSA", File: ""})
-	a2 := normalize(rawAsset{Type: "private-key", Algorithm: "RSA", File: ""})
-	if a1.DedupeKey() == a2.DedupeKey() {
-		t.Errorf("DedupeKey collision: cert and private-key with empty File both produced %q",
-			a1.DedupeKey())
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Errorf("Scan took %v after a 100ms deadline", elapsed)
 	}
 }
 
-// TestAudit_CbomkitKeySizeZeroInJSON — JSON omits keySize; Algorithm.KeySize
-// is zero. `keySize,omitempty` means JSON output hides it; but UnifiedFinding
-// carries 0. Verify no panic.
-func TestAudit_CbomkitKeySizeZeroInJSON(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping on windows")
-	}
-	body := `
-target=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --output) target="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-cat > "$target" <<'JSON'
-{"assets":[{"type":"config","algorithm":"TLS 1.2","file":"/etc/nginx.conf","line":4}]}
+// A CBOM printed before the deadline must not be returned once the context
+// is done: the scan was cut short.
+func TestAudit_CbomkitContextCancelledDiscardsOutput(t *testing.T) {
+	t.Parallel()
+	body := `cat <<'JSON'
+` + fakeBOM + `
 JSON
-exit 0
+sleep 5
 `
-	bin := writeFakeBin(t, "cbomkit-theia", body)
-	e := &Engine{binaryPath: bin}
-	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("unexpected err: %v", err)
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", body)}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	res, err := e.Scan(ctx, engines.ScanOptions{TargetPath: t.TempDir()})
+	if err == nil || res != nil {
+		t.Fatalf("got %d findings, err %v; want a context error", len(res), err)
 	}
-	if len(res) != 1 {
-		t.Fatalf("expected 1 finding, got %d", len(res))
-	}
-	if res[0].Algorithm == nil {
-		t.Fatal("Algorithm nil")
-	}
-	if res[0].Algorithm.KeySize != 0 {
-		t.Errorf("expected keySize 0 when omitted, got %d", res[0].Algorithm.KeySize)
+	if !strings.Contains(err.Error(), "deadline") && !strings.Contains(err.Error(), "context") {
+		t.Errorf("err = %v, want a context error", err)
 	}
 }
 
-// TestAudit_CbomkitNegativeKeySize — crafted input with negative keySize.
-// JSON unmarshal accepts it; Algorithm.KeySize = -1. Downstream policy
-// evaluators may be surprised. Check no panic.
-func TestAudit_CbomkitNegativeKeySize(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping on windows")
+// A grand-child holding stderr open must not keep Scan waiting past the
+// subprocess WaitDelay.
+func TestAudit_CbomkitGrandChildPipeHang(t *testing.T) {
+	t.Parallel()
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", "sleep 30 >&2 &\nexit 0")}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := e.Scan(ctx, engines.ScanOptions{TargetPath: t.TempDir()}); err == nil {
+		t.Fatal("expected an error when the context is cancelled")
 	}
-	body := `
-target=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --output) target="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-cat > "$target" <<'JSON'
-{"assets":[{"type":"private-key","algorithm":"RSA","keySize":-1,"file":"/key.pem","line":0}]}
-JSON
-exit 0
-`
-	bin := writeFakeBin(t, "cbomkit-theia", body)
-	e := &Engine{binaryPath: bin}
-	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("unexpected err: %v", err)
-	}
-	if len(res) != 1 || res[0].Algorithm == nil {
-		t.Fatal("expected finding")
-	}
-	if res[0].Algorithm.KeySize != -1 {
-		t.Errorf("negative KeySize passed through: got %d", res[0].Algorithm.KeySize)
-	}
-	// AUDIT NOTE: negative KeySize stays as-is; policy layer may interpret
-	// this as "stronger than 4096" if it only checks minimums.
-}
-
-// TestAudit_CbomkitLineOverflow — line field with huge int → no panic.
-func TestAudit_CbomkitLineOverflow(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping on windows")
-	}
-	body := `
-target=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --output) target="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-cat > "$target" <<'JSON'
-{"assets":[{"type":"certificate","algorithm":"RSA","keySize":2048,"file":"/a.pem","line":9223372036854775807}]}
-JSON
-exit 0
-`
-	bin := writeFakeBin(t, "cbomkit-theia", body)
-	e := &Engine{binaryPath: bin}
-	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("unexpected err: %v", err)
-	}
-	if len(res) != 1 {
-		t.Fatalf("expected 1 finding, got %d", len(res))
-	}
-	// Document line overflow passed through.
-}
-
-// TestAudit_CbomkitDetailsIgnored — the `details` RawMessage is kept but never
-// exposed in UnifiedFinding. Downstream engines can't see it. Not a bug, just
-// documenting the information-loss boundary.
-func TestAudit_CbomkitDetailsIgnored(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping on windows")
-	}
-	body := `
-target=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --output) target="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-cat > "$target" <<'JSON'
-{"assets":[{"type":"certificate","algorithm":"RSA","keySize":2048,"file":"/a.pem","line":1,"details":{"issuer":"CN=foo","notAfter":"2026-01-01"}}]}
-JSON
-exit 0
-`
-	bin := writeFakeBin(t, "cbomkit-theia", body)
-	e := &Engine{binaryPath: bin}
-	res, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if len(res) != 1 {
-		t.Fatalf("want 1 finding, got %d", len(res))
-	}
-	// Algorithm should still be set; details is silently dropped.
-	if res[0].Algorithm == nil || res[0].Algorithm.Name != "RSA" {
-		t.Errorf("unexpected: %+v", res[0].Algorithm)
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Errorf("Scan blocked %v", elapsed)
 	}
 }
 
-// TestAudit_CbomkitRawIdentifierCollision — two assets of same type+algorithm
-// but different files share RawIdentifier ("certificate:RSA"). Downstream
-// relies on Location.File to disambiguate; if File is empty for both,
-// everything collapses.
-func TestAudit_CbomkitRawIdentifierCollision(t *testing.T) {
-	a1 := normalize(rawAsset{Type: "certificate", Algorithm: "RSA", File: "/a.pem"})
-	a2 := normalize(rawAsset{Type: "certificate", Algorithm: "RSA", File: "/b.pem"})
-	if a1.RawIdentifier != a2.RawIdentifier {
-		t.Fatalf("RawIdentifier should be identical for same type+algo; got %q vs %q", a1.RawIdentifier, a2.RawIdentifier)
+// Credential-like values in stderr are scrubbed before they reach the error.
+func TestAudit_CbomkitStderrSecretRedacted(t *testing.T) {
+	t.Parallel()
+	secret := "cbomkit-api-secret-value"
+	e := &Engine{binaryPath: writeFakeBin(t, "cbomkit-theia", `echo "API_KEY=`+secret+`" 1>&2
+exit 2`)}
+	_, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: t.TempDir()})
+	if err == nil {
+		t.Fatal("expected an error")
 	}
-	// RawIdentifier colliding is fine as long as DedupeKey differs:
-	if a1.DedupeKey() == a2.DedupeKey() {
-		t.Errorf("DedupeKey collision across different files: %q == %q", a1.DedupeKey(), a2.DedupeKey())
-	}
-}
-
-// TestAudit_CbomkitUnknownAssetTypePrimitiveEmpty — asset type "quantum-gadget"
-// → primitiveFromAssetType returns "" → Algorithm.Primitive is empty.
-// Downstream quantum classification might rely on Primitive to distinguish
-// hash vs. signature. Documents the defaulting behaviour.
-func TestAudit_CbomkitUnknownAssetTypePrimitiveEmpty(t *testing.T) {
-	uf := normalize(rawAsset{Type: "quantum-gadget", Algorithm: "X", File: "/f", Line: 1})
-	if uf.Algorithm == nil {
-		t.Fatal("algo nil")
-	}
-	if uf.Algorithm.Primitive != "" {
-		t.Errorf("expected empty primitive for unknown asset type, got %q", uf.Algorithm.Primitive)
+	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "<redacted>") {
+		t.Errorf("stderr secret not redacted: %v", err)
 	}
 }

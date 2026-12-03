@@ -15,17 +15,20 @@ type rawResults struct {
 	Findings []rawFinding `json:"findings"`
 }
 
-// rawFinding mirrors a single finding from cryptoscan's JSON output.
+// rawFinding mirrors a single finding from cryptoscan's JSON output
+// (cryptoscan 1.x). Fields this adapter does not use are omitted.
 type rawFinding struct {
-	ID          string `json:"id"`
-	FindingType string `json:"findingType"` // "algorithm", "config", "protocol"
+	ID          string `json:"id"`          // pattern ID + line + column, e.g. "RSA-001-12-9"
+	FindingType string `json:"findingType"` // "algorithm", "config", "protocol", "secret"
 	Category    string `json:"category"`
-	Algorithm   string `json:"algorithm"`
-	Primitive   string `json:"primitive"` // "hash", "pke", "signature", "aead", "kem", "kdf", "mac"
+	Algorithm   string `json:"algorithm"` // family name: "RSA", "ECC", "ML-KEM", "SHA-2", "AES-GCM", ...
+	Primitive   string `json:"primitive"` // "hash", "pke", "signature", "aead", "kem", "kdf", "mac", "xof", ...
 	KeySize     int    `json:"keySize"`
 	File        string `json:"file"`
 	Line        int    `json:"line"`
 	Column      int    `json:"column"`
+	Match       string `json:"match"`       // the matched source text, e.g. "ecdsa", "aes-256-gcm", "ML-KEM-768"
+	Context     string `json:"context"`     // the source line the match is on
 	Severity    int    `json:"severity"`    // 0=INFO, 1=LOW, 2=MEDIUM, 3=HIGH, 4=CRITICAL
 	QuantumRisk string `json:"quantumRisk"` // VULNERABLE, PARTIAL, SAFE, UNKNOWN
 	Confidence  string `json:"confidence"`  // HIGH, MEDIUM, LOW
@@ -52,17 +55,29 @@ func (e *Engine) SupportedLanguages() []string {
 		"javascript", "typescript", "ruby", "csharp", "kotlin", "scala"}
 }
 
+// scanArgs builds the cryptoscan 1.x command line.
+//
+//   - --include-quantum-safe: by default cryptoscan withholds AES and the
+//     SHA-2 family ("need no migration"). An inventory needs them, and the
+//     AES key size decides whether a use is quantum-weakened.
+//   - --no-config: a .cryptoscan.yaml in the scanned tree can switch
+//     patterns and whole categories off. What a scan reports is decided by
+//     oqs-scanner's own configuration, not by a file the scanned repository
+//     supplies to a third-party tool.
+//   - "--" keeps a target that begins with "-" from being read as a flag.
+func scanArgs(target string) []string {
+	return []string{"scan", "--format", "json", "--include-quantum-safe", "--no-config", "--no-color", "--", target}
+}
+
 // Scan runs the cryptoscan binary and normalizes its JSON output.
 func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
 	if !e.Available() {
 		return nil, fmt.Errorf("cryptoscan binary not found")
 	}
 
-	args := []string{"scan", opts.TargetPath, "--format", "json"}
-
-	out, stderrMsg, err := engines.RunSubprocess(ctx, e.binaryPath, args...)
+	out, stderrMsg, err := engines.RunSubprocess(ctx, e.binaryPath, scanArgs(opts.TargetPath)...)
 	if err != nil {
-		// cryptoscan may exit non-zero with --fail-on; still try to parse output
+		// cryptoscan exits 1 whenever it reports a finding; still parse the output.
 		if len(out) == 0 {
 			if stderrMsg != "" {
 				return nil, fmt.Errorf("cryptoscan failed: %w: %s", err, stderrMsg)
@@ -78,18 +93,23 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 
 	result := make([]findings.UnifiedFinding, 0, len(raw.Findings))
 	for _, f := range raw.Findings {
-		// Skip findings with no algorithm name (generic/unparsed detections)
-		if f.Algorithm == "" && f.FindingType != "config" && f.FindingType != "protocol" {
+		uf := normalize(f)
+		// Findings that name no algorithm (certificate and key-file markers,
+		// library imports, bare "key_size=2048" settings, secrets) carry
+		// nothing the classifier can act on. They used to be emitted as
+		// findings with neither an algorithm nor a dependency.
+		if uf.Algorithm == nil {
 			continue
 		}
-		uf := normalize(f)
 		result = append(result, uf)
 	}
 
 	return result, nil
 }
 
-// normalize converts a cryptoscan finding into a UnifiedFinding.
+// normalize converts a cryptoscan finding into a UnifiedFinding. Algorithm is
+// nil when the finding names none or is not an algorithm, config or protocol
+// finding; Scan drops those.
 func normalize(raw rawFinding) findings.UnifiedFinding {
 	uf := findings.UnifiedFinding{
 		Location: findings.Location{
@@ -104,20 +124,10 @@ func normalize(raw rawFinding) findings.UnifiedFinding {
 	}
 
 	switch raw.FindingType {
-	case "algorithm":
-		uf.Algorithm = &findings.Algorithm{
-			Name:      raw.Algorithm,
-			Primitive: mapPrimitive(raw.Primitive),
-			KeySize:   raw.KeySize,
-		}
-	case "config", "protocol":
-		// Treat configs/protocols as algorithm-level findings
+	case "algorithm", "config", "protocol":
 		if raw.Algorithm != "" {
-			uf.Algorithm = &findings.Algorithm{
-				Name:      raw.Algorithm,
-				Primitive: mapPrimitive(raw.Primitive),
-				KeySize:   raw.KeySize,
-			}
+			alg := refine(raw)
+			uf.Algorithm = &alg
 		}
 	}
 
@@ -151,6 +161,8 @@ func mapPrimitive(p string) string {
 		return "symmetric"
 	case "stream-cipher":
 		return "symmetric"
+	case "xof":
+		return "hash"
 	case "key-exchange":
 		return "key-exchange"
 	default:

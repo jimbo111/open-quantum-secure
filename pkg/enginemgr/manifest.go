@@ -22,7 +22,13 @@ type Manifest struct {
 	Engines       map[string]ManifestEngine `json:"engines"`
 }
 
-// ManifestEngine describes a downloadable engine entry.
+// ManifestEngine describes an engine's pinned upstream release.
+//
+// With DownloadSupported, `engines install` downloads Platforms[os/arch].
+// Without it the engine is installed by hand (InstallHintOverride); any
+// Platforms entries are then the pinned release artifacts CI installs to run
+// the adapter's end-to-end tests (.github/workflows/ci.yml), and are not
+// offered for download.
 type ManifestEngine struct {
 	Version             string                      `json:"version"`
 	DownloadSupported   bool                        `json:"downloadSupported"`

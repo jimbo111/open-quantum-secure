@@ -152,7 +152,7 @@ func normalize(raw rawFinding) findings.UnifiedFinding {
 			var meta rawMetadata
 			if json.Unmarshal(raw.Metadata, &meta) == nil {
 				if meta.Primitive != "" {
-					alg.Primitive = meta.Primitive
+					alg.Primitive = mapPrimitive(meta.Primitive)
 				}
 				if meta.Mode != "" {
 					alg.Mode = meta.Mode
@@ -170,6 +170,24 @@ func normalize(raw rawFinding) findings.UnifiedFinding {
 	}
 
 	return uf
+}
+
+// mapPrimitive normalizes cipherscope's primitive names (patterns.toml) to the
+// ones the other engines use. cipherscope 0.3.0 writes "keyexchange",
+// "pke" and "password_hash" where this scanner says "key-exchange",
+// "asymmetric" and "kdf"; the rest ("symmetric", "asymmetric", "signature",
+// "hash", "mac", "kdf", "hybrid") pass through lower-cased.
+func mapPrimitive(p string) string {
+	switch l := strings.ToLower(p); l {
+	case "keyexchange", "key_exchange":
+		return "key-exchange"
+	case "pke":
+		return "asymmetric"
+	case "password_hash":
+		return "kdf"
+	default:
+		return l
+	}
 }
 
 // parseAlgorithm parses an identifier like "AES-256-GCM" into structured fields.
