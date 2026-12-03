@@ -36,12 +36,14 @@ func TestPrintUnverifiedRefusal_ManualCommands(t *testing.T) {
 
 func TestPrintUnverifiedRefusal_NoManualRoute(t *testing.T) {
 	var buf bytes.Buffer
-	noRoute := printUnverifiedRefusal(&buf, registryInfo(t, "cipherscope"), enginemgr.DownloadResult{Name: "cipherscope"})
+	// Every registry engine now has a manual route, so use one without.
+	bare := enginemgr.EngineInfo{Name: "bare-engine", BinaryName: "bare-engine", InstallHint: "oqs-scanner engines install bare-engine"}
+	noRoute := printUnverifiedRefusal(&buf, bare, enginemgr.DownloadResult{Name: "bare-engine"})
 	if !noRoute {
-		t.Error("cipherscope has no manual install route")
+		t.Error("bare-engine has no manual install route")
 	}
 	// Never send the user back to the command that just refused.
-	if strings.Contains(buf.String(), "engines install cipherscope") {
+	if strings.Contains(buf.String(), "engines install bare-engine") {
 		t.Errorf("refusal points back at the installer:\n%s", buf.String())
 	}
 	buf.Reset()

@@ -152,6 +152,8 @@ own licenses. The scanner never bundles them and only discovers them on
 | `zeek-log` | embedded | `--zeek-ssl-log` / `--zeek-x509-log` | Zeek `ssl.log` / `x509.log` (TSV, JSON or `.gz`) |
 | `suricata-log` | embedded | `--suricata-eve` | Suricata `eve.json` (plain or `.gz`) |
 
+`oqs-scanner engines install` downloads ast-grep and syft from their upstream releases and checks each against a pinned SHA-256. cipherscope, cryptoscan, cryptodeps and cbomkit-theia are separate open-source projects; `engines install <name>` prints the upstream install command for the release the manifest names. The scanner's adapters for those four have not yet been tested against those releases.
+
 Pick a subset with `--engine config-scanner,keyfile`. `oqs-scanner engines list`
 shows what is installed, and `oqs-scanner engines doctor` shows install hints
 for anything missing.
@@ -438,7 +440,7 @@ oqs-scanner dashboard                            # local dashboard on http://127
 oqs-scanner trends  --project my-org/my-repo     # QRS trend over recent scans
 oqs-scanner history --project my-org/my-repo     # scan history (~/.oqs/history/)
 oqs-scanner engines list | doctor                # engine availability and health
-oqs-scanner engines install <name> | update      # downloadable engines (manifest checksums not yet published)
+oqs-scanner engines install <name> | update      # ast-grep, syft (checksum-pinned); others print their install command
 oqs-scanner config init | show | set             # .oqs-scanner.yaml / ~/.oqs/config.yaml
 oqs-scanner login | logout | whoami | apikey     # optional OQS platform account
 oqs-scanner upload --cbom cbom.json              # upload a CBOM to the platform

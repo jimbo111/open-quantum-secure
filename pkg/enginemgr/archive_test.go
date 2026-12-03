@@ -233,6 +233,11 @@ func TestManualInstallHint(t *testing.T) {
 		"semgrep": {"pip install semgrep", "brew install semgrep"},
 		"syft":    {"brew install syft"},
 		"cdxgen":  {"npm install -g @cyclonedx/cdxgen"},
+		// Third-party scanners: the upstream project's own install route.
+		"cipherscope":   {"cargo install --git https://github.com/script3r/cipherscope"},
+		"cryptoscan":    {"go install github.com/csnp/cryptoscan/cmd/cryptoscan@"},
+		"cryptodeps":    {"go install github.com/csnp/qramm-cryptodeps/cmd/cryptodeps@"},
+		"cbomkit-theia": {"go install github.com/cbomkit/cbomkit-theia@"},
 	} {
 		hint := ManualInstallHint(byName[name])
 		for _, w := range wants {
@@ -241,9 +246,8 @@ func TestManualInstallHint(t *testing.T) {
 			}
 		}
 	}
-	// First-party engines are only distributed through the installer itself;
-	// pointing the user back at the command that just refused is not a hint.
-	for _, name := range []string{"cipherscope", "cryptoscan", "cryptodeps", "cbomkit-theia", "config-scanner"} {
+	// Built-in engines need no installation, so they have no manual hint.
+	for _, name := range []string{"config-scanner"} {
 		if hint := ManualInstallHint(byName[name]); hint != "" {
 			t.Errorf("%s: expected no manual hint, got %q", name, hint)
 		}

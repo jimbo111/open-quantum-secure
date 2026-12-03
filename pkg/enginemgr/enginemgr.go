@@ -42,7 +42,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"c", "cpp", "java", "python", "go", "swift", "php", "objc", "rust", "javascript", "typescript"},
 		BinaryName:  "cipherscope",
 		BuildTool:   "cargo",
-		InstallHint: "oqs-scanner engines install cipherscope",
+		InstallHint: "cargo install --git https://github.com/script3r/cipherscope --tag v0.3.0 --locked",
 	},
 	{
 		Name:        "cryptoscan",
@@ -51,7 +51,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"c", "cpp", "java", "python", "go", "swift", "php", "rust", "javascript", "typescript", "ruby", "csharp", "kotlin", "scala"},
 		BinaryName:  "cryptoscan",
 		BuildTool:   "go",
-		InstallHint: "oqs-scanner engines install cryptoscan",
+		InstallHint: "go install github.com/csnp/cryptoscan/cmd/cryptoscan@v1.5.0\n  # or: download a release from https://github.com/csnp/cryptoscan/releases/tag/v1.5.0 (checksums.txt)",
 	},
 	{
 		Name:        "astgrep",
@@ -78,7 +78,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"go", "java", "python", "javascript", "rust", "ruby", "dotnet", "php"},
 		BinaryName:  "cryptodeps",
 		BuildTool:   "go",
-		InstallHint: "oqs-scanner engines install cryptodeps",
+		InstallHint: "go install github.com/csnp/qramm-cryptodeps/cmd/cryptodeps@v1.3.1\n  # or: download a release from https://github.com/csnp/cryptodeps/releases/tag/v1.3.1 (checksums.txt)",
 	},
 	{
 		Name:        "cdxgen",
@@ -105,7 +105,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"(artifacts)"},
 		BinaryName:  "cbomkit-theia",
 		BuildTool:   "go",
-		InstallHint: "oqs-scanner engines install cbomkit-theia",
+		InstallHint: "go install github.com/cbomkit/cbomkit-theia@v1.1.2\n  # or: docker build -t cbomkit-theia https://github.com/IBM/cbomkit-theia.git#v1.1.2",
 	},
 	{
 		Name:        "binary-scanner",

@@ -45,8 +45,9 @@ func TestParseManifest_DownloadSupported(t *testing.T) {
 		t.Fatalf("LoadEmbeddedManifest: %v", err)
 	}
 
-	// semgrep and cdxgen should not be downloadable.
-	for _, name := range []string{"semgrep", "cdxgen"} {
+	// These are installed with their own toolchains. The third-party scanners
+	// have no release this project hosts or has tested against.
+	for _, name := range []string{"semgrep", "cdxgen", "cipherscope", "cryptoscan", "cryptodeps", "cbomkit-theia"} {
 		e, ok := m.Engines[name]
 		if !ok {
 			t.Errorf("engine %q missing from manifest", name)
@@ -60,16 +61,26 @@ func TestParseManifest_DownloadSupported(t *testing.T) {
 		}
 	}
 
-	// cipherscope should be downloadable.
-	cs, ok := m.Engines["cipherscope"]
+	// ast-grep is downloaded from its upstream release, checksum-pinned.
+	ag, ok := m.Engines["astgrep"]
 	if !ok {
-		t.Fatal("cipherscope missing from manifest")
+		t.Fatal("astgrep missing from manifest")
 	}
-	if !cs.DownloadSupported {
-		t.Error("cipherscope should have downloadSupported=true")
+	if !ag.DownloadSupported {
+		t.Error("astgrep should have downloadSupported=true")
 	}
-	if len(cs.Platforms) == 0 {
-		t.Error("cipherscope should have platform entries")
+	if len(ag.Platforms) == 0 {
+		t.Error("astgrep should have platform entries")
+	}
+
+	// No downloadable entry may point at a host that publishes nothing or
+	// carry a placeholder checksum.
+	for name, e := range m.Engines {
+		for plat, p := range e.Platforms {
+			if e.DownloadSupported && (strings.Contains(p.URL, "releases.oqs.dev") || p.SHA256 == "placeholder" || p.SHA256 == "") {
+				t.Errorf("%s %s: unpublished download %q (sha256 %q)", name, plat, p.URL, p.SHA256)
+			}
+		}
 	}
 }
 
