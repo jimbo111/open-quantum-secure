@@ -29,8 +29,13 @@ func stubPhases(t *testing.T,
 	t12 func(context.Context, string, string, time.Duration, bool) (TLS12ProbeResult, error),
 ) {
 	t.Helper()
-	origP, origD, origT := probeFn, deepProbeFn, tls12probeFn
-	t.Cleanup(func() { probeFn, deepProbeFn, tls12probeFn = origP, origD, origT })
+	origP, origD, origT, origA := probeFn, deepProbeFn, tls12probeFn, altSigProbeFn
+	t.Cleanup(func() { probeFn, deepProbeFn, tls12probeFn, altSigProbeFn = origP, origD, origT, origA })
+	// The stubbed targets do not exist; keep the default-on dual-certificate
+	// check from dialling them. Tests of that check restore the real prober.
+	altSigProbeFn = func(context.Context, string, string, time.Duration, uint16, int) altSigResult {
+		return altSigResult{}
+	}
 	if p != nil {
 		probeFn = p
 	}

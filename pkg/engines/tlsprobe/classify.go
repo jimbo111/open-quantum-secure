@@ -301,17 +301,24 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 		ff = append(ff, f)
 	}
 
-	// Raw-fallback authentication findings: the signature schemes outside
-	// crypto/tls's list that the server answered with a ServerHello. In
-	// TLS 1.3 the scheme fixes the certificate key type, but the certificate
-	// itself was never seen, so this is reported as the handshake signature
-	// ("#sig", like the signature component of a TLS 1.2 suite) and not as a
-	// "#cert" finding with key size, chain position or expiry.
+	// Authentication findings inferred from raw ClientHellos: the signature
+	// schemes outside crypto/tls's list that the server answered with a
+	// ServerHello — all it has when the raw fallback was needed
+	// (FallbackSigSchemes), or an ML-DSA certificate held next to the
+	// classical one of the completed handshake (AltPQSigSchemes). In TLS 1.3
+	// the scheme fixes the certificate key type, but the certificate itself
+	// was never seen, so this is reported as the handshake signature ("#sig",
+	// like the signature component of a TLS 1.2 suite) and not as a "#cert"
+	// finding with key size, chain position or expiry. Both sources use the
+	// same location, so an endpoint that drops its classical certificate
+	// keeps the identity of its ML-DSA finding across scans; a TLS 1.3 suite
+	// has no signature component, so nothing else lives at "#sig" here.
 	seenSig := map[string]bool{}
-	for _, scheme := range result.FallbackSigSchemes {
+	altSig := map[int]bool{} // indexes into ff of AltPQSigSchemes findings
+	addSigFinding := func(scheme uint16, all []uint16, alt bool) {
 		name, ok := sigSchemeAlgorithms[scheme]
 		if !ok || seenSig[name] {
-			continue
+			return
 		}
 		seenSig[name] = true
 		f := findings.UnifiedFinding{
@@ -330,10 +337,20 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 			SourceEngine:     "tls-probe",
 			Reachable:        findings.ReachableYes,
 			RawIdentifier:    "signature:" + name + "|" + result.CipherSuiteName + "|" + result.Target,
-			SupportedSigAlgs: fallbackSchemesFor(name, result.FallbackSigSchemes),
+			SupportedSigAlgs: fallbackSchemesFor(name, all),
+		}
+		if alt {
+			f.Recommendation = altSigRecommendation(scheme)
+			altSig[len(ff)] = true
 		}
 		applyGroupFields(&f, result.NegotiatedGroupID, groupInfo, groupKnown)
 		ff = append(ff, f)
+	}
+	for _, scheme := range result.FallbackSigSchemes {
+		addSigFinding(scheme, result.FallbackSigSchemes, false)
+	}
+	for _, scheme := range result.AltPQSigSchemes {
+		addSigFinding(scheme, result.AltPQSigSchemes, true)
 	}
 
 	// Certificate findings: one for each certificate's public key and one
@@ -507,6 +524,22 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 		}
 	}
 
+	// Dual-certificate findings: only the ML-DSA certificate went unobserved;
+	// the classical chain of the same endpoint was read in full.
+	if !result.RawFallback {
+		for i := range ff {
+			if !altSig[i] {
+				continue
+			}
+			ff[i].PartialInventory = true
+			if ff[i].PartialInventoryReason != "" {
+				ff[i].PartialInventoryReason += "+" + fallbackPartialReason
+			} else {
+				ff[i].PartialInventoryReason = fallbackPartialReason
+			}
+		}
+	}
+
 	// Apply session-level Sprint 2 volume fields to every finding.
 	for i := range ff {
 		applyVolumeFields(&ff[i], result, groupKnown)
@@ -619,8 +652,10 @@ func isStaticRSASuite(id uint16, name string) bool {
 	return strings.HasPrefix(name, "TLS_RSA_WITH_")
 }
 
-// fallbackPartialReason marks findings of an endpoint that was only reachable
-// through the raw-ClientHello fallback: no certificate was observed.
+// fallbackPartialReason marks findings whose certificate was not observed:
+// every finding of an endpoint that was only reachable through the
+// raw-ClientHello fallback, and the ML-DSA finding of a dual-certificate
+// endpoint.
 const fallbackPartialReason = "TLS13_CERT_NOT_OBSERVED"
 
 // fallbackSchemesFor returns the accepted signature schemes that map to the

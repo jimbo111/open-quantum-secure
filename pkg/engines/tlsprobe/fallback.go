@@ -165,48 +165,72 @@ func rawFallback(ctx context.Context, addr, sni string, timeout time.Duration) (
 
 	// Send the share the server just accepted in the per-scheme probes, so
 	// their outcome depends on the signature scheme alone.
-	shares := fallbackInitialShares
+	sp := sigProber{ctx: ctx, addr: addr, sni: sni, timeout: timeout, shares: fallbackInitialShares}
 	if sh.SelectedGroup != 0 {
-		shares = []uint16{sh.SelectedGroup}
-	}
-	accepts := func(scheme uint16) bool {
-		if ctx.Err() != nil {
-			return false
-		}
-		res.Probes++
-		r, err := rawHelloExchange(ctx, addr, sni, timeout, shares, []uint16{scheme})
-		return err == nil && !r.IsAlert && !r.IsHRR && r.SelectedVersion == tlsVersion13
+		sp.shares = []uint16{sh.SelectedGroup}
 	}
 
 	// Step 2: which schemes outside Go's list does the server sign with?
-	for _, s := range fallbackPQSigAlgs {
-		if accepts(s) {
-			res.SigSchemes = append(res.SigSchemes, s)
-		}
-	}
+	res.SigSchemes = sp.accepted(fallbackPQSigAlgs)
 	if len(res.SigSchemes) == 0 {
-		for _, s := range fallbackClassicalSigAlgs {
-			if accepts(s) {
-				res.SigSchemes = append(res.SigSchemes, s)
-			}
-		}
+		res.SigSchemes = sp.accepted(fallbackClassicalSigAlgs)
 	}
 
-	// Step 3: control. Without a verdict on the control (context expired,
-	// transport error) the schemes are not trusted either.
-	if len(res.SigSchemes) > 0 {
-		controlRejected := false
-		if ctx.Err() == nil {
-			res.Probes++
-			r, err := rawHelloExchange(ctx, addr, sni, timeout, shares, []uint16{fallbackControlSigAlg})
-			controlRejected = err == nil && r.IsAlert
-		}
-		if !controlRejected {
-			res.SigSchemes = nil
-			res.SigInconclusive = true
+	// Step 3: control.
+	if len(res.SigSchemes) > 0 && !sp.controlRejected() {
+		res.SigSchemes = nil
+		res.SigInconclusive = true
+	}
+	res.Probes += sp.probes
+	return res, true
+}
+
+// sigProber sends ClientHellos that differ only in signature_algorithms, one
+// connection each, and counts the connections it opens.
+type sigProber struct {
+	ctx     context.Context
+	addr    string
+	sni     string
+	timeout time.Duration
+	shares  []uint16 // key shares sent in every hello
+	probes  int
+}
+
+// accepts reports whether the server answers a ClientHello offering exactly
+// sigAlgs with a TLS 1.3 ServerHello, i.e. holds a certificate usable with
+// one of them.
+func (p *sigProber) accepts(sigAlgs ...uint16) bool {
+	if p.ctx.Err() != nil {
+		return false
+	}
+	p.probes++
+	r, err := rawHelloExchange(p.ctx, p.addr, p.sni, p.timeout, p.shares, sigAlgs)
+	return err == nil && !r.IsAlert && !r.IsHRR && r.SelectedVersion == tlsVersion13
+}
+
+// accepted returns the schemes the server accepts when offered alone.
+func (p *sigProber) accepted(schemes []uint16) []uint16 {
+	var out []uint16
+	for _, s := range schemes {
+		if p.accepts(s) {
+			out = append(out, s)
 		}
 	}
-	return res, true
+	return out
+}
+
+// controlRejected reports whether the server refuses, with an alert, a
+// ClientHello offering only a scheme nobody has a certificate for. A server
+// that answers that one too is not selecting on signature_algorithms, and
+// without a verdict (context expired, transport error) accepted schemes are
+// not trusted either.
+func (p *sigProber) controlRejected() bool {
+	if p.ctx.Err() != nil {
+		return false
+	}
+	p.probes++
+	r, err := rawHelloExchange(p.ctx, p.addr, p.sni, p.timeout, p.shares, []uint16{fallbackControlSigAlg})
+	return err == nil && r.IsAlert
 }
 
 // rawHelloExchange opens one connection to addr, sends a TLS 1.3 ClientHello

@@ -115,6 +115,16 @@ type ProbeResult struct {
 	// ExtraProbes counts the connections the fallback opened, so the
 	// follow-up phases charge them to the per-target probe budget.
 	ExtraProbes int
+
+	// Dual-certificate check fields (see dualcert.go). AltPQSigSchemes lists
+	// the ML-DSA SignatureScheme codepoints the server holds a certificate
+	// for in addition to the classical certificate it presented in the
+	// completed handshake. That ML-DSA certificate was not observed.
+	AltPQSigSchemes []uint16
+	// AltPQSigInconclusive is true when the server answered a ClientHello
+	// offering only ML-DSA schemes but the scheme could not be validated
+	// (it answered the control scheme as well).
+	AltPQSigInconclusive bool
 }
 
 // CertInfo is the cryptographic summary of one certificate in the presented chain.

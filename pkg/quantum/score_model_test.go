@@ -232,3 +232,43 @@ func TestQRSModel_EntryPointsAgree(t *testing.T) {
 		}
 	}
 }
+
+// A TLS endpoint that serves an ML-DSA certificate to clients that ask for
+// it, next to its classical one (tls-probe's dual-certificate finding at
+// "#sig"), is better off than the same endpoint without it — but clients
+// that do not offer ML-DSA still get the classical certificate, so it cannot
+// score like an endpoint that has only the ML-DSA certificate, nor reach A+.
+func TestQRSModel_DualCertEndpoint(t *testing.T) {
+	const ep = "(tls-probe)/h:443"
+	common := []findings.UnifiedFinding{
+		modelFinding("X25519MLKEM768", ep+"#kex", 0, findings.QRSafe, findings.SevInfo),
+		modelFinding("AES-256-GCM", ep+"#sym", 0, findings.QRResistant, findings.SevInfo),
+		modelFinding("SHA-384", ep+"#mac", 0, findings.QRResistant, findings.SevInfo),
+	}
+	classicalCert := []findings.UnifiedFinding{
+		modelFinding("RSA-2048", ep+"#cert", 0, findings.QRVulnerable, findings.SevHigh),
+		modelFinding("SHA256-RSA", ep+"#cert-sig", 0, findings.QRVulnerable, findings.SevHigh),
+	}
+	mldsa := modelFinding("ML-DSA-65", ep+"#sig", 0, findings.QRSafe, findings.SevInfo)
+
+	join := func(parts ...[]findings.UnifiedFinding) []findings.UnifiedFinding {
+		var out []findings.UnifiedFinding
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	classical := CalculateQRS(join(common, classicalCert))
+	dual := CalculateQRS(join(common, classicalCert, []findings.UnifiedFinding{mldsa}))
+	pqOnly := CalculateQRS(join(common, []findings.UnifiedFinding{mldsa}))
+
+	if !(classical.Score < dual.Score && dual.Score < pqOnly.Score) {
+		t.Errorf("scores classical=%d dual=%d pq-only=%d, want classical < dual < pq-only", classical.Score, dual.Score, pqOnly.Score)
+	}
+	if dual.Score > int(qrsCapWithVulnerable) || dual.Grade == "A+" {
+		t.Errorf("dual-certificate endpoint scored %d (%s); the classical certificate must keep it below A+", dual.Score, dual.Grade)
+	}
+	if dual.Score-classical.Score > int(qrsMaxPQCBonus) {
+		t.Errorf("ML-DSA certificate added %d points, more than the PQC bonus cap", dual.Score-classical.Score)
+	}
+}

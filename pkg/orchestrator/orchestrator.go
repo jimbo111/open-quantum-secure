@@ -1366,7 +1366,12 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 			}
 			f.QuantumRisk = findings.QuantumRisk(c.Risk)
 			f.Severity = findings.Severity(c.Severity)
-			f.Recommendation = c.Recommendation
+			// A network engine's own note survives when the classifier has
+			// nothing to say about the algorithm (tls-probe explains how a
+			// quantum-safe ML-DSA finding was inferred and what it covers).
+			if c.Recommendation != "" || !networkEngineNames[f.SourceEngine] {
+				f.Recommendation = c.Recommendation
+			}
 			f.HNDLRisk = c.HNDLRisk
 			isConfig := f.SourceEngine == "config-scanner" || f.SourceEngine == "tls-probe"
 			f.MigrationEffort = quantum.ClassifyEffort(c, f.Algorithm.Primitive, isConfig)

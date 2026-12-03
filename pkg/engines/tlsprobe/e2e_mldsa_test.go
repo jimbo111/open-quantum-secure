@@ -12,6 +12,11 @@ package tlsprobe
 // crypto/tls with handshake_failure and answers a ClientHello offering the
 // draft-ietf-tls-mldsa codepoints — and that the default scan reports the
 // right parameter set for each.
+//
+// Two more servers hold an ECDSA certificate next to ML-DSA ones (OpenSSL
+// picks per connection from the client's signature_algorithms). crypto/tls
+// completes a handshake with those; the dual-certificate check (dualcert.go)
+// has to find the ML-DSA certificates anyway.
 
 import (
 	"bufio"
@@ -38,31 +43,22 @@ try:
     from cryptography import x509
     from cryptography.x509.oid import NameOID
     from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import mldsa
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 except Exception as e:
     print("SKIP cryptography with ML-DSA support not importable: %r" % (e,), flush=True)
     sys.exit(0)
 
 d = sys.argv[1]
 socks = []
-for name, gen in (("mldsa44", mldsa.MLDSA44PrivateKey), ("mldsa65", mldsa.MLDSA65PrivateKey), ("mldsa87", mldsa.MLDSA87PrivateKey)):
-    k = gen.generate()
-    n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    c = (x509.CertificateBuilder().subject_name(n).issuer_name(n).public_key(k.public_key())
-         .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(hours=1))
-         .not_valid_after(now + datetime.timedelta(days=1))
-         .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), False)
-         .sign(k, None))
-    open(d + "/" + name + ".crt", "wb").write(c.public_bytes(serialization.Encoding.PEM))
-    open(d + "/" + name + ".key", "wb").write(k.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+def serve(certs):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(d + "/" + name + ".crt", d + "/" + name + ".key")
+    for name in certs:
+        ctx.load_cert_chain(d + "/" + name + ".crt", d + "/" + name + ".key")
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     s = socket.create_server(("127.0.0.1", 0))
     socks.append(s)
-    def serve(s=s, ctx=ctx):
+    def loop():
         while True:
             c, _ = s.accept()
             try:
@@ -70,14 +66,32 @@ for name, gen in (("mldsa44", mldsa.MLDSA44PrivateKey), ("mldsa65", mldsa.MLDSA6
                 t = ctx.wrap_socket(c, server_side=True); t.recv(1); t.close()
             except Exception:
                 c.close()
-    threading.Thread(target=serve, daemon=True).start()
+    threading.Thread(target=loop, daemon=True).start()
+for name, gen, md in (("mldsa44", mldsa.MLDSA44PrivateKey.generate, None), ("mldsa65", mldsa.MLDSA65PrivateKey.generate, None),
+                      ("mldsa87", mldsa.MLDSA87PrivateKey.generate, None),
+                      ("ecdsa", lambda: ec.generate_private_key(ec.SECP256R1()), hashes.SHA256())):
+    k = gen()
+    n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    c = (x509.CertificateBuilder().subject_name(n).issuer_name(n).public_key(k.public_key())
+         .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(hours=1))
+         .not_valid_after(now + datetime.timedelta(days=1))
+         .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), False)
+         .sign(k, md))
+    open(d + "/" + name + ".crt", "wb").write(c.public_bytes(serialization.Encoding.PEM))
+    open(d + "/" + name + ".key", "wb").write(k.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+for certs in (["mldsa44"], ["mldsa65"], ["mldsa87"], ["ecdsa", "mldsa65"], ["ecdsa", "mldsa44", "mldsa87"]):
+    serve(certs)
 print("PORTS " + " ".join(str(s.getsockname()[1]) for s in socks), flush=True)
 threading.Event().wait()
 `
 
 // startMLDSATLSServers returns the addresses of the ML-DSA-44, -65 and -87
-// servers, or skips the test when the interpreter cannot provide them.
-func startMLDSATLSServers(t *testing.T) [3]string {
+// servers, followed by the ECDSA + ML-DSA-65 and the ECDSA + ML-DSA-44 +
+// ML-DSA-87 servers, or skips the test when the interpreter cannot provide
+// them.
+func startMLDSATLSServers(t *testing.T) [5]string {
 	t.Helper()
 	python := os.Getenv("OQS_TLS_MLDSA_E2E_PYTHON")
 	if python == "" {
@@ -116,11 +130,11 @@ func startMLDSATLSServers(t *testing.T) [3]string {
 	if strings.HasPrefix(line, "SKIP ") {
 		t.Skip(strings.TrimPrefix(line, "SKIP "))
 	}
-	var p [3]int
-	if _, err := fmt.Sscanf(line, "PORTS %d %d %d", &p[0], &p[1], &p[2]); err != nil {
+	var p [5]int
+	if _, err := fmt.Sscanf(line, "PORTS %d %d %d %d %d", &p[0], &p[1], &p[2], &p[3], &p[4]); err != nil {
 		t.Fatalf("ML-DSA TLS server output %q: %v", line, err)
 	}
-	var addrs [3]string
+	var addrs [5]string
 	for i := range p {
 		addrs[i] = net.JoinHostPort("127.0.0.1", fmt.Sprint(p[i]))
 	}
@@ -189,6 +203,86 @@ func TestE2E_OpenSSL_MLDSAServer(t *testing.T) {
 			}
 			if len(sr.AcceptedSigAlgs) != 1 || sigSchemeAlgorithms[sr.AcceptedSigAlgs[0]] != want {
 				t.Errorf("enumerateSigAlgs accepted %#04x, want only %s", sr.AcceptedSigAlgs, want)
+			}
+		})
+	}
+}
+
+// TestE2E_OpenSSL_DualCertServer: OpenSSL serving an ECDSA certificate to
+// clients without ML-DSA support (crypto/tls) and an ML-DSA certificate to
+// those that offer it. A default scan reports both.
+func TestE2E_OpenSSL_DualCertServer(t *testing.T) {
+	if os.Getenv("OQS_TLS_MLDSA_E2E") != "1" {
+		t.Skip("set OQS_TLS_MLDSA_E2E=1 to probe a live OpenSSL >= 3.5 server with ML-DSA certificates")
+	}
+	addrs := startMLDSATLSServers(t)
+
+	for _, tc := range []struct {
+		name string
+		addr string
+		want []string
+	}{
+		{"ECDSA+ML-DSA-65", addrs[3], []string{"ML-DSA-65"}},
+		{"ECDSA+ML-DSA-44+ML-DSA-87", addrs[4], []string{"ML-DSA-44", "ML-DSA-87"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The premise: crypto/tls completes the handshake and sees only
+			// the classical certificate.
+			r := probe(context.Background(), tc.addr, ProbeOpts{Insecure: true, Timeout: 10 * time.Second})
+			if r.Error != nil || r.RawFallback {
+				t.Fatalf("stdlib handshake: err=%v rawFallback=%v, want a completed handshake", r.Error, r.RawFallback)
+			}
+			if r.LeafCertKeyAlgo != "ECDSA" {
+				t.Fatalf("stdlib handshake got a %q certificate, want ECDSA", r.LeafCertKeyAlgo)
+			}
+
+			// Default options, with the prober wrapped to count connections.
+			orig := altSigProbeFn
+			probes := -1
+			altSigProbeFn = func(ctx context.Context, addr, sni string, timeout time.Duration, group uint16, limit int) altSigResult {
+				res := orig(ctx, addr, sni, timeout, group, limit)
+				probes = res.Probes
+				return res
+			}
+			ff, err := New().Scan(context.Background(), engines.ScanOptions{TLSTargets: []string{tc.addr}, TLSInsecure: true})
+			altSigProbeFn = orig
+			if err != nil {
+				t.Fatalf("Scan: %v", err)
+			}
+			if probes != 5 {
+				t.Errorf("dual-certificate check opened %d connections, want 5", probes)
+			}
+			var sigs []string
+			for _, f := range sigFindings(ff) {
+				sigs = append(sigs, f.Algorithm.Name)
+				if f.PartialInventoryReason != fallbackPartialReason {
+					t.Errorf("%s partial reason = %q", f.Algorithm.Name, f.PartialInventoryReason)
+				}
+			}
+			if strings.Join(sigs, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("signature findings = %v, want %v", sigs, tc.want)
+			}
+			// The classical certificate is reported next to it, in full.
+			cert := findingAt(ff, "#cert")
+			if cert == nil || cert.Algorithm.Name != "ECDSA" || cert.PartialInventory {
+				t.Errorf("classical certificate finding = %+v", cert)
+			}
+			if c := quantum.ClassifyAlgorithm(cert.Algorithm.Name, "signature", cert.Algorithm.KeySize); c.Risk != quantum.RiskVulnerable {
+				t.Errorf("classical certificate classified %q, want quantum-vulnerable", c.Risk)
+			}
+
+			// --enumerate-sigalgs reaches the same answer without a second
+			// finding for the same scheme.
+			ff, err = New().Scan(context.Background(), engines.ScanOptions{TLSTargets: []string{tc.addr}, TLSInsecure: true, EnumerateSigAlgs: true})
+			if err != nil {
+				t.Fatalf("Scan --enumerate-sigalgs: %v", err)
+			}
+			sigs = nil
+			for _, f := range sigFindings(ff) {
+				sigs = append(sigs, f.Algorithm.Name)
+			}
+			if strings.Join(sigs, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("--enumerate-sigalgs signature findings = %v, want %v", sigs, tc.want)
 			}
 		})
 	}

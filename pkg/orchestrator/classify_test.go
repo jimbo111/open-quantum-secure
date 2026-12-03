@@ -360,3 +360,41 @@ func TestPipeline_CTLookupBrokenDigestSigNotFoldedIntoKey(t *testing.T) {
 		}
 	}
 }
+
+// tls-probe explains on a dual-certificate endpoint's ML-DSA finding how it
+// was inferred. The classifier has no recommendation for a quantum-safe
+// algorithm, so that note must survive; where the classifier has one (the
+// classical certificate), the classifier's wins.
+func TestClassifyFindings_NetworkEngineNoteKeptWhenClassifierHasNone(t *testing.T) {
+	const note = "The server holds an ML-DSA-65 certificate next to its classical one."
+	ff := []findings.UnifiedFinding{
+		{
+			Location:       findings.Location{File: "(tls-probe)/h:443#sig"},
+			Algorithm:      alg("ML-DSA-65", "signature", 0),
+			SourceEngine:   "tls-probe",
+			Recommendation: note,
+		},
+		{
+			Location:       findings.Location{File: "(tls-probe)/h:443#cert"},
+			Algorithm:      alg("RSA", "signature", 2048),
+			SourceEngine:   "tls-probe",
+			Recommendation: "engine text",
+		},
+		{
+			Location:       findings.Location{File: "/a.go", Line: 1},
+			Algorithm:      alg("ML-DSA-65", "signature", 0),
+			SourceEngine:   "cipherscope",
+			Recommendation: "stale file-engine text",
+		},
+	}
+	classifyFindings(ff)
+	if ff[0].QuantumRisk != findings.QRSafe || ff[0].Recommendation != note {
+		t.Errorf("ML-DSA finding = %q / %q, want quantum-safe with the engine note", ff[0].QuantumRisk, ff[0].Recommendation)
+	}
+	if ff[1].QuantumRisk != findings.QRVulnerable || ff[1].Recommendation == "engine text" || ff[1].Recommendation == "" {
+		t.Errorf("RSA finding = %q / %q, want the classifier's recommendation", ff[1].QuantumRisk, ff[1].Recommendation)
+	}
+	if ff[2].Recommendation != "" {
+		t.Errorf("file-engine recommendation kept: %q", ff[2].Recommendation)
+	}
+}

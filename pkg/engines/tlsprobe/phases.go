@@ -152,6 +152,25 @@ func runTargetPhases(ctx context.Context, r *ProbeResult, cfg phaseConfig) {
 
 	var modes []string
 
+	// Dual-certificate check (dualcert.go): does this TLS 1.3 server hold an
+	// ML-DSA certificate next to the classical one it just presented? Runs
+	// by default and first, so the enumeration flags cannot starve it: one
+	// connection against a classical server, five against a dual-certificate
+	// one. With --enumerate-sigalgs the per-scheme probes below already
+	// cover the ML-DSA schemes and only the control probe is added there.
+	// Targets reached through the raw fallback had their schemes identified
+	// by it.
+	checkAltSig := r.TLSVersion == tlsVersion13 && !r.RawFallback
+	if checkAltSig && !opts.EnumerateSigAlgs {
+		if budget.remaining() == 0 {
+			markBudgetExhausted(r)
+		} else {
+			as := altSigProbeFn(tctx, addr, fallbackSNI(host), cfg.timeout, r.NegotiatedGroupID, budget.remaining())
+			budget.used += as.Probes
+			applyAltSigResult(r, as, opts.Verbose)
+		}
+	}
+
 	// Group probing. --enumerate-groups probes a superset of the --deep-probe
 	// list, so when both are set one pass feeds both result sets instead of
 	// probing the shared groups twice.
@@ -219,6 +238,11 @@ func runTargetPhases(ctx context.Context, r *ProbeResult, cfg phaseConfig) {
 				} else if sent < len(fullSigAlgList) {
 					markBudgetExhausted(r)
 				}
+				if checkAltSig {
+					as := confirmEnumeratedPQSig(tctx, addr, host, cfg.timeout, sr.AcceptedSigAlgs, budget.remaining())
+					budget.used += as.Probes
+					applyAltSigResult(r, as, opts.Verbose)
+				}
 			}
 		}
 	}
@@ -270,6 +294,27 @@ func runTargetPhases(ctx context.Context, r *ProbeResult, cfg phaseConfig) {
 		r.AcceptedTLS12 = tls12Res.AcceptedTLS12
 		r.TLS12CipherSuite = tls12Res.CipherSuiteID
 		r.TLS12CipherSuiteName = tls12Res.CipherSuiteName
+	}
+}
+
+// applyAltSigResult records the outcome of the dual-certificate check on r.
+func applyAltSigResult(r *ProbeResult, as altSigResult, verbose bool) {
+	r.AltPQSigSchemes = as.Schemes
+	r.AltPQSigInconclusive = as.Inconclusive
+	if as.Truncated {
+		markBudgetExhausted(r)
+	}
+	if verbose {
+		switch {
+		case len(as.Schemes) > 0:
+			fmt.Fprintf(os.Stderr, "dual-cert: %s — ML-DSA certificate available (%d probes)\n", r.Target, as.Probes)
+		case as.Inconclusive:
+			fmt.Fprintf(os.Stderr, "dual-cert: %s — inconclusive: server answers ML-DSA-only and control ClientHellos alike (%d probes)\n", r.Target, as.Probes)
+		case as.Truncated:
+			fmt.Fprintf(os.Stderr, "dual-cert: %s — server answers an ML-DSA-only ClientHello; probe budget too small to name the scheme\n", r.Target)
+		default:
+			fmt.Fprintf(os.Stderr, "dual-cert: %s — no ML-DSA certificate (%d probes)\n", r.Target, as.Probes)
+		}
 	}
 }
 
@@ -340,6 +385,9 @@ func collectFindings(results []ProbeResult, opts engines.ScanOptions, totalTarge
 				r.Target, r.RawFallbackCause, describeFallback(r))
 		} else if !opts.TLSInsecure && r.VerifyError != "" {
 			fmt.Fprintf(os.Stderr, "WARNING: tls-probe: %s: certificate verification failed: %s\n", r.Target, r.VerifyError)
+		}
+		if len(r.AltPQSigSchemes) > 0 {
+			fmt.Fprintf(os.Stderr, "NOTE: tls-probe: %s: %s\n", r.Target, describeAltSig(r))
 		}
 
 		allFindings = append(allFindings, observationToFindings(r)...)
