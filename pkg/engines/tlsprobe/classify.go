@@ -301,6 +301,41 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 		ff = append(ff, f)
 	}
 
+	// Raw-fallback authentication findings: the signature schemes outside
+	// crypto/tls's list that the server answered with a ServerHello. In
+	// TLS 1.3 the scheme fixes the certificate key type, but the certificate
+	// itself was never seen, so this is reported as the handshake signature
+	// ("#sig", like the signature component of a TLS 1.2 suite) and not as a
+	// "#cert" finding with key size, chain position or expiry.
+	seenSig := map[string]bool{}
+	for _, scheme := range result.FallbackSigSchemes {
+		name, ok := sigSchemeAlgorithms[scheme]
+		if !ok || seenSig[name] {
+			continue
+		}
+		seenSig[name] = true
+		f := findings.UnifiedFinding{
+			Location: findings.Location{
+				File:         basePath + "#sig",
+				Line:         0,
+				ArtifactType: "tls-endpoint",
+			},
+			Algorithm: &findings.Algorithm{
+				Name:      name,
+				Primitive: "signature",
+			},
+			// Inferred from accept/reject behaviour (validated by a control
+			// probe), not read from a certificate.
+			Confidence:       findings.ConfidenceMediumHigh,
+			SourceEngine:     "tls-probe",
+			Reachable:        findings.ReachableYes,
+			RawIdentifier:    "signature:" + name + "|" + result.CipherSuiteName + "|" + result.Target,
+			SupportedSigAlgs: fallbackSchemesFor(name, result.FallbackSigSchemes),
+		}
+		applyGroupFields(&f, result.NegotiatedGroupID, groupInfo, groupKnown)
+		ff = append(ff, f)
+	}
+
 	// Certificate findings: one for each certificate's public key and one
 	// for the algorithm its issuer signed it with. Results built without a
 	// CertChain (older callers, tests) fall back to the Leaf* fields.
@@ -458,6 +493,20 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 		}
 	}
 
+	// Raw fallback: the certificate chain is encrypted in TLS 1.3 and was not
+	// observed, so the inventory for this endpoint is incomplete. Composed
+	// after ECH so "ECH_ENABLED" stays a prefix (see the note below).
+	if result.RawFallback {
+		for i := range ff {
+			ff[i].PartialInventory = true
+			if ff[i].PartialInventoryReason != "" {
+				ff[i].PartialInventoryReason += "+" + fallbackPartialReason
+			} else {
+				ff[i].PartialInventoryReason = fallbackPartialReason
+			}
+		}
+	}
+
 	// Apply session-level Sprint 2 volume fields to every finding.
 	for i := range ff {
 		applyVolumeFields(&ff[i], result, groupKnown)
@@ -568,4 +617,20 @@ func isStaticRSASuite(id uint16, name string) bool {
 		name = tls.CipherSuiteName(id)
 	}
 	return strings.HasPrefix(name, "TLS_RSA_WITH_")
+}
+
+// fallbackPartialReason marks findings of an endpoint that was only reachable
+// through the raw-ClientHello fallback: no certificate was observed.
+const fallbackPartialReason = "TLS13_CERT_NOT_OBSERVED"
+
+// fallbackSchemesFor returns the accepted signature schemes that map to the
+// algorithm name (several rsa_pss_pss_* schemes share one name).
+func fallbackSchemesFor(name string, schemes []uint16) []uint16 {
+	var out []uint16
+	for _, s := range schemes {
+		if sigSchemeAlgorithms[s] == name {
+			out = append(out, s)
+		}
+	}
+	return out
 }

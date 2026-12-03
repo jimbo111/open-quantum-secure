@@ -26,6 +26,10 @@ type ParseResult struct {
 	IsAlert        bool   // true if server sent an alert
 	SelectedGroup  uint16 // IANA codepoint from key_share (0 = not present)
 	SelectedCipher uint16 // cipher_suite from ServerHello
+	// SelectedVersion is the supported_versions value of the ServerHello
+	// (0x0304 for TLS 1.3); 0 when the extension is absent, which is what a
+	// TLS 1.2 ServerHello looks like.
+	SelectedVersion uint16
 	AlertLevel     uint8
 	AlertDesc      uint8
 	Raw            []byte // raw handshake message body (nil for alert)
@@ -125,7 +129,30 @@ func parseServerHelloBody(body []byte) (ParseResult, error) {
 		return ParseResult{}, err
 	}
 	result.SelectedGroup = group
+	result.SelectedVersion = extractSelectedVersion(extsData)
 	return result, nil
+}
+
+// extractSelectedVersion returns the selected_version of the ServerHello
+// supported_versions extension (0x002b), or 0 when absent or malformed.
+// extractKeyShareGroup has already validated the extension framing.
+func extractSelectedVersion(data []byte) uint16 {
+	for off := 0; off+4 <= len(data); {
+		extType := binary.BigEndian.Uint16(data[off : off+2])
+		extLen := int(binary.BigEndian.Uint16(data[off+2 : off+4]))
+		off += 4
+		if len(data) < off+extLen {
+			return 0
+		}
+		if extType == 0x002b {
+			if extLen != 2 {
+				return 0
+			}
+			return binary.BigEndian.Uint16(data[off : off+2])
+		}
+		off += extLen
+	}
+	return 0
 }
 
 // extractKeyShareGroup scans extension data for the key_share extension (0x0033)

@@ -70,7 +70,8 @@ func (e *Engine) Version() string { return "embedded" }
 // budget (MaxProbesPerTarget, default 30). The worst case with every flag
 // set is 1 initial + 14 groups + 17 sigalgs + 2 preference + 1 tls12 = 35,
 // so the sig-alg pass is the one that gets truncated; the TLS 1.2 probe is
-// reserved up front and always runs.
+// reserved up front and always runs. A target that needed the raw-ClientHello
+// fallback (fallback.go) has those connections (at most 10) charged as well.
 func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
 	if opts.NoNetwork {
 		return nil, nil

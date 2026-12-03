@@ -17,7 +17,16 @@ var defaultCipherSuites = []uint16{
 func DefaultCipherSuites() []uint16 { return append([]uint16(nil), defaultCipherSuites...) }
 
 // defaultSigAlgs is the default signature_algorithms list for probes.
+//
+// It leads with the ML-DSA schemes (draft-ietf-tls-mldsa) and ends with the
+// classical schemes Go's crypto/tls does not offer: a server whose only
+// certificate needs one of them aborts with handshake_failure whatever group
+// is offered, and every group probe would read as "rejected". Servers ignore
+// schemes they do not know.
 var defaultSigAlgs = []uint16{
+	0x0904, // mldsa44
+	0x0905, // mldsa65
+	0x0906, // mldsa87
 	0x0804, // rsa_pss_rsae_sha256
 	0x0805, // rsa_pss_rsae_sha384
 	0x0806, // rsa_pss_rsae_sha512
@@ -28,6 +37,10 @@ var defaultSigAlgs = []uint16{
 	0x0401, // rsa_pkcs1_sha256
 	0x0501, // rsa_pkcs1_sha384
 	0x0601, // rsa_pkcs1_sha512
+	0x0808, // ed448
+	0x0809, // rsa_pss_pss_sha256
+	0x080a, // rsa_pss_pss_sha384
+	0x080b, // rsa_pss_pss_sha512
 }
 
 // defaultProbeGroups are the SupportedGroup codepoints tested by --deep-probe.

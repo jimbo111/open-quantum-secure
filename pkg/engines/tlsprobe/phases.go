@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -127,7 +128,8 @@ func runTargetPhases(ctx context.Context, r *ProbeResult, cfg phaseConfig) {
 	addr := net.JoinHostPort(r.ResolvedIP, port)
 	opts := cfg.opts
 
-	budget := &probeBudget{max: cfg.maxProbes, used: 1} // 1 = the initial handshake
+	// 1 = the initial handshake; ExtraProbes = raw-fallback connections.
+	budget := &probeBudget{max: cfg.maxProbes, used: 1 + r.ExtraProbes}
 
 	// The TLS 1.2 fallback check costs one connection and answers a question
 	// the enumeration passes cannot ("do legacy clients still get classical
@@ -333,7 +335,10 @@ func collectFindings(results []ProbeResult, opts engines.ScanOptions, totalTarge
 		}
 		reachable++
 
-		if !opts.TLSInsecure && r.VerifyError != "" {
+		if r.RawFallback {
+			fmt.Fprintf(os.Stderr, "NOTE: tls-probe: %s: standard handshake failed (%s); %s\n",
+				r.Target, r.RawFallbackCause, describeFallback(r))
+		} else if !opts.TLSInsecure && r.VerifyError != "" {
 			fmt.Fprintf(os.Stderr, "WARNING: tls-probe: %s: certificate verification failed: %s\n", r.Target, r.VerifyError)
 		}
 
@@ -347,4 +352,23 @@ func collectFindings(results []ProbeResult, opts engines.ScanOptions, totalTarge
 		return allFindings, fmt.Errorf("tls-probe: all %d target(s) unreachable", unreachable)
 	}
 	return allFindings, nil
+}
+
+// describeFallback summarises for stderr what the raw-ClientHello fallback
+// established about a target.
+func describeFallback(r ProbeResult) string {
+	msg := "read cipher suite and key-exchange group from a raw TLS 1.3 ClientHello"
+	switch {
+	case len(r.FallbackSigSchemes) > 0:
+		names := make([]string, len(r.FallbackSigSchemes))
+		for i, s := range r.FallbackSigSchemes {
+			names[i] = TLSSignatureSchemeName(s)
+		}
+		msg += "; server authenticates with " + strings.Join(names, ", ")
+	case r.FallbackSigInconclusive:
+		msg += "; signature scheme inconclusive (server ignores signature_algorithms)"
+	default:
+		msg += "; signature scheme not identified"
+	}
+	return msg + ". Certificate not observed (encrypted) and not verified."
 }

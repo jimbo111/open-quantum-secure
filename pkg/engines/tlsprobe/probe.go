@@ -96,6 +96,25 @@ type ProbeResult struct {
 	AcceptedTLS12        bool   // true when server accepted TLS 1.2
 	TLS12CipherSuite     uint16 // cipher suite ID negotiated in TLS 1.2 handshake
 	TLS12CipherSuiteName string // human-readable name of the TLS 1.2 cipher suite
+
+	// Raw-ClientHello fallback fields (see fallback.go). RawFallback is true
+	// when crypto/tls could not complete the handshake and the TLS version,
+	// cipher suite and group above were read from the plaintext ServerHello
+	// of a hand-built ClientHello instead. No certificate was observed in
+	// that case: CertChain and the Leaf* fields stay empty.
+	RawFallback bool
+	// RawFallbackCause is the crypto/tls handshake error that triggered it.
+	RawFallbackCause string
+	// FallbackSigSchemes lists the TLS SignatureScheme codepoints outside
+	// crypto/tls's list that the server holds a certificate for (it answered
+	// a ClientHello offering only that scheme with a ServerHello).
+	FallbackSigSchemes []uint16
+	// FallbackSigInconclusive is true when the server answered the control
+	// scheme too, so the per-scheme probes identified nothing.
+	FallbackSigInconclusive bool
+	// ExtraProbes counts the connections the fallback opened, so the
+	// follow-up phases charge them to the per-target probe budget.
+	ExtraProbes int
 }
 
 // CertInfo is the cryptographic summary of one certificate in the presented chain.
@@ -241,6 +260,33 @@ func probe(ctx context.Context, target string, opts ProbeOpts) ProbeResult {
 
 	if err := tlsConn.HandshakeContext(dialCtx); err != nil {
 		result.Error = fmt.Errorf("TLS handshake with %s: %w", target, err)
+		// The server (or crypto/tls) aborted at the TLS level. That is what
+		// a server whose certificate needs a signature scheme Go does not
+		// offer — ML-DSA above all — looks like; ask again with raw
+		// ClientHellos before writing the target off.
+		if isTLSAlertError(err) && ctx.Err() == nil {
+			tlsConn.Close()
+			fbCtx, fbCancel := context.WithTimeout(ctx, fallbackBudget(timeout))
+			fb, ok := rawFallbackFn(fbCtx, net.JoinHostPort(resolvedIP, port), fallbackSNI(host), timeout)
+			fbCancel()
+			result.ExtraProbes = fb.Probes
+			if ok {
+				result.RawFallback = true
+				result.RawFallbackCause = err.Error()
+				result.Error = nil
+				result.TLSVersion = tlsVersion13
+				result.CipherSuiteID = fb.CipherSuite
+				result.CipherSuiteName = tls.CipherSuiteName(fb.CipherSuite)
+				result.NegotiatedGroupID = fb.Group
+				result.FallbackSigSchemes = fb.SigSchemes
+				result.FallbackSigInconclusive = fb.SigInconclusive
+				result.Verified = false
+				result.VerifyError = "certificate not observed (encrypted in TLS 1.3; raw ClientHello fallback)"
+				if opts.DetectECH {
+					result.ECHDetected, result.ECHSource = detectECH(ctx, host, opts.Timeout, opts.DenyPrivate)
+				}
+			}
+		}
 		result.Duration = time.Since(start)
 		return result
 	}
@@ -313,6 +359,17 @@ func probe(ctx context.Context, target string, opts ProbeOpts) ProbeResult {
 
 	result.Duration = time.Since(start)
 	return result
+}
+
+// fallbackBudget is the wall-clock allowance for the whole raw fallback of
+// one target: three per-connection timeouts, at most 60 seconds (the same
+// ceiling the follow-up phases use). A healthy server answers each of the
+// (at most maxFallbackProbes) hellos in a round trip.
+func fallbackBudget(timeout time.Duration) time.Duration {
+	if d := 3 * timeout; d < 60*time.Second {
+		return d
+	}
+	return 60 * time.Second
 }
 
 // extractKeyInfo returns the key algorithm name and size from a certificate.
