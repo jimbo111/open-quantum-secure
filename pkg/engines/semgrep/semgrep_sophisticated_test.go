@@ -7,10 +7,13 @@ package semgrep
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,9 +29,33 @@ func writeFakeBinSG(t *testing.T, name, body string) string {
 		p = p + ".bat"
 		_ = os.WriteFile(p, []byte("@echo off\r\n"+body+"\r\n"), 0o755)
 	} else {
-		_ = os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+		_ = os.WriteFile(p, []byte("#!/bin/sh\n[ -n \"$OQS_FAKEBIN_READY\" ] && exit 0\n"+body+"\n"), 0o755)
+		waitExecutableSG(t, p)
 	}
 	return p
+}
+
+// waitExecutableSG runs the fake binary in a no-op mode until exec no
+// longer fails with ETXTBSY. A parallel test that forks while os.WriteFile
+// holds the file open for writing leaks that descriptor into its child
+// until the child execs, and Linux refuses to exec a file open for
+// writing. Once one exec succeeds no such child is left, and none can
+// appear later because the descriptor is closed.
+func waitExecutableSG(t *testing.T, p string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		cmd := exec.Command(p)
+		cmd.Env = append(os.Environ(), "OQS_FAKEBIN_READY=1")
+		err := cmd.Run()
+		if !errors.Is(err, syscall.ETXTBSY) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fake binary %s still busy after 5s: %v", p, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // ---------------------------------------------------------------------------
