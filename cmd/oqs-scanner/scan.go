@@ -70,6 +70,7 @@ func scanCmd() *cobra.Command {
 		sshTargets        []string
 		sshStrict         bool
 		skipTLS12Fallback bool
+		skipDualCertProbe bool
 		zeekSSLPath       string
 		zeekX509Path      string
 		suricataEvePath   string
@@ -282,6 +283,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 				DetectServerPreference: tlsDetectPref,
 				MaxProbesPerTarget:     tlsMaxProbes,
 				SkipTLS12Fallback:      skipTLS12Fallback,
+				SkipDualCertProbe:      skipDualCertProbe,
 				Verbose:                verbose,
 				NoNetwork:              noNetwork,
 				CTLookupTargets:        ctLookupTargets,
@@ -506,6 +508,7 @@ Overrides --sector when both are provided.`)
 		TLSDetectPref:     &tlsDetectPref,
 		TLSMaxProbes:      &tlsMaxProbes,
 		SkipTLS12Fallback: &skipTLS12Fallback,
+		SkipDualCertProbe: &skipDualCertProbe,
 		Verbose:           &verbose,
 		CTLookupTargets:   &ctLookupTargets,
 		CTLookupFromECH:   &ctLookupFromECH,

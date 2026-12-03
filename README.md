@@ -284,6 +284,7 @@ oqs-scanner scan --path . --tls-targets api.example.com:443 \
 | `--detect-server-preference` | Find out whether the server enforces its own group order |
 | `--max-probes-per-target N` | Cap on TCP connections per target (0 = default 30) |
 | `--skip-tls12-fallback` | Skip the TLS 1.2 downgrade check for PQC-capable targets |
+| `--skip-dual-cert-probe` | Skip the check for an ML-DSA certificate held next to the classical one (one extra connection per TLS 1.3 target) |
 | `--detect-ech` | Opt-in Encrypted Client Hello detection via DNS HTTPS RR. It is off by default because the query reveals the hostname to the resolver. |
 
 Findings carry the negotiated group (`negotiatedGroupName`, `pqcPresent`),

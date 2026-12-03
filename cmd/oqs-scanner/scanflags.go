@@ -376,6 +376,7 @@ type networkProbeFlagVars struct {
 	TLSDetectPref     *bool
 	TLSMaxProbes      *int
 	SkipTLS12Fallback *bool
+	SkipDualCertProbe *bool
 	Verbose           *bool
 	// CT log lookup (Sprint 3)
 	CTLookupTargets *[]string
@@ -412,6 +413,7 @@ func addNetworkProbeFlags(cmd *cobra.Command, v networkProbeFlagVars) {
 	cmd.Flags().BoolVar(v.TLSDetectPref, "detect-server-preference", false, "Offer all accepted groups simultaneously to detect the server's preferred group (Sprint 8; requires --tls-targets and --enumerate-groups or --deep-probe)")
 	cmd.Flags().IntVar(v.TLSMaxProbes, "max-probes-per-target", 0, "Max TCP connections per TLS target across all probe passes (0 = default 30; set higher to allow exhaustive enumeration)")
 	cmd.Flags().BoolVar(v.SkipTLS12Fallback, "skip-tls12-fallback", false, "Skip the TLS 1.2 fallback probe for PQC-capable targets (Sprint 9; by default the probe runs to detect downgrade vulnerability)")
+	cmd.Flags().BoolVar(v.SkipDualCertProbe, "skip-dual-cert-probe", false, "Skip the check for an ML-DSA certificate held alongside the classical one on TLS 1.3 targets (by default one extra connection per target)")
 	cmd.Flags().BoolVar(v.Verbose, "verbose", false, "Enable detailed progress logging to stderr (enum pass results, etc.)")
 
 	// CT log lookup (Sprint 3)

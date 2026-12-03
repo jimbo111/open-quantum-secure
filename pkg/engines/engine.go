@@ -142,6 +142,13 @@ type ScanOptions struct {
 	// downgrade vulnerabilities. Set to true to suppress this extra connection.
 	SkipTLS12Fallback bool
 
+	// SkipDualCertProbe disables the dual-certificate check: after a TLS 1.3
+	// handshake that presented a classical certificate, one raw ClientHello
+	// offering only the ML-DSA signature schemes asks whether the server also
+	// holds an ML-DSA certificate. Set to true to suppress that extra
+	// connection (and the follow-up probes when the server says yes).
+	SkipDualCertProbe bool
+
 	// Verbose enables detailed progress logging to stderr. When false (the
 	// default), enum pass progress is suppressed to avoid leaking inventory
 	// counts (accepted groups, preferred codepoints) into CI logs.

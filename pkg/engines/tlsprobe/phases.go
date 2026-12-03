@@ -160,7 +160,7 @@ func runTargetPhases(ctx context.Context, r *ProbeResult, cfg phaseConfig) {
 	// cover the ML-DSA schemes and only the control probe is added there.
 	// Targets reached through the raw fallback had their schemes identified
 	// by it.
-	checkAltSig := r.TLSVersion == tlsVersion13 && !r.RawFallback
+	checkAltSig := r.TLSVersion == tlsVersion13 && !r.RawFallback && !opts.SkipDualCertProbe
 	if checkAltSig && !opts.EnumerateSigAlgs {
 		if budget.remaining() == 0 {
 			markBudgetExhausted(r)

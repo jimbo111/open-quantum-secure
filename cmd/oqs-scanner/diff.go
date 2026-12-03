@@ -60,6 +60,7 @@ func diffCmd() *cobra.Command {
 		sshTargets        []string
 		sshStrict         bool
 		skipTLS12Fallback bool
+		skipDualCertProbe bool
 		zeekSSLPath       string
 		zeekX509Path      string
 		suricataEvePath   string
@@ -229,6 +230,7 @@ Example:
 				DetectServerPreference: tlsDetectPref,
 				MaxProbesPerTarget:     tlsMaxProbes,
 				SkipTLS12Fallback:      skipTLS12Fallback,
+				SkipDualCertProbe:      skipDualCertProbe,
 				Verbose:                verbose,
 				NoNetwork:              noNetwork,
 				CTLookupTargets:        ctLookupTargets,
@@ -394,6 +396,7 @@ financial/banking=7, legal/contracts=10, web sessions/ephemeral=1.
 		TLSDetectPref:     &tlsDetectPref,
 		TLSMaxProbes:      &tlsMaxProbes,
 		SkipTLS12Fallback: &skipTLS12Fallback,
+		SkipDualCertProbe: &skipDualCertProbe,
 		Verbose:           &verbose,
 		CTLookupTargets:   &ctLookupTargets,
 		CTLookupFromECH:   &ctLookupFromECH,

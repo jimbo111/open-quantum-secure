@@ -368,3 +368,20 @@ func TestScan_DualCert_ChargedToProbeBudget(t *testing.T) {
 		t.Errorf("small budget: cert finding = %+v", cert)
 	}
 }
+
+// TestScan_DualCert_SkipFlag: --skip-dual-cert-probe makes no extra
+// connection and reports only what the classical handshake showed.
+func TestScan_DualCert_SkipFlag(t *testing.T) {
+	srv := &fakeTLS13Server{accept: certFor(schemeRSAPSS, schemeMLDSA65), groups: []uint16{0x001d}, cipher: 0x1302}
+	ff := scanStubbed(t, srv, classicalStub(tls.VersionTLS13, 0x001d), engines.ScanOptions{SkipDualCertProbe: true})
+
+	if got := srv.conns.Load(); got != 0 {
+		t.Errorf("connections = %d, want 0 with SkipDualCertProbe", got)
+	}
+	if sigs := sigFindings(ff); len(sigs) != 0 {
+		t.Errorf("#sig findings = %+v, want none with SkipDualCertProbe", sigs)
+	}
+	if findingAt(ff, "#cert") == nil {
+		t.Error("classical certificate finding missing")
+	}
+}
