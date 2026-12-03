@@ -1,9 +1,11 @@
 package tlsprobe
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"math/big"
@@ -219,5 +221,104 @@ func TestExtractSigAlgOIDFromRawTBS_InvalidInput(t *testing.T) {
 	if oid != "" {
 		// Parsing an empty TBSCertificate may fail gracefully; either "" is fine.
 		t.Logf("extractSigAlgOIDFromRawTBS(empty SEQUENCE) = %q", oid)
+	}
+}
+
+// patchedSigOIDCert returns a parsed RSA-signed certificate whose signature
+// algorithm OID (sha256WithRSAEncryption, 1.2.840.113549.1.1.11) has its last
+// arc replaced in both the TBSCertificate and the outer AlgorithmIdentifier.
+// The signature no longer verifies, which the probe never checks.
+func patchedSigOIDCert(t *testing.T, lastArc byte) *x509.Certificate {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:       big.NewInt(7),
+		Subject:            pkix.Name{CommonName: "legacy.example"},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           time.Now().Add(24 * time.Hour),
+		SignatureAlgorithm: x509.SHA256WithRSA,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	sha256RSA := []byte{0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b}
+	if n := bytes.Count(der, sha256RSA); n != 2 {
+		t.Fatalf("sha256WithRSAEncryption OID occurs %d times in the certificate, want 2", n)
+	}
+	patched := append(sha256RSA[:len(sha256RSA)-1:len(sha256RSA)-1], lastArc)
+	cert, err := x509.ParseCertificate(bytes.ReplaceAll(der, sha256RSA, patched))
+	if err != nil {
+		t.Fatalf("ParseCertificate (patched): %v", err)
+	}
+	return cert
+}
+
+// TestCertInfoFrom_UnnamedClassicalSigOID: a real certificate carrying a
+// signature OID crypto/x509 does not name — md2WithRSAEncryption (Go prints
+// the MD2WithRSA constant as "1" and never parses the OID), md4, sha224 — is
+// reported under its object name rather than "unknown-<oid>", and the
+// resulting cert-sig finding classifies as a signature over that digest.
+func TestCertInfoFrom_UnnamedClassicalSigOID(t *testing.T) {
+	tests := []struct {
+		arc    byte
+		oid    string
+		name   string
+		broken bool
+	}{
+		{0x02, "1.2.840.113549.1.1.2", "md2WithRSAEncryption", true},
+		{0x03, "1.2.840.113549.1.1.3", "md4WithRSAEncryption", true},
+		{0x0e, "1.2.840.113549.1.1.14", "sha224WithRSAEncryption", false},
+	}
+	for _, tt := range tests {
+		cert := patchedSigOIDCert(t, tt.arc)
+		if cert.SignatureAlgorithm != x509.UnknownSignatureAlgorithm {
+			t.Fatalf("%s: test premise: crypto/x509 names it %v", tt.name, cert.SignatureAlgorithm)
+		}
+		ci := certInfoFrom(cert)
+		if ci.SigAlgo != tt.name || ci.SigAlgOID != tt.oid {
+			t.Fatalf("certInfoFrom: SigAlgo = %q (OID %q), want %q (%s)", ci.SigAlgo, ci.SigAlgOID, tt.name, tt.oid)
+		}
+
+		ff := observationToFindings(ProbeResult{
+			Target: "legacy.example:443", ResolvedIP: "192.0.2.1",
+			TLSVersion: 0x0303, CipherSuiteID: 0x002f, CipherSuiteName: "TLS_RSA_WITH_AES_128_CBC_SHA",
+			LeafCertKeyAlgo: ci.KeyAlgo, LeafCertKeySize: ci.KeySize,
+			LeafCertSigAlgo: ci.SigAlgo, LeafCertSigAlgOID: ci.SigAlgOID,
+		})
+		var sig *findings.UnifiedFinding
+		for i := range ff {
+			if strings.HasSuffix(ff[i].Location.File, "#cert-sig") {
+				sig = &ff[i]
+			}
+		}
+		if sig == nil || sig.Algorithm == nil || sig.Algorithm.Name != tt.name {
+			t.Fatalf("%s: no #cert-sig finding under that name: %+v", tt.name, sig)
+		}
+		c := quantum.ClassifyAlgorithm(sig.Algorithm.Name, sig.Algorithm.Primitive, sig.Algorithm.KeySize)
+		wantRisk, wantSev := quantum.RiskVulnerable, quantum.SeverityHigh
+		if tt.broken {
+			wantRisk, wantSev = quantum.RiskDeprecated, quantum.SeverityCritical
+		}
+		if c.Risk != wantRisk || c.Severity != wantSev || c.TargetAlgorithm != "ML-DSA-65" || c.HNDLRisk != quantum.HNDLDeferred {
+			t.Errorf("%s: classified %s/%s/%s → %q", tt.name, c.Risk, c.Severity, c.HNDLRisk, c.TargetAlgorithm)
+		}
+		if tt.broken != strings.Contains(c.Recommendation, "classically broken") {
+			t.Errorf("%s: recommendation = %q", tt.name, c.Recommendation)
+		}
+	}
+
+	// MD5 and SHA-1 are named by crypto/x509 itself and keep Go's spelling.
+	for arc, want := range map[byte]string{0x04: "MD5-RSA", 0x05: "SHA1-RSA"} {
+		if ci := certInfoFrom(patchedSigOIDCert(t, arc)); ci.SigAlgo != want {
+			t.Errorf("arc %d: SigAlgo = %q, want %q", arc, ci.SigAlgo, want)
+		}
+	}
+	// An OID in neither table is still reported as unknown-<oid>.
+	if ci := certInfoFrom(patchedSigOIDCert(t, 0x7f)); ci.SigAlgo != "unknown-1.2.840.113549.1.1.127" {
+		t.Errorf("unlisted OID: SigAlgo = %q, want unknown-1.2.840.113549.1.1.127", ci.SigAlgo)
 	}
 }

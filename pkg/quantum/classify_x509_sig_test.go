@@ -99,26 +99,185 @@ func TestClassify_GoX509SignatureNames_KeySize(t *testing.T) {
 	}
 }
 
-// TestClassify_CompoundSignatureNamesUnchanged pins the spellings that were
-// already resolved before the Go names were added.
+// TestClassify_CompoundSignatureNamesUnchanged pins the spellings over a
+// sound digest (or none) that were already resolved before the Go names were
+// added: quantum-vulnerable, not deprecated, with the ML-DSA target.
 func TestClassify_CompoundSignatureNamesUnchanged(t *testing.T) {
 	for _, name := range []string{
-		"SHA256withRSA", "SHA1withRSA", "MD5withRSA", "SHA256withRSAandMGF1",
-		"sha1WithRSAEncryption", "sha256WithRSAEncryption", "md5WithRSAEncryption",
-		"SHA256withECDSA", "ecdsa-with-SHA256", "ecdsa-with-SHA1", "dsa-with-sha1",
-		"RSA-SHA256", "RSA-SHA1", "rsa_pkcs1_sha256", "rsa_pss_rsae_sha256",
-		"RSA", "ECDSA", "DSA", "RSASSA-PSS", "ssh-rsa", "rsa-sha2-256",
+		"SHA256withRSA", "SHA256withRSAandMGF1", "SHA256withRSA/PSS", "SHA224withRSA",
+		"SHA3-256withRSA", "SHA512/256withRSA", "NONEwithRSA", "RIPEMD160withRSA",
+		"sha256WithRSAEncryption", "sha384WithRSAEncryption", "sha512WithRSAEncryption",
+		"sha224WithRSAEncryption",
+		"SHA256withECDSA", "SHA384withECDSA", "SHA256withDSA", "SM3withSM2",
+		"ecdsa-with-SHA256", "ecdsa-with-SHA384", "ecdsa-with-SHA512", "ecdsa-with-SHA224",
+		"ecdsa-with-Recommended", "dsa-with-sha256", "dsa_with_SHA256", "dsaWithSHA256",
+		"id-dsa-with-sha256",
+		"RSA-SHA256", "RSA-SHA384", "RSA-SHA512", "rsa_pkcs1_sha256", "rsa_pss_rsae_sha256",
+		"RSA", "ECDSA", "DSA", "RSASSA-PSS", "rsa-sha2-256",
+		// Out of scope for the broken-digest rating: the SSH host-key name
+		// and the TLS handshake signature schemes.
+		"ssh-rsa", "rsa_pkcs1_sha1", "ecdsa_sha1",
 	} {
-		c := ClassifyAlgorithm(name, "signature", 0)
-		if c.Risk != RiskVulnerable || c.Severity != SeverityHigh || c.HNDLRisk != HNDLDeferred ||
-			c.TargetAlgorithm != "ML-DSA-65" || c.TargetStandard != "FIPS 204" {
-			t.Errorf("%s: got %s/%s/%s → %q (%q)", name, c.Risk, c.Severity, c.HNDLRisk, c.TargetAlgorithm, c.TargetStandard)
+		for _, prim := range []string{"signature", "digital-signature"} {
+			c := ClassifyAlgorithm(name, prim, 0)
+			if c.Risk != RiskVulnerable || c.Severity != SeverityHigh || c.HNDLRisk != HNDLDeferred ||
+				c.TargetAlgorithm != "ML-DSA-65" || c.TargetStandard != "FIPS 204" {
+				t.Errorf("%s/%s: got %s/%s/%s → %q (%q)", name, prim, c.Risk, c.Severity, c.HNDLRisk, c.TargetAlgorithm, c.TargetStandard)
+			}
+			if strings.Contains(c.Recommendation, "classically broken") {
+				t.Errorf("%s/%s: recommendation reports a broken digest: %q", name, prim, c.Recommendation)
+			}
+		}
+		if got := BrokenSignatureDigest(name); got != "" {
+			t.Errorf("BrokenSignatureDigest(%q) = %q, want none", name, got)
 		}
 	}
 	// A bare broken digest is still a hash finding, not a signature.
 	for _, name := range []string{"SHA-1", "SHA1", "MD5"} {
 		if c := ClassifyAlgorithm(name, "hash", 0); c.Risk != RiskDeprecated || c.TargetAlgorithm != "SHA-256" {
 			t.Errorf("%s: got %s → %q", name, c.Risk, c.TargetAlgorithm)
+		}
+		if got := BrokenSignatureDigest(name); got != "" {
+			t.Errorf("BrokenSignatureDigest(%q) = %q, want none", name, got)
+		}
+	}
+}
+
+// TestClassify_BrokenDigestSignatureSpellings: a signature over a broken
+// digest rates the same in the JCA, X.509 / OpenSSL object-name and OpenSSL
+// short-name spellings as it does in Go's — deprecated/critical, HNDL
+// deferred, ML-DSA target, and a recommendation that leads with the digest —
+// whatever primitive the engine tagged it with.
+func TestClassify_BrokenDigestSignatureSpellings(t *testing.T) {
+	tests := []struct {
+		name   string
+		digest string
+	}{
+		// JCA / BouncyCastle
+		{"SHA1withRSA", "SHA-1"},
+		{"SHA1WithRSA", "SHA-1"},
+		{"SHA-1withRSA", "SHA-1"},
+		{"MD5withRSA", "MD5"},
+		{"MD2withRSA", "MD2"},
+		{"MD4withRSA", "MD4"},
+		{"SHA1withECDSA", "SHA-1"},
+		{"SHA1withDSA", "SHA-1"},
+		{"SHAwithDSA", "SHA-1"},
+		{"SHA1withRSA/PSS", "SHA-1"},
+		{"SHA1withRSAandMGF1", "SHA-1"},
+		// X.509 / OpenSSL object names
+		{"sha1WithRSAEncryption", "SHA-1"},
+		{"md5WithRSAEncryption", "MD5"},
+		{"md2WithRSAEncryption", "MD2"},
+		{"md4WithRSAEncryption", "MD4"},
+		{"sha1WithRSA", "SHA-1"},
+		{"md5WithRSA", "MD5"},
+		{"ecdsa-with-SHA1", "SHA-1"},
+		{"dsaWithSHA1", "SHA-1"},
+		{"dsa-with-sha1", "SHA-1"},
+		{"dsa_with_SHA1", "SHA-1"},
+		{"id-dsa-with-sha1", "SHA-1"},
+		{"dsaWithSHA1-old", "SHA-1"},
+		{"dsaWithSHA", "SHA-0"},
+		// OpenSSL short names
+		{"RSA-SHA1", "SHA-1"},
+		{"RSA-SHA1-2", "SHA-1"},
+		{"RSA-MD5", "MD5"},
+		{"RSA-MD2", "MD2"},
+		{"RSA-MD4", "MD4"},
+	}
+	for _, tt := range tests {
+		if got := BrokenSignatureDigest(tt.name); got != tt.digest {
+			t.Errorf("BrokenSignatureDigest(%q) = %q, want %q", tt.name, got, tt.digest)
+		}
+		for _, name := range []string{tt.name, strings.ToLower(tt.name), strings.ToUpper(tt.name), " " + tt.name + " "} {
+			for _, prim := range []string{"signature", "digital-signature", "", "hash", "asymmetric"} {
+				c := ClassifyAlgorithm(name, prim, 0)
+				label := name + "/" + prim
+				if c.Risk != RiskDeprecated || c.Severity != SeverityCritical {
+					t.Errorf("%s: risk/severity = %s/%s, want deprecated/critical", label, c.Risk, c.Severity)
+				}
+				if c.HNDLRisk != HNDLDeferred {
+					t.Errorf("%s: HNDL = %q, want deferred", label, c.HNDLRisk)
+				}
+				if c.TargetAlgorithm != "ML-DSA-65" || c.TargetStandard != "FIPS 204" {
+					t.Errorf("%s: target = %q (%q), want ML-DSA-65 (FIPS 204)", label, c.TargetAlgorithm, c.TargetStandard)
+				}
+				want := "The " + tt.digest + " digest in this signature is classically broken"
+				if !strings.HasPrefix(c.Recommendation, want) || !strings.Contains(c.Recommendation, "Reissue with SHA-256 or stronger now") ||
+					!strings.Contains(c.Recommendation, "ML-DSA") {
+					t.Errorf("%s: recommendation = %q", label, c.Recommendation)
+				}
+			}
+		}
+	}
+	// Same wording as the Go spelling of the same algorithm.
+	if a, b := ClassifyAlgorithm("SHA1withRSA", "signature", 2048), ClassifyAlgorithm("SHA1-RSA", "signature", 2048); a != b {
+		t.Errorf("SHA1withRSA and SHA1-RSA classify differently:\n %+v\n %+v", a, b)
+	}
+	// The key size still selects the ML-DSA level.
+	if c := ClassifyAlgorithm("sha1WithRSAEncryption", "signature", 4096); c.TargetAlgorithm != "ML-DSA-87" {
+		t.Errorf("sha1WithRSAEncryption/4096: target = %q, want ML-DSA-87", c.TargetAlgorithm)
+	}
+}
+
+// TestLookupClassicalSigAlgName: the signature OIDs Go's crypto/x509 does not
+// name resolve to object names, and every name in the table classifies as a
+// signature with an ML-DSA target — deprecated when its digest is broken.
+func TestLookupClassicalSigAlgName(t *testing.T) {
+	tests := []struct {
+		oid, name string
+		broken    bool
+	}{
+		{"1.2.840.113549.1.1.2", "md2WithRSAEncryption", true},
+		{"1.2.840.113549.1.1.3", "md4WithRSAEncryption", true},
+		{"1.2.840.113549.1.1.4", "md5WithRSAEncryption", true},
+		{"1.2.840.113549.1.1.5", "sha1WithRSAEncryption", true},
+		{"1.2.840.113549.1.1.14", "sha224WithRSAEncryption", false},
+		{"1.2.840.113549.1.1.10", "RSASSA-PSS", false},
+		{"1.3.14.3.2.3", "md5WithRSA", true},
+		{"1.3.14.3.2.13", "dsaWithSHA", true},
+		{"1.3.14.3.2.27", "dsaWithSHA1-old", true},
+		{"1.3.14.3.2.29", "sha1WithRSA", true},
+		{"1.2.840.10040.4.3", "dsa-with-sha1", true},
+		{"1.2.840.10045.4.1", "ecdsa-with-SHA1", true},
+		{"1.2.840.10045.4.3.1", "ecdsa-with-SHA224", false},
+		{"2.16.840.1.101.3.4.3.1", "dsa-with-sha224", false},
+		{"1.3.101.113", "Ed448", false},
+	}
+	for _, tt := range tests {
+		if got := LookupClassicalSigAlgName(tt.oid); got != tt.name {
+			t.Errorf("LookupClassicalSigAlgName(%q) = %q, want %q", tt.oid, got, tt.name)
+		}
+	}
+	for _, oid := range []string{"", "1.2.3.4", "1.2.840.113549.1.1.1", "2.16.840.1.101.3.4.3.18"} {
+		if got := LookupClassicalSigAlgName(oid); got != "" {
+			t.Errorf("LookupClassicalSigAlgName(%q) = %q, want none", oid, got)
+		}
+	}
+	want := map[string]bool{}
+	for _, tt := range tests {
+		want[tt.name] = tt.broken
+	}
+	for oid, name := range classicalSigAlgOIDs {
+		c := ClassifyAlgorithm(name, "signature", 0)
+		wantTarget := "ML-DSA-65"
+		if name == "Ed448" {
+			wantTarget = "ML-DSA-87" // 224-bit classical strength
+		}
+		if c.TargetAlgorithm != wantTarget || c.TargetStandard != "FIPS 204" || c.HNDLRisk != HNDLDeferred {
+			t.Errorf("%s (%s): got %s/%s → %q (%q)", name, oid, c.Risk, c.HNDLRisk, c.TargetAlgorithm, c.TargetStandard)
+		}
+		broken, pinned := want[name]
+		if !pinned {
+			broken = false // the SHA-2 and EdDSA entries
+		}
+		wantRisk := RiskVulnerable
+		if broken {
+			wantRisk = RiskDeprecated
+		}
+		if c.Risk != wantRisk || (BrokenSignatureDigest(name) != "") != broken {
+			t.Errorf("%s (%s): risk = %s, broken digest = %q; want broken = %v", name, oid, c.Risk, BrokenSignatureDigest(name), broken)
 		}
 	}
 }

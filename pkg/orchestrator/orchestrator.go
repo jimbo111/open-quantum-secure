@@ -1293,7 +1293,11 @@ func normalizeFindings(ff []findings.UnifiedFinding) {
 			continue
 		}
 		result := reg.Normalize(f.Algorithm.Name, f.Algorithm.KeySize, f.Algorithm.Mode)
-		if result.MatchType != registry.MatchNone {
+		// A signature over a broken digest ("MD5-RSA", "md5WithRSAEncryption",
+		// "ECDSA-SHA1", "RSA-SHA1") keeps its own name: the family prefix
+		// would reduce it to the bare digest (a hash to swap for SHA-256) or
+		// to the bare scheme (hiding that it is forgeable today).
+		if result.MatchType != registry.MatchNone && quantum.BrokenSignatureDigest(f.Algorithm.Name) == "" {
 			f.Algorithm.Name = result.CanonicalName
 			if f.Algorithm.Primitive == "" && result.Primitive != "" {
 				f.Algorithm.Primitive = result.Primitive

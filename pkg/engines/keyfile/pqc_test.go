@@ -281,6 +281,64 @@ func TestCert_SHA1SignatureFlagged(t *testing.T) {
 	}
 }
 
+// Go's crypto/x509 no longer parses the md2WithRSAEncryption and
+// md4WithRSAEncryption OIDs (the certificate comes back with
+// UnknownSignatureAlgorithm), so the issuer signature used to go unreported.
+// It is now named from the OID and rated like every other signature over a
+// broken digest — for a self-signed certificate too.
+func TestCert_UnnamedClassicalSignatureOID(t *testing.T) {
+	tests := []struct {
+		oid    asn1.ObjectIdentifier
+		name   string
+		broken bool
+	}{
+		{asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 2}, "md2WithRSAEncryption", true},
+		{asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 3}, "md4WithRSAEncryption", true},
+		{asn1.ObjectIdentifier{1, 3, 14, 3, 2, 27}, "dsaWithSHA1-old", true},
+		{asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 14}, "sha224WithRSAEncryption", false},
+	}
+	for _, tt := range tests {
+		for _, selfSigned := range []bool{false, true} {
+			der := buildCert(t, certOpts{cn: "legacy.example", sigOID: tt.oid, selfSigned: selfSigned})
+			if cert, err := x509.ParseCertificate(der); err != nil || cert.SignatureAlgorithm != x509.UnknownSignatureAlgorithm {
+				t.Fatalf("%s: test premise: crypto/x509 parsed it as %v (err %v), want UnknownSignatureAlgorithm", tt.name, cert.SignatureAlgorithm, err)
+			}
+			dir := t.TempDir()
+			writeFile(t, dir, "leaf.crt", pemEncode("CERTIFICATE", der))
+			ff := runScan(t, dir)
+			sig := findByAlg(ff, tt.name)
+			if selfSigned && !tt.broken {
+				// A sound self-signature is the subject key's own: no second finding.
+				if sig != nil || len(ff) != 1 {
+					t.Errorf("%s self-signed: want the key finding only, got:\n  %s", tt.name, describe(ff))
+				}
+				continue
+			}
+			if sig == nil || len(ff) != 2 || !strings.HasPrefix(sig.RawIdentifier, "certificate-signature ") {
+				t.Fatalf("%s (self-signed=%v): want key + %s signature findings, got:\n  %s", tt.name, selfSigned, tt.name, describe(ff))
+			}
+			c := quantum.ClassifyAlgorithm(sig.Algorithm.Name, sig.Algorithm.Primitive, 0)
+			wantRisk, wantSev := quantum.RiskVulnerable, quantum.SeverityHigh
+			if tt.broken {
+				wantRisk, wantSev = quantum.RiskDeprecated, quantum.SeverityCritical
+			}
+			if c.Risk != wantRisk || c.Severity != wantSev || c.TargetAlgorithm != "ML-DSA-65" || c.HNDLRisk != quantum.HNDLDeferred {
+				t.Errorf("%s: classified %s/%s/%s → %q", tt.name, c.Risk, c.Severity, c.HNDLRisk, c.TargetAlgorithm)
+			}
+			if tt.broken != strings.Contains(c.Recommendation, "classically broken") {
+				t.Errorf("%s: recommendation = %q", tt.name, c.Recommendation)
+			}
+		}
+	}
+	// An OID in neither table still yields no signature finding.
+	dir := t.TempDir()
+	writeFile(t, dir, "leaf.crt", pemEncode("CERTIFICATE",
+		buildCert(t, certOpts{cn: "odd.example", sigOID: asn1.ObjectIdentifier{1, 2, 3, 4, 5}})))
+	if ff := runScan(t, dir); len(ff) != 1 {
+		t.Errorf("unknown signature OID: want the key finding only, got:\n  %s", describe(ff))
+	}
+}
+
 // A self-signed certificate is signed by its own key: one finding, not two.
 func TestCert_SelfSignedSingleFinding(t *testing.T) {
 	dir := t.TempDir()

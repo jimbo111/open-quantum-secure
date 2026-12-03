@@ -247,3 +247,41 @@ func TestNormalizeClassify_JCACompositesKeepVerdict(t *testing.T) {
 		}
 	}
 }
+
+// A signature over a broken digest must reach the classifier under its own
+// name. The registry's family-prefix match would otherwise reduce
+// "MD5-RSA" / "md5WithRSAEncryption" to a bare MD5 hash (target SHA-256, no
+// HNDL tag) and "ECDSA-SHA1" / "RSA-SHA1" to the bare scheme (no mention of
+// the forgeable digest).
+func TestNormalizeClassify_BrokenDigestSignaturesKeepName(t *testing.T) {
+	for _, raw := range []string{
+		"MD5-RSA", "SHA1-RSA", "ECDSA-SHA1", "DSA-SHA1",
+		"SHA1withRSA", "MD5withRSA", "MD2withRSA", "SHA1withECDSA", "SHA1withDSA", "SHA1withRSA/PSS",
+		"sha1WithRSAEncryption", "md5WithRSAEncryption", "md4WithRSAEncryption", "md2WithRSAEncryption",
+		"ecdsa-with-SHA1", "dsaWithSHA1", "dsa-with-sha1", "RSA-SHA1", "RSA-MD5",
+	} {
+		for _, prim := range []string{"signature", "digital-signature", "hash", ""} {
+			ff := []findings.UnifiedFinding{{Algorithm: alg(raw, prim, 0), SourceEngine: "tls-probe"}}
+			normalizeFindings(ff)
+			classifyFindings(ff)
+			f := ff[0]
+			if f.Algorithm.Name != raw {
+				t.Errorf("%s/%s: renamed to %q", raw, prim, f.Algorithm.Name)
+			}
+			if f.QuantumRisk != findings.QRDeprecated || f.Severity != findings.SevCritical ||
+				f.HNDLRisk != "deferred" || f.TargetAlgorithm != "ML-DSA-65" {
+				t.Errorf("%s/%s: got %s/%s/%s → %q, want deprecated/critical/deferred → ML-DSA-65",
+					raw, prim, f.QuantumRisk, f.Severity, f.HNDLRisk, f.TargetAlgorithm)
+			}
+		}
+	}
+	// SHA-2 spellings are still normalized exactly as before.
+	for raw, want := range map[string]string{"ECDSA-SHA256": "ECDSA", "RSA-SHA256": "RSA", "SHA256-RSA": "SHA256-RSA"} {
+		ff := []findings.UnifiedFinding{{Algorithm: alg(raw, "signature", 0), SourceEngine: "tls-probe"}}
+		normalizeFindings(ff)
+		classifyFindings(ff)
+		if ff[0].Algorithm.Name != want || ff[0].QuantumRisk != findings.QRVulnerable || ff[0].TargetAlgorithm != "ML-DSA-65" {
+			t.Errorf("%s: got %q %s → %q", raw, ff[0].Algorithm.Name, ff[0].QuantumRisk, ff[0].TargetAlgorithm)
+		}
+	}
+}

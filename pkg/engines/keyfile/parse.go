@@ -231,7 +231,7 @@ var now = time.Now
 //     the NIST IR 8547 dates;
 //   - a second finding for the ISSUER's signature algorithm when the
 //     certificate is not self-signed (a different key, to be migrated
-//     separately) or when the signature uses a broken digest (MD5/SHA-1).
+//     separately) or when the signature uses a broken digest (MD2/MD4/MD5/SHA-1).
 //
 // The subject key is resolved from the SubjectPublicKeyInfo, never from the
 // signature: an ML-KEM certificate signed with ML-DSA is an ML-KEM key, and
@@ -298,10 +298,11 @@ func certificateFindings(path string, line int, der []byte) []findings.UnifiedFi
 	if cert.SignatureAlgorithm != x509.UnknownSignatureAlgorithm {
 		sigName = cert.SignatureAlgorithm.String()
 	} else {
-		sigName = pqcSigAlgNameFromDER(der)
+		sigName = sigAlgNameFromDER(der)
 	}
 	selfSigned := bytes.Equal(cert.RawIssuer, cert.RawSubject)
-	if sigName != "" && (!selfSigned || weakSignatureDigest(cert.SignatureAlgorithm)) {
+	weakDigest := weakSignatureDigest(cert.SignatureAlgorithm) || quantum.BrokenSignatureDigest(sigName) != ""
+	if sigName != "" && (!selfSigned || weakDigest) {
 		out = append(out, newFinding(path, line,
 			&findings.Algorithm{Name: sigName, Primitive: "signature"},
 			fmt.Sprintf("certificate-signature cn=%q issuer=%q", subject, issuer),
@@ -449,15 +450,32 @@ type certificateASN struct {
 	SignatureValue     asn1.BitString
 }
 
-// pqcSigAlgNameFromDER extracts the certificate's signature-algorithm OID and
-// resolves it against the PQC OID table, in canonical spelling ("ML-DSA-65").
-// Returns "" when unknown.
-func pqcSigAlgNameFromDER(der []byte) string {
+// sigAlgOIDFromDER returns the dotted outer signature-algorithm OID of a
+// DER certificate, or "" when it cannot be read.
+func sigAlgOIDFromDER(der []byte) string {
 	var c certificateASN
 	if _, err := asn1.Unmarshal(der, &c); err != nil {
 		return ""
 	}
-	return canonicalPQCName(quantum.LookupPQCSigAlgName(c.SignatureAlgorithm.Algorithm.String()))
+	return c.SignatureAlgorithm.Algorithm.String()
+}
+
+// pqcSigAlgNameFromDER extracts the certificate's signature-algorithm OID and
+// resolves it against the PQC OID table, in canonical spelling ("ML-DSA-65").
+// Returns "" when unknown.
+func pqcSigAlgNameFromDER(der []byte) string {
+	return canonicalPQCName(quantum.LookupPQCSigAlgName(sigAlgOIDFromDER(der)))
+}
+
+// sigAlgNameFromDER names a certificate signature algorithm crypto/x509 does
+// not model, from its OID: a PQC algorithm in canonical spelling
+// ("ML-DSA-65"), or a classical one Go leaves unnamed, such as
+// "md2WithRSAEncryption". Returns "" when the OID is in neither table.
+func sigAlgNameFromDER(der []byte) string {
+	if name := pqcSigAlgNameFromDER(der); name != "" {
+		return name
+	}
+	return quantum.LookupClassicalSigAlgName(sigAlgOIDFromDER(der))
 }
 
 // publicKeyFinding emits a finding for a parsed public key value.

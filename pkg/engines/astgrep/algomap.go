@@ -3,6 +3,8 @@ package astgrep
 import (
 	"strconv"
 	"strings"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
 // ruleMeta holds the algorithm/primitive metadata attached to a rule, sourced
@@ -201,7 +203,13 @@ func canonicalAlgoName(s string) string {
 			return name
 		}
 	}
-	// Java JCA signature transforms: "SHA256withRSA", "SHA1withDSA", ...
+	// Java JCA signature transforms: "SHA256withRSA", "SHA256withECDSA", ...
+	// collapse to the signature scheme. One over a broken digest
+	// ("SHA1withRSA", "MD5withRSA") keeps its own name, which the classifier
+	// rates as forgeable today rather than as a plain RSA signature.
+	if quantum.BrokenSignatureDigest(t) != "" {
+		return t
+	}
 	upper := strings.ToUpper(t)
 	switch {
 	case strings.Contains(upper, "WITHRSA"):

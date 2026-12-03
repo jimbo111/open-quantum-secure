@@ -495,7 +495,6 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 	// by prefix are rewritten to their canonical name first: TLS group
 	// codepoints, SSH KEX / host-key names, JCA-style "<digest>with<scheme>"
 	// signature names and the PBKDF2With<prf> wrapper.
-	var sigDigestNote string
 	var brokenSigDigest string
 	if resolved, ok := resolveTLSGroupName(upperName, primitive); ok {
 		name = resolved
@@ -518,13 +517,14 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 		if keySize == 0 {
 			keySize = bits
 		}
-	} else if family, note, ok := resolveCompoundSignature(name, upperName); ok {
+	} else if family, broken, ok := resolveCompoundSignature(name, upperName); ok {
 		name = family
 		upperName = strings.ToUpper(name)
-		// "<digest>with<scheme>" is always a signature, whatever the engine
-		// tagged it as (several tag it "hash" because of the leading digest).
+		// "<digest>with<scheme>" / "<scheme>-with-<digest>" is always a
+		// signature, whatever the engine tagged it as (several tag it "hash"
+		// because of the leading digest).
 		primitive = "signature"
-		sigDigestNote = note
+		brokenSigDigest = broken
 	} else if strings.HasPrefix(upperName, pbkdf2WithPrefix) && len(upperName) > len(pbkdf2WithPrefix) {
 		// "PBKDF2WithHmacSHA1" (JCA SecretKeyFactory): classify by the PRF.
 		name = name[len(pbkdf2WithPrefix):]
@@ -688,9 +688,6 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 	// 3. Check quantum-vulnerable asymmetric algorithms (Shor's)
 	if quantumVulnerableFamilies[baseName] {
 		c := classifyVulnerable(baseName, primitive, keySize)
-		if sigDigestNote != "" {
-			c.Recommendation += " " + sigDigestNote
-		}
 		if brokenSigDigest != "" {
 			// A signature over a collision-broken digest is forgeable today,
 			// before any quantum computer: classically broken, like the bare
@@ -1783,13 +1780,31 @@ func resolveSSHName(upper string) (family string, bits int, ok bool) {
 // Go regexps prefer the leftmost alternative.
 var compoundSignatureRe = regexp.MustCompile(`(?i)with(RSAandMGF1|RSAEncryption|RSA|ECDSA|DSA|EdDSA|SM2)`)
 
-// resolveCompoundSignature maps a "<digest>with<scheme>" name to the
-// signature scheme's family. These names start with a hash, so without this
-// the hash heuristic classified "SHA256withRSA" as a quantum-resistant
-// SHA-256. note is non-empty when the digest itself is classically broken.
-func resolveCompoundSignature(name, upper string) (family, note string, ok bool) {
+// schemeFirstSignatureRe matches the "<scheme>-with-<digest>" signature names
+// of the X.509 / OpenSSL object registry: "ecdsa-with-SHA1", "dsaWithSHA1",
+// "dsa-with-sha1", "dsa_with_SHA256", "id-dsa-with-sha1",
+// "ecdsa-with-Recommended". Input must be uppercase.
+var schemeFirstSignatureRe = regexp.MustCompile(`^(?:ID[-_])?(ECDSA|DSA)[-_]?WITH[-_]?([A-Z0-9][A-Z0-9/_-]*)$`)
+
+// resolveCompoundSignature maps a "<digest>with<scheme>" or
+// "<scheme>-with-<digest>" name to the signature scheme's family. The first
+// form starts with a hash, so without this the hash heuristic classified
+// "SHA256withRSA" as a quantum-resistant SHA-256. brokenDigest is the display
+// name of the digest when it is classically broken (MD2, MD4, MD5, SHA-0,
+// SHA-1) and "" otherwise.
+func resolveCompoundSignature(name, upper string) (family, brokenDigest string, ok bool) {
 	if !strings.Contains(upper, "WITH") {
 		return "", "", false
+	}
+	if m := schemeFirstSignatureRe.FindStringSubmatch(upper); m != nil {
+		// OpenSSL's "dsaWithSHA1-old" is the same algorithm under its
+		// pre-standard OIW OID.
+		digest := strings.TrimSuffix(m[2], "-OLD")
+		if digest == "SHA" {
+			// "dsaWithSHA" (OIW 1.3.14.3.2.13) is DSA over the original SHA.
+			return m[1], "SHA-0", true
+		}
+		return m[1], brokenSignatureDigest(digest), true
 	}
 	m := compoundSignatureRe.FindStringSubmatchIndex(name)
 	if m == nil {
@@ -1812,17 +1827,28 @@ func resolveCompoundSignature(name, upper string) (family, note string, ok bool)
 	case "SM2":
 		family = "SM2"
 	}
-	digest := upper[:m[0]]
-	switch {
-	case strings.HasPrefix(digest, "MD5"), strings.HasPrefix(digest, "MD2"), strings.HasPrefix(digest, "MD4"):
-		note = "The MD5-family digest in this signature is also classically broken (collisions): reissue with SHA-256 or stronger now."
-	case digest == "SHA1", digest == "SHA-1", digest == "SHA":
-		note = "The SHA-1 digest in this signature is also classically broken (collisions): reissue with SHA-256 or stronger now."
-	}
-	return family, note, true
+	return family, brokenSignatureDigest(upper[:m[0]]), true
 }
 
-// goX509Signature is the resolution of one Go x509.SignatureAlgorithm name.
+// brokenSignatureDigest returns the display name of the digest part of a
+// compound signature name when collisions for it are practical or known —
+// "MD2", "MD4", "MD5", "SHA-1" — and "" for every other digest. A bare "SHA"
+// is SHA-1 (the JCA "SHAwithDSA" alias). Input must be uppercase.
+func brokenSignatureDigest(digest string) string {
+	switch strings.Trim(digest, "-_ ") {
+	case "MD2":
+		return "MD2"
+	case "MD4":
+		return "MD4"
+	case "MD5":
+		return "MD5"
+	case "SHA1", "SHA-1", "SHA_1", "SHA":
+		return "SHA-1"
+	}
+	return ""
+}
+
+// goX509Signature is the resolution of one exact-match signature name.
 type goX509Signature struct {
 	family       string // key of quantumVulnerableFamilies / migrationTargets
 	brokenDigest string // display name of a classically broken digest, or ""
@@ -1851,6 +1877,20 @@ var goX509SignatureNames = map[string]goX509Signature{
 	"ECDSA-SHA256":  {"ECDSA", ""},
 	"ECDSA-SHA384":  {"ECDSA", ""},
 	"ECDSA-SHA512":  {"ECDSA", ""},
+
+	// OpenSSL short names (and Node's crypto.createSign spellings) for the
+	// same RSA signatures, scheme first. "DSA-SHA1" above is also OpenSSL's
+	// spelling. As a bare prefix match these resolved to RSA with whatever
+	// primitive the engine tagged, and the broken digest went unreported.
+	"RSA-MD2":    {"RSASSA-PKCS1", "MD2"},
+	"RSA-MD4":    {"RSASSA-PKCS1", "MD4"},
+	"RSA-MD5":    {"RSASSA-PKCS1", "MD5"},
+	"RSA-SHA1":   {"RSASSA-PKCS1", "SHA-1"},
+	"RSA-SHA1-2": {"RSASSA-PKCS1", "SHA-1"}, // sha1WithRSA, OIW 1.3.14.3.2.29
+	"RSA-SHA224": {"RSASSA-PKCS1", ""},
+	"RSA-SHA256": {"RSASSA-PKCS1", ""},
+	"RSA-SHA384": {"RSASSA-PKCS1", ""},
+	"RSA-SHA512": {"RSASSA-PKCS1", ""},
 }
 
 // weakSSHKex describes an SSH key-exchange method that is broken or

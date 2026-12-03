@@ -114,7 +114,9 @@ type CertInfo struct {
 // For known algorithms Go's SignatureAlgorithm.String() returns a readable
 // name (e.g. "SHA256-RSA"). For PQC algorithms not yet in the standard library
 // it returns "UnknownSignatureAlgorithm"; the OID is then read from the raw
-// TBSCertificate and resolved through the PQC OID table (e.g. "mldsa65").
+// TBSCertificate and resolved through the PQC OID table (e.g. "mldsa65"),
+// then through the classical one (e.g. "md2WithRSAEncryption", which Go no
+// longer parses). Only an OID in neither table is reported as "unknown-<oid>".
 func certInfoFrom(cert *x509.Certificate) CertInfo {
 	ci := CertInfo{
 		NotAfter:   cert.NotAfter,
@@ -127,6 +129,10 @@ func certInfoFrom(cert *x509.Certificate) CertInfo {
 	if cert.SignatureAlgorithm == x509.UnknownSignatureAlgorithm || name == "UnknownSignatureAlgorithm" {
 		if pqcName := quantum.LookupPQCSigAlgName(ci.SigAlgOID); pqcName != "" {
 			name = pqcName
+		} else if classical := quantum.LookupClassicalSigAlgName(ci.SigAlgOID); classical != "" {
+			// A classical algorithm crypto/x509 does not name — MD2 or MD4
+			// with RSA, a SHA-224 form, RSASSA-PSS with unusual parameters.
+			name = classical
 		} else if ci.SigAlgOID != "" {
 			oid := ci.SigAlgOID
 			if len(oid) > 128 {
