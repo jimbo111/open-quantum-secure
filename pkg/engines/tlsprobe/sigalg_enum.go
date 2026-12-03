@@ -57,11 +57,11 @@ var fullSigAlgList = []uint16{
 // for one target.
 type SigAlgEnumResult struct {
 	// AcceptedSigAlgs lists TLS SignatureScheme codepoints for which the server
-	// sent a ServerHello without an immediate post-SH Alert. "Provisional" — TLS
-	// 1.3 encrypts CertificateVerify, so we cannot confirm cert signing compatibility.
+	// answered with a ServerHello. "Provisional" — TLS 1.3 encrypts
+	// CertificateVerify, so the scheme actually used cannot be confirmed.
 	AcceptedSigAlgs []uint16
-	// RejectedSigAlgs lists codepoints for which the server sent an Alert before
-	// or immediately after the ServerHello.
+	// RejectedSigAlgs lists codepoints for which the server sent an Alert
+	// instead of a ServerHello.
 	RejectedSigAlgs []uint16
 }
 
@@ -71,21 +71,35 @@ type SigAlgEnumResult struct {
 // succeeds independently of the sig alg under test.
 // ctx bounds total time; timeout bounds each individual probe.
 func enumerateSigAlgs(ctx context.Context, addr, sni string, timeout time.Duration) (SigAlgEnumResult, error) {
+	res, _, err := enumerateSigAlgsLimit(ctx, addr, sni, timeout, len(fullSigAlgList))
+	return res, err
+}
+
+// enumerateSigAlgsLimit is enumerateSigAlgs capped at limit probes. It
+// returns the number of connections attempted so the caller can charge them
+// to the per-target probe budget. fullSigAlgList is ordered ML-DSA first, so
+// a truncated pass still answers the post-quantum question.
+func enumerateSigAlgsLimit(ctx context.Context, addr, sni string, timeout time.Duration, limit int) (SigAlgEnumResult, int, error) {
 	if timeout == 0 {
 		timeout = 10 * time.Second
 	}
 	// Defence-in-depth SSRF check.
 	if h, _, err := net.SplitHostPort(addr); err != nil || net.ParseIP(h) == nil {
-		return SigAlgEnumResult{}, fmt.Errorf("enumerateSigAlgs: addr %q must be a pre-resolved IP:port, not a hostname", addr)
+		return SigAlgEnumResult{}, 0, fmt.Errorf("enumerateSigAlgs: addr %q must be a pre-resolved IP:port, not a hostname", addr)
 	}
 
 	var result SigAlgEnumResult
 	var lastErr error
+	sent := 0
 
 	for _, sigAlg := range fullSigAlgList {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
+		if sent >= limit {
+			break
 		}
+		if ctx.Err() != nil {
+			return result, sent, ctx.Err()
+		}
+		sent++
 		accepted, err := probeSigAlg(ctx, addr, sni, timeout, sigAlg)
 		if err != nil {
 			// Transport errors are not classified — skip the scheme, record the error
@@ -99,23 +113,29 @@ func enumerateSigAlgs(ctx context.Context, addr, sni string, timeout time.Durati
 			result.RejectedSigAlgs = append(result.RejectedSigAlgs, sigAlg)
 		}
 	}
-	return result, lastErr
+	return result, sent, lastErr
 }
 
 // probeSigAlg tests a single TLS SignatureScheme codepoint against addr.
-// Returns true when the server sent a ServerHello without an immediate Alert.
+// Returns true when the server answered with a ServerHello.
 //
 // Probe strategy (TLS 1.3):
-//  1. Send a ClientHello with sig_algs = [sigAlg] and a known-good X25519 key share.
+//  1. Send a ClientHello with sig_algs = [sigAlg] and a valid X25519 key share.
 //  2. Read the server's first handshake message via ParseServerResponse.
-//  3. If Alert before ServerHello → rejected.
-//  4. If ServerHello received → read the next TLS record to catch an immediate
-//     post-SH Alert (emitted by some servers when sig alg is incompatible).
-//  5. No Alert after ServerHello → provisionally accepted.
+//  3. Alert instead of ServerHello → rejected.
+//  4. ServerHello → accepted.
 //
-// Limitation: CertificateVerify is encrypted in TLS 1.3 so we cannot observe
-// whether the server ultimately signed with the requested scheme. Servers that
-// can satisfy the restriction at the signing level are counted as accepted.
+// A TLS 1.3 server selects its certificate and signature scheme while
+// processing the ClientHello, before it sends ServerHello; when no
+// certificate is compatible with the offered schemes it aborts with a
+// plaintext handshake_failure at that point. Everything after ServerHello is
+// encrypted under handshake keys we do not derive (RFC 8446 §4.1.3), so no
+// later rejection could be observed anyway — the decision is made on
+// "ServerHello versus alert" alone.
+//
+// Limitation: CertificateVerify is encrypted, so the scheme the server
+// actually signs with is not visible; "accepted" means the server found a
+// usable certificate for the offered scheme.
 func probeSigAlg(ctx context.Context, addr, sni string, timeout time.Duration, sigAlg uint16) (bool, error) {
 	if timeout == 0 {
 		timeout = 10 * time.Second
@@ -137,7 +157,7 @@ func probeSigAlg(ctx context.Context, addr, sni string, timeout time.Duration, s
 		}
 	}
 
-	ks, err := rawhello.ProbeKeyShare(0x001d) // X25519 — always succeeds
+	ks, err := rawhello.ProbeKeyShare(0x001d) // X25519
 	if err != nil {
 		return false, err
 	}
@@ -161,23 +181,14 @@ func probeSigAlg(ctx context.Context, addr, sni string, timeout time.Duration, s
 		return false, err
 	}
 	if parsed.IsAlert {
-		// Explicit rejection before ServerHello.
+		// Explicit rejection in place of the ServerHello.
 		return false, nil
 	}
 	if parsed.IsHRR {
 		// HRR requests a retry with a different key_share group — not a sig-alg
-		// signal. We don't retry inside a single probe; treat as indeterminate/rejected.
+		// signal. We don't retry inside a single probe; treat as rejected.
 		return false, nil
 	}
-
-	// ServerHello received. Read one more record to catch an immediate post-SH Alert.
-	// ReadRecord honours dialCtx deadline internally.
-	next, recErr := rawhello.ReadRecord(dialCtx, conn)
-	if recErr == nil && next.Type == rawhello.RecordTypeAlert && len(next.Payload) >= 2 {
-		// Alert immediately after ServerHello — sig alg rejected post-SH.
-		return false, nil
-	}
-	// Timeout, EOF, or non-Alert record → provisionally accepted.
 	return true, nil
 }
 

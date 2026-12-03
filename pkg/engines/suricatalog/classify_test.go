@@ -16,9 +16,9 @@ func TestTLSRecordToFindingsCipher(t *testing.T) {
 		wantPrimitive string
 	}{
 		{
-			name:          "TLS1.3 AES-128 symmetric resistant",
+			name:          "TLS1.3 AES-128 symmetric weakened",
 			cipher:        "TLS_AES_128_GCM_SHA256",
-			wantRisk:      findings.QRResistant,
+			wantRisk:      findings.QRWeakened, // 128-bit key: the SHA256 in the suite name is the PRF hash, not the key size
 			wantPrimitive: "symmetric",
 		},
 		{

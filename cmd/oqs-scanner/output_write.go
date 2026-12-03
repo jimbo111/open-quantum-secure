@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -16,60 +17,108 @@ import (
 )
 
 // writeOutput writes the scan result in the specified format to the given destination.
-// When signCBOM is true and format is "cbom"/"cyclonedx", the CBOM is signed with an
-// ephemeral Ed25519 key pair and the SignedCBOM envelope is written instead of raw CBOM.
+// When signCBOM is true and format is "cbom"/"cyclonedx", the CBOM is wrapped in a
+// SignedCBOM envelope signed with an ephemeral Ed25519 key (an integrity checksum
+// only — see writeSignedCBOM).
+//
+// File output is atomic: the report is rendered into a temporary file in the
+// destination directory, fsynced and renamed over outputFile. A failed render
+// (template error, disk full) leaves any previous report untouched and no
+// partial file behind for CI to upload.
 func writeOutput(_ *cobra.Command, format, outputFile string, scanResult output.ScanResult, signCBOM bool) error {
-	// Validate format before creating the file to avoid truncating existing output.
+	// Validate format before touching the filesystem.
 	if _, ok := output.LookupWriter(format); !ok {
 		return fmt.Errorf("unknown format: %s (supported: %v)", format, output.SupportedFormats())
 	}
 
-	var w io.Writer = os.Stdout
-	var f *os.File
-	if outputFile != "" {
-		var err error
-		f, err = os.Create(outputFile)
+	render := func(w io.Writer) error {
+		if signCBOM && (format == "cbom" || format == "cyclonedx") {
+			return writeSignedCBOM(w, scanResult)
+		}
+		return output.WriteFormat(format, w, scanResult)
+	}
+
+	if outputFile == "" {
+		return render(os.Stdout)
+	}
+	return writeFileAtomic(outputFile, render)
+}
+
+// writeFileAtomic renders into a temporary file next to path, then fsyncs,
+// closes and renames it onto path. On any error the temporary file is
+// removed and path is left as it was. The new file keeps the mode of the
+// file it replaces, or 0644 when path did not exist.
+func writeFileAtomic(path string, render func(io.Writer) error) (err error) {
+	// Replace the file a symlink points to, not the link itself.
+	if resolved, evalErr := filepath.EvalSymlinks(path); evalErr == nil {
+		path = resolved
+	}
+	mode := os.FileMode(0o644)
+	if fi, statErr := os.Stat(path); statErr == nil {
+		if !fi.Mode().IsRegular() {
+			// Devices and pipes (/dev/stdout, a FIFO) cannot be renamed
+			// over; write to them directly.
+			return writeFileDirect(path, render)
+		}
+		mode = fi.Mode().Perm()
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".oqs-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create output file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() {
 		if err != nil {
-			return fmt.Errorf("create output file: %w", err)
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
 		}
-		w = f
-	}
+	}()
 
-	var writeErr error
-	if signCBOM && (format == "cbom" || format == "cyclonedx") {
-		writeErr = writeSignedCBOM(w, scanResult)
-	} else {
-		writeErr = output.WriteFormat(format, w, scanResult)
+	if err = render(tmp); err != nil {
+		return err
 	}
-
-	if writeErr != nil {
-		if f != nil {
-			f.Close() // best-effort cleanup; original writeErr is more relevant
-		}
-		return writeErr
+	// fsync THEN close THEN rename: without Sync the most recent buffered
+	// writes can be lost on power failure even after the rename is durable.
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("sync output file: %w", err)
 	}
-
-	// fsync THEN close. Without Sync(), the most recent buffered writes
-	// can be lost if the host loses power between Close() and the kernel
-	// flushing its page cache. Close() alone gives no guarantee the bytes
-	// reached disk. saveLocalCBOM (line ~1933) follows the same
-	// Sync→Close pattern; mirror it here for any --output writer.
-	if f != nil {
-		if err := f.Sync(); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("sync output file: %w", err)
-		}
-		if err := f.Close(); err != nil {
-			return fmt.Errorf("close output file: %w", err)
-		}
+	if err = tmp.Chmod(mode); err != nil {
+		return fmt.Errorf("set output file mode: %w", err)
 	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("close output file: %w", err)
+	}
+	if err = os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("write output file: %w", err)
+	}
+	return nil
+}
 
+// writeFileDirect writes to a non-regular file such as a device or pipe.
+func writeFileDirect(path string, render func(io.Writer) error) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("open output file: %w", err)
+	}
+	if err := render(f); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close output file: %w", err)
+	}
 	return nil
 }
 
 // writeSignedCBOM generates an ephemeral Ed25519 key pair, signs the CBOM, and
-// writes the SignedCBOM JSON envelope to w. The public key is embedded in the
-// envelope so consumers can verify provenance without a separate key store.
+// writes the SignedCBOM JSON envelope to w.
+//
+// The private key is discarded and the public key is embedded in the
+// envelope, so anyone can alter the CBOM and re-sign it with their own key.
+// The envelope therefore proves only that the CBOM was not corrupted after
+// it was written (an integrity checksum); it proves nothing about who
+// produced it.
 func writeSignedCBOM(w io.Writer, scanResult output.ScanResult) error {
 	// Render the raw CBOM into a buffer first.
 	var buf bytes.Buffer
@@ -96,6 +145,6 @@ func writeSignedCBOM(w io.Writer, scanResult output.ScanResult) error {
 		return fmt.Errorf("encode signed CBOM: %w", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "CBOM signed with ephemeral Ed25519 key (public key: %s)\n", envelope.PublicKey)
+	fmt.Fprintf(os.Stderr, "CBOM wrapped with an ephemeral Ed25519 signature: integrity checksum only (no provenance). Public key: %s\n", envelope.PublicKey)
 	return nil
 }

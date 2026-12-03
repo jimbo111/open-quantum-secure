@@ -30,6 +30,121 @@ jobs:
       - name: Build
         run: go build -o oqs-scanner ./cmd/oqs-scanner/
 
+  action-entrypoint:
+    name: Action entrypoint (default inputs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Runs entrypoint.sh with the runs.args list from action.yml, every
+      # input at its declared default, against a fixture directory. Exit
+      # code 2 means "the scan could not run" — a default-configured Action
+      # must never do that.
+      - name: Entrypoint with default action inputs must not exit 2
+        run: go test -count=1 -v -run 'TestActionEntrypoint|TestActionYAML' ./cmd/oqs-scanner/
+
+      # shellcheck ships on the ubuntu-latest runner image.
+      - name: Shellcheck entrypoint.sh
+        run: shellcheck --shell=sh --severity=error entrypoint.sh
+
+  engine-e2e:
+    name: Rule packs against real ast-grep and semgrep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # The same pinned release `oqs-scanner engines install astgrep` and the
+      # Dockerfile use: URL and SHA-256 come from the engine manifest, so the
+      # three cannot drift (TestAstGrepVersionPinsAgree guards the Dockerfile).
+      - name: Install pinned ast-grep from the engine manifest
+        run: |
+          set -eu
+          manifest=pkg/enginemgr/manifest.json
+          url=$(jq -er '.engines.astgrep.platforms["linux/amd64"].url' "$manifest")
+          sha=$(jq -er '.engines.astgrep.platforms["linux/amd64"].sha256' "$manifest")
+          curl -fsSL "$url" -o "$RUNNER_TEMP/ast-grep.zip"
+          echo "$sha  $RUNNER_TEMP/ast-grep.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ast-grep"
+          unzip -o "$RUNNER_TEMP/ast-grep.zip" ast-grep -d "$RUNNER_TEMP/ast-grep"
+          chmod +x "$RUNNER_TEMP/ast-grep/ast-grep"
+          echo "$RUNNER_TEMP/ast-grep" >> "$GITHUB_PATH"
+
+      # Every embedded rule has a positive and a negative example in
+      # pkg/engines/astgrep/testdata/corpus; the findings must equal the
+      # corpus markers exactly.
+      - name: ast-grep rules over the fixture corpus
+        env:
+          OQS_ASTGREP_E2E: "1"
+        run: |
+          ast-grep --version
+          go test -count=1 -v -run 'TestE2E_' ./pkg/engines/astgrep/
+
+      # The Python e2e steps run on uv-managed CPython rather than the
+      # runner's default python3: that moves (3.14 at the time of writing)
+      # and semgrep 1.113.0's pinned protobuf does not import on 3.14.
+      - name: Install pinned uv
+        run: pipx install uv==0.13.12
+
+      # Same version as the Dockerfile (TestSemgrepVersionPinsAgree), on the
+      # same Python minor (python:3.12-slim). uv venvs carry no setuptools,
+      # and semgrep's OpenTelemetry instrumentation imports pkg_resources.
+      - name: Install pinned semgrep
+        run: |
+          set -eu
+          uv venv -q -p 3.12 --managed-python "$RUNNER_TEMP/sgvenv"
+          uv pip install -q -p "$RUNNER_TEMP/sgvenv/bin/python" semgrep==1.113.0 setuptools==75.8.0
+          echo "$RUNNER_TEMP/sgvenv/bin" >> "$GITHUB_PATH"
+
+      - name: semgrep accepts the embedded rules and the scanner's flags
+        env:
+          OQS_SEMGREP_E2E: "1"
+        run: |
+          semgrep --version
+          go test -count=1 -v -run 'TestE2E_' ./pkg/engines/semgrep/
+
+      # A real, independent SSH implementation with native hybrid ML-KEM key
+      # exchange: the probe must parse its KEXINIT and classify the three
+      # mlkem* methods quantum-safe and the classical ones vulnerable.
+      - name: ssh-probe against a live AsyncSSH server
+        env:
+          OQS_SSH_E2E: "1"
+          OQS_SSH_E2E_PYTHON: ${{ runner.temp }}/sshvenv/bin/python
+        run: |
+          set -eu
+          uv venv -q -p 3.12 --managed-python "$RUNNER_TEMP/sshvenv"
+          uv pip install -q -p "$RUNNER_TEMP/sshvenv/bin/python" asyncssh==2.24.2
+          go test -count=1 -v -run 'TestE2E_' ./pkg/engines/sshprobe/
+
+      # TLS servers authenticated with real ML-DSA-44/65/87 certificates,
+      # alone and next to a classical certificate. The runner's system
+      # OpenSSL is 3.0, so the server runs on uv's standalone CPython, which
+      # bundles OpenSSL 3.5. A skip here would hide a regression, so the
+      # step checks the OpenSSL version first and fails on any skip.
+      - name: tls-probe against live OpenSSL 3.5 ML-DSA servers
+        env:
+          OQS_TLS_MLDSA_E2E: "1"
+          OQS_TLS_MLDSA_E2E_PYTHON: ${{ runner.temp }}/mldsavenv/bin/python
+        run: |
+          set -euo pipefail
+          uv venv -q -p 3.13 --managed-python "$RUNNER_TEMP/mldsavenv"
+          uv pip install -q -p "$RUNNER_TEMP/mldsavenv/bin/python" cryptography==51.0.0
+          "$OQS_TLS_MLDSA_E2E_PYTHON" -c 'import ssl, sys; print(ssl.OPENSSL_VERSION); sys.exit(ssl.OPENSSL_VERSION_INFO < (3, 5))'
+          go test -count=1 -v -run 'TestE2E_' ./pkg/engines/tlsprobe/ | tee "$RUNNER_TEMP/mldsa.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/mldsa.log"; then
+            echo "ML-DSA e2e test skipped; it must run in CI" >&2
+            exit 1
+          fi
+
   bench:
     name: Benchmark Regression
     runs-on: ubuntu-latest

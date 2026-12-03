@@ -60,7 +60,12 @@ func TestCanonicalAlgoName(t *testing.T) {
 		{"HS256", "HMAC-SHA256"},
 		{"EdDSA", "Ed25519"},
 		{"SHA256withRSA", "RSA"},
-		{"SHA1withDSA", "DSA"},
+		{"SHA256withDSA", "DSA"},
+		// A signature over a broken digest keeps its name for the classifier.
+		{"SHA1withDSA", "SHA1withDSA"},
+		{"SHA1withRSA", "SHA1withRSA"},
+		{"MD5withRSA", "MD5withRSA"},
+		{"SHA1withECDSA", "SHA1withECDSA"},
 		{"HmacSHA256", "HMAC-SHA256"},
 		{"AES/CBC/PKCS5Padding", ""}, // not a token — caller keeps the literal
 		{"transform", ""},            // variable name — unrecognized

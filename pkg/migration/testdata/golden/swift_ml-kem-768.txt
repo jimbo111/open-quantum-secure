@@ -1,0 +1,23 @@
+Language: swift
+
+--- Before ---
+import CryptoKit
+
+let privateKey = P256.KeyAgreement.PrivateKey()
+let sharedSecret = try privateKey.sharedSecretFromKeyAgreement(with: peerPublicKey)
+
+--- After ---
+// iOS 26+ / macOS 26+: CryptoKit has native ML-KEM key encapsulation.
+// Older OS or Linux: use swift-crypto (CryptoKit-API-compatible) or liboqs.
+import CryptoKit
+
+let privateKey = try MLKEM768.PrivateKey()
+// Sender: encapsulate to the recipient's public key.
+let result = try privateKey.publicKey.encapsulate()
+let senderSecret = result.sharedSecret
+// Recipient: recover the same shared secret from result.encapsulated.
+let recipientSecret = try privateKey.decapsulate(result.encapsulated)
+// Target algorithm: ML-KEM-768 (FIPS 203)
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via Apple CryptoKit (iOS 26+/macOS 26+). For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.

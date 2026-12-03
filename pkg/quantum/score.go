@@ -39,6 +39,12 @@ func findingPenalty(f findings.UnifiedFinding) float64 {
 	case findings.QRVulnerable:
 		return vulnerablePenalty(f)
 	case findings.QRDeprecated:
+		// Deprecated at medium severity is pre-standard PQC (Kyber,
+		// Dilithium, draft Kyber hybrids): superseded, not broken, and not
+		// exposed to a quantum attacker. It costs a rename, not a migration.
+		if f.Severity == findings.SevMedium {
+			return 0.5
+		}
 		return 1.5
 	case findings.QRWeakened:
 		return 0.5
@@ -144,36 +150,160 @@ func scoreFromValue(score float64) QRS {
 	return QRS{Score: s, Grade: scoreToGrade(s)}
 }
 
-// calculateQRSEndClamp implements the standard scoring policy used by
-// CalculateQRS, CalculateQRSWithLifetime, and CalculateQRSWithImpact:
-// penalties accumulate without per-finding clamping, the PQC bonus (+0.5
-// per QRSafe finding) is applied inline during the loop, and the final
-// score is clamped at the end. When applyBlast is true the impactResult's
-// blast radius further reduces the score.
+// Scoring model constants.
+const (
+	// qrsDecay is k in score = 100·exp(−k·P/√N). Tuned so that a single
+	// critical finding (P = 2) in an otherwise empty inventory (N = 1)
+	// scores 78, a B: one HNDL-exposed key exchange is a real problem but
+	// not a failing grade on its own.
+	qrsDecay = 0.125
+
+	// qrsMaxPQCBonus is the most the PQC-adoption bonus can add. The bonus
+	// is this value scaled by the PQC-protected share of the inventory, so
+	// it can reward adoption but can never offset critical findings.
+	qrsMaxPQCBonus = 5.0
+
+	// Grade ceilings. An inventory that still contains critical
+	// quantum-vulnerable crypto cannot grade above B, and one that contains
+	// any quantum-vulnerable or classically broken crypto cannot grade A+,
+	// however large the rest of the inventory is.
+	qrsCapWithCritical   = 84.0
+	qrsCapWithVulnerable = 94.0
+)
+
+// exposureUnit accumulates the findings that share one (algorithm, file)
+// pair — the unit the score counts.
+type exposureUnit struct {
+	penalty  float64 // highest adjusted penalty among the unit's findings
+	safe     bool    // at least one quantum-safe (PQC) finding
+	critical bool    // at least one critical quantum-vulnerable finding
+	broken   bool    // at least one quantum-vulnerable or classically broken finding
+}
+
+func (u *exposureUnit) add(f findings.UnifiedFinding, penalty float64) {
+	if penalty > u.penalty {
+		u.penalty = penalty
+	}
+	switch f.QuantumRisk {
+	case findings.QRSafe:
+		u.safe = true
+	case findings.QRVulnerable:
+		u.broken = true
+		if f.Severity == findings.SevCritical {
+			u.critical = true
+		}
+	case findings.QRDeprecated:
+		if f.Severity != findings.SevMedium {
+			u.broken = true
+		}
+	}
+}
+
+// exposureKey identifies the (algorithm, file) pair a finding belongs to.
+// ok is false when the finding has no file to key on: such findings cannot
+// be told apart from one another, so each counts as its own unit.
+func exposureKey(f findings.UnifiedFinding) (key string, ok bool) {
+	file := f.Location.File
+	if file == "" {
+		return "", false
+	}
+	if f.Location.InnerPath != "" {
+		file += "!" + f.Location.InnerPath
+	}
+	var id string
+	switch {
+	case f.Algorithm != nil:
+		id = "a:" + strings.ToUpper(f.Algorithm.Name)
+	case f.Dependency != nil:
+		id = "d:" + strings.ToLower(f.Dependency.Library)
+	default:
+		id = "r:" + f.RawIdentifier
+	}
+	return file + "\x00" + id, true
+}
+
+// calculateQRS is the single scoring implementation behind every exported
+// CalculateQRS* entry point, so they cannot drift apart.
 //
-// CalculateQRSFull uses a different policy (per-finding clamp + bonus
-// applied after the loop) and is implemented separately.
-func calculateQRSEndClamp(ff []findings.UnifiedFinding, impactResult *impact.Result, lifetimeMult float64, applyBlast bool) QRS {
+// Model:
+//
+//  1. Findings are grouped into exposure units, one per distinct
+//     (algorithm, file) pair. Ten RSA call sites in one file are one unit;
+//     the same call in ten files is ten units. A unit's penalty is the
+//     highest adjusted penalty among its findings (see adjustedPenalty for
+//     the corroboration, protocol and data-lifetime multipliers).
+//
+//  2. With P the sum of unit penalties and N the number of units of any
+//     risk (the size of the crypto inventory):
+//
+//     score = 100 · exp(−qrsDecay · P / √N)
+//
+//     The curve saturates instead of hitting a floor: fifty RSA call sites
+//     no longer drive every repository to exactly 0, so two bad inventories
+//     remain comparable. Dividing by √N makes the score sensitive to both
+//     the amount of vulnerable crypto and its share of the inventory — the
+//     same single critical finding weighs less in a large, otherwise sound
+//     inventory than when it is the only crypto present.
+//
+//  3. PQC adoption adds up to qrsMaxPQCBonus points, scaled by the share of
+//     units that are quantum-safe.
+//
+//  4. Grade ceilings (qrsCapWithCritical, qrsCapWithVulnerable) keep a
+//     large benign inventory from diluting real exposure into an A.
+//
+//  5. When applyBlast is set, the blast-radius reduction is applied last.
+func calculateQRS(ff []findings.UnifiedFinding, impactResult *impact.Result, lifetimeMult float64, applyBlast bool) QRS {
 	if len(ff) == 0 {
 		return QRS{Score: 100, Grade: "A+"}
 	}
-	score := 100.0
+	// units is kept in first-seen order so the floating-point sum below is
+	// the same on every run for the same input (map order is not).
+	units := make([]exposureUnit, 0, len(ff))
+	index := make(map[string]int, len(ff))
 	for _, f := range ff {
-		if f.QuantumRisk == findings.QRSafe {
-			score += 0.5 // PQC adoption bonus, not multiplied
-			continue
+		penalty := adjustedPenalty(f, impactResult, lifetimeMult)
+		key, ok := exposureKey(f)
+		i, seen := 0, false
+		if ok {
+			i, seen = index[key]
 		}
-		score -= adjustedPenalty(f, impactResult, lifetimeMult)
+		if !seen {
+			i = len(units)
+			units = append(units, exposureUnit{})
+			if ok {
+				index[key] = i
+			}
+		}
+		units[i].add(f, penalty)
+	}
+
+	var (
+		sumPenalty             float64
+		safeUnits              int
+		anyCritical, anyBroken bool
+	)
+	for i := range units {
+		u := &units[i]
+		sumPenalty += u.penalty
+		if u.safe && u.penalty == 0 {
+			safeUnits++
+		}
+		anyCritical = anyCritical || u.critical
+		anyBroken = anyBroken || u.broken
+	}
+	n := float64(len(units))
+
+	score := 100 * math.Exp(-qrsDecay*sumPenalty/math.Sqrt(n))
+	score += qrsMaxPQCBonus * float64(safeUnits) / n
+	if score > 100 {
+		score = 100
+	}
+	if anyCritical && score > qrsCapWithCritical {
+		score = qrsCapWithCritical
+	} else if anyBroken && score > qrsCapWithVulnerable {
+		score = qrsCapWithVulnerable
 	}
 	if applyBlast {
-		// Clamp before blast so a deeply negative score doesn't get scaled
-		// against blast and then clamped — mirrors the legacy step ordering.
-		if score < 0 {
-			score = 0
-		}
-		if score > 100 {
-			score = 100
-		}
 		score = applyBlastRadius(score, impactResult)
 	}
 	return scoreFromValue(score)
@@ -181,22 +311,22 @@ func calculateQRSEndClamp(ff []findings.UnifiedFinding, impactResult *impact.Res
 
 // CalculateQRS computes the Quantum Readiness Score from classified findings.
 //
-// Scoring methodology (from spec doc 12):
-//   - Start at 100
-//   - Each quantum-vulnerable finding:  -2.0 points (critical: key exchange/KEM)
-//     -1.5 points (high: signatures)
-//     -1.0 points (medium: other asymmetric)
-//   - Each deprecated finding:          -1.5 points
-//   - Each quantum-weakened finding:    -0.5 points
-//   - Each quantum-safe finding:        +0.5 points (bonus for PQC adoption)
+// Scoring methodology (see calculateQRS for the model):
+//   - Findings are deduplicated to one unit per (algorithm, file) pair
+//   - Unit penalties: quantum-vulnerable 2.0 (critical: key exchange/KEM),
+//     1.5 (high: signatures), 1.0 (other); deprecated 1.5 (0.5 for
+//     pre-standard PQC); quantum-weakened 0.5
 //   - Corroborated findings have 1.5x weight (higher confidence = more impact)
-//   - Score is clamped to [0, 100]
+//   - score = 100·exp(−0.125·ΣP/√N), N = number of units in the inventory
+//   - PQC adoption bonus: up to +5, scaled by the quantum-safe share
+//   - Ceilings: B with any critical quantum-vulnerable unit, A with any
+//     quantum-vulnerable or classically broken unit
 //
 // Grading:
 //
 //	A+ = 95-100, A = 85-94, B = 70-84, C = 50-69, D = 30-49, F = 0-29
 func CalculateQRS(ff []findings.UnifiedFinding) QRS {
-	return calculateQRSEndClamp(ff, nil, 1.0, false)
+	return calculateQRS(ff, nil, 1.0, false)
 }
 
 // DataLifetimeMultiplier returns a QRS penalty multiplier based on data retention.
@@ -226,7 +356,7 @@ func DataLifetimeMultiplier(years int) float64 {
 // A multiplier < 1.0 reduces penalties (short-lived data → higher QRS).
 // Passing 1.0 is identical to CalculateQRS.
 func CalculateQRSWithLifetime(ff []findings.UnifiedFinding, lifetimeMult float64) QRS {
-	return calculateQRSEndClamp(ff, nil, lifetimeMult, false)
+	return calculateQRS(ff, nil, lifetimeMult, false)
 }
 
 // CalculateQRSWithImpact computes the Quantum Readiness Score adjusted for both
@@ -241,51 +371,22 @@ func CalculateQRSWithLifetime(ff []findings.UnifiedFinding, lifetimeMult float64
 //     protocol context use 1.0 (no change). S/MIME (0.9) can reduce a penalty.
 //
 //  2. Blast-radius reduction on the resulting score:
-//     adjustedScore = penaltyScore × (1 - 0.15 × avgBlast/100)
+//     adjustedScore = score × (1 - 0.15 × avgBlast/100)
 //     Maximum reduction is 15% (when avgBlast = 100). Score is clamped to [0, 100].
 func CalculateQRSWithImpact(ff []findings.UnifiedFinding, impactResult *impact.Result) QRS {
-	return calculateQRSEndClamp(ff, impactResult, 1.0, true)
+	return calculateQRS(ff, impactResult, 1.0, true)
 }
 
 // CalculateQRSFull computes the Quantum Readiness Score with both a data-lifetime
 // multiplier and a blast-radius impact adjustment applied. It is the canonical
 // full-pipeline scorer when both inputs are available.
 //
-// Computation order:
-//  1. Apply lifetime + protocol multipliers to per-finding penalties, with
-//     score clamped at 0 mid-loop (penalties cannot drag score below 0 before
-//     PQC bonuses are added).
-//  2. Apply PQC adoption bonus (+0.5 per QRSafe finding) AFTER the penalty loop.
-//  3. Apply blast-radius reduction (no-op when impactResult is nil/empty).
-//
-// The mid-loop clamp + post-loop bonus distinguishes this from
-// CalculateQRSWithImpact / CalculateQRSWithLifetime, which apply the bonus
-// inline and clamp once at the end.
+// It runs the same model as the other entry points: CalculateQRSFull(ff, r, 1.0)
+// equals CalculateQRSWithImpact(ff, r), and CalculateQRSFull(ff, nil, m)
+// equals CalculateQRSWithLifetime(ff, m). A non-positive lifetimeMult means
+// "no adjustment".
 func CalculateQRSFull(ff []findings.UnifiedFinding, impactResult *impact.Result, lifetimeMult float64) QRS {
-	if lifetimeMult <= 0 {
-		lifetimeMult = 1.0
-	}
-	score := 100.0
-	for _, f := range ff {
-		penalty := adjustedPenalty(f, impactResult, lifetimeMult)
-		if penalty == 0 {
-			continue
-		}
-		score -= penalty
-		if score < 0 {
-			score = 0
-		}
-	}
-	for _, f := range ff {
-		if f.QuantumRisk == findings.QRSafe {
-			score += 0.5
-		}
-	}
-	base := scoreFromValue(score)
-	if impactResult == nil || len(impactResult.ImpactZones) == 0 {
-		return base
-	}
-	return scoreFromValue(applyBlastRadius(float64(base.Score), impactResult))
+	return calculateQRS(ff, impactResult, lifetimeMult, true)
 }
 
 func scoreToGrade(score int) string {

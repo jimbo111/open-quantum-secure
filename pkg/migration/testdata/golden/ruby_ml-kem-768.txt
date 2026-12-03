@@ -1,0 +1,20 @@
+Language: ruby
+
+--- Before ---
+require "openssl"
+
+key = OpenSSL::PKey::EC.generate("prime256v1")
+shared_secret = key.dh_compute_key(peer_public_point)
+
+--- After ---
+# Requires Ruby's openssl gem linked against OpenSSL 3.5+.
+# Key generation works by name; check your openssl gem version for an
+# encapsulate/decapsulate API, or use the liboqs Ruby bindings for the KEM step.
+# For TLS, prefer letting OpenSSL negotiate X25519MLKEM768 (ctx.ecdh_curves = "X25519MLKEM768:X25519").
+require "openssl"
+
+key = OpenSSL::PKey.generate_key("ML-KEM-768")
+public_pem = key.public_to_pem
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via Ruby's openssl gem on OpenSSL 3.5+. For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.

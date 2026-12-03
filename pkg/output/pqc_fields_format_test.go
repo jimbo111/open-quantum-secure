@@ -189,7 +189,7 @@ func TestPQCFormat_SARIF_PQCFieldsInProperties(t *testing.T) {
 	})
 
 	var buf bytes.Buffer
-	if err := WriteSARIF(&buf, result); err != nil {
+	if err := WriteSARIFWithOptions(&buf, result, SARIFOptions{IncludeSafe: true}); err != nil {
 		t.Fatalf("WriteSARIF: %v", err)
 	}
 
@@ -617,7 +617,7 @@ func TestHandshakeVolume_JSON_OmitEmpty(t *testing.T) {
 func TestHandshakeVolume_SARIF_Properties(t *testing.T) {
 	result := makePQCTestResult([]findings.UnifiedFinding{volumeFinding(), rsaFinding()})
 	var buf bytes.Buffer
-	if err := WriteSARIF(&buf, result); err != nil {
+	if err := WriteSARIFWithOptions(&buf, result, SARIFOptions{IncludeSafe: true}); err != nil {
 		t.Fatalf("WriteSARIF: %v", err)
 	}
 	var sarifDoc struct {

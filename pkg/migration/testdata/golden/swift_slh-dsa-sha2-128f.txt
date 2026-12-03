@@ -1,0 +1,16 @@
+Language: swift
+
+--- Before ---
+// Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+// CryptoKit (iOS 26 / macOS 26) has ML-KEM and ML-DSA but no SLH-DSA.
+// Use liboqs through its C API or a Swift wrapper:
+//   OQS_SIG_new("SLH_DSA_PURE_SHA2_128F")   // liboqs 0.14+; older releases: "SPHINCS+-SHA2-128f-simple"
+//   OQS_SIG_keypair / OQS_SIG_sign / OQS_SIG_verify
+// If a hash-based scheme is not a hard requirement, CryptoKit's MLDSA65 is the
+// native alternative (a different algorithm, FIPS 204).
+// Target algorithm: SLH-DSA-SHA2-128f (FIPS 205)
+
+--- Explanation ---
+Replace SPHINCS+ signing with SLH-DSA-SHA2-128f (FIPS 205) via liboqs (CryptoKit has no SLH-DSA).

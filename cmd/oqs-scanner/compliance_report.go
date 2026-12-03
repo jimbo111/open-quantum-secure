@@ -72,15 +72,21 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 			unused := ""
 			applyCommonConfigFallbacks(cmd, cfg, &unused, &timeout, &maxFileMB, &engineNames, &excludePatterns, &unused)
 
+			// Use the command's context so Ctrl-C / parent cancellation stops
+			// the scan; fall back to Background when none was set.
+			ctx := cmdContext(cmd)
+
 			// Determine project name: flag > git > directory basename.
 			project := projectOvr
 			if project == "" {
-				project = resolveProject(context.Background(), "", absPath)
+				project = resolveProject(ctx, "", absPath)
 			}
 
-			orch := buildOrchestrator()
+			orch, err := buildOrchestrator(absPath)
+			if err != nil {
+				return err
+			}
 
-			ctx := context.Background()
 			if timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
@@ -95,10 +101,18 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 				MaxFileMB:       maxFileMB,
 				Timeout:         timeout,
 			}
+			// --no-config means "do not trust repo-supplied scanner settings";
+			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
+			applyNoConfigSuppressionPolicy(&opts, noConfig)
 
 			selected := orch.EffectiveEngines(opts)
 			if len(selected) == 0 {
 				return fmt.Errorf("no scanner engines found — run 'oqs-scanner engines install --all' or ensure binaries are in PATH")
+			}
+			if len(engineNames) == 0 {
+				// A compliance report built without reading the source code
+				// must not look like a clean bill of health.
+				warnIfNoSourceEngine(os.Stderr, selected, absPath, nil)
 			}
 			fmt.Fprintf(os.Stderr, "Scanning %s with %d engine(s) for compliance report (%s)...\n",
 				absPath, len(selected), strings.Join(reportStandards, ", "))
@@ -123,12 +137,13 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 			}
 
 			scanDate := time.Now()
-			var totalViolations int
+			var totalErrors, totalWarnings int
 			anyFail := false
+			strict := complianceStrictEnabled()
 			for i, fwID := range reportStandards {
 				fw, _ := compliance.Get(fwID) // already validated above
 				violations := fw.Evaluate(ff)
-				data := compliance.BuildReportData(fw, ff, violations, project, version, scanDate)
+				data := compliance.BuildReportData(fw, ff, violations, project, version, scanDate).WithStrict(strict)
 				if i > 0 {
 					if _, err := fmt.Fprint(w, "\n---\n\n"); err != nil {
 						if outFile != nil {
@@ -143,7 +158,8 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 					}
 					return fmt.Errorf("generate report for %s: %w", fwID, err)
 				}
-				totalViolations += len(violations)
+				totalErrors += data.Errors
+				totalWarnings += data.Warnings
 				if !data.Compliant {
 					anyFail = true
 				}
@@ -161,8 +177,11 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 
 			if outputFile != "" {
 				status := "PASS"
-				if anyFail {
-					status = fmt.Sprintf("FAIL (%d total violation(s))", totalViolations)
+				switch {
+				case anyFail:
+					status = fmt.Sprintf("FAIL (%d total violation(s), %d warning(s))", totalErrors, totalWarnings)
+				case totalWarnings > 0:
+					status = fmt.Sprintf("PASS (%d warning(s))", totalWarnings)
 				}
 				fmt.Fprintf(os.Stderr, "Compliance report written to %s — %s\n", outputFile, status)
 			}
@@ -179,5 +198,6 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 	cmd.Flags().IntVar(&timeout, "timeout", 300, "Scan timeout in seconds (0 = no timeout)")
 	cmd.Flags().IntVar(&maxFileMB, "max-file-mb", 50, "Skip files larger than this (MB)")
 	cmd.Flags().BoolVar(&noConfig, "no-config", false, "Skip loading .oqs-scanner.yaml config (use in CI to prevent policy bypass)")
+	addComplianceStrictFlag(cmd)
 	return cmd
 }

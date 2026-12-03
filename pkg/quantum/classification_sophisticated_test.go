@@ -154,9 +154,13 @@ func TestDeprecatedDraftKyber_NeverVulnerable(t *testing.T) {
 				t.Errorf("ClassifyAlgorithm(%q).Risk = %q, want RiskDeprecated", d, got.Risk)
 			}
 
-			// TERTIARY: must be Critical severity (deprecated = critical)
-			if got.Severity != SeverityCritical {
-				t.Errorf("ClassifyAlgorithm(%q).Severity = %q, want SeverityCritical", d, got.Severity)
+			// TERTIARY: pre-standard PQC is superseded, not classically
+			// broken — medium severity, and no HNDL exposure.
+			if got.Severity != SeverityMedium {
+				t.Errorf("ClassifyAlgorithm(%q).Severity = %q, want SeverityMedium", d, got.Severity)
+			}
+			if got.HNDLRisk != "" {
+				t.Errorf("ClassifyAlgorithm(%q).HNDLRisk = %q, want empty", d, got.HNDLRisk)
 			}
 		})
 	}
@@ -165,8 +169,9 @@ func TestDeprecatedDraftKyber_NeverVulnerable(t *testing.T) {
 // ─── 4. pqcSafeFamilies ↔ ClassifyTLSGroup name sync ────────────────────────
 
 // TestTLSGroup_NamesInPQCSafeFamilies walks the TLS codepoint registry and
-// asserts that every PQCPresent=true, Maturity="final" group name is also
-// present in pqcSafeFamilies (the name-based classification map).
+// asserts that every PQCPresent=true group name over a final FIPS KEM
+// (Maturity "final" or "standardizing") is also present in pqcSafeFamilies
+// (the name-based classification map).
 //
 // If a codepoint name drifts from the map, ClassifyAlgorithm(name) and
 // ClassifyTLSGroup(codepoint) would return inconsistent risk assessments for
@@ -180,6 +185,8 @@ func TestTLSGroup_NamesInPQCSafeFamilies(t *testing.T) {
 		0x11EC, // X25519MLKEM768
 		0x11ED, // SecP384r1MLKEM1024
 		0x11EE, // curveSM2MLKEM768
+		0x11E9, // SecP256r1MLKEM512
+		0x11EA, // MLKEM512X25519
 		0x0200, // MLKEM512
 		0x0201, // MLKEM768
 		0x0202, // MLKEM1024
@@ -192,8 +199,8 @@ func TestTLSGroup_NamesInPQCSafeFamilies(t *testing.T) {
 			t.Errorf("0x%04x: expected known codepoint, got ok=false", id)
 			continue
 		}
-		if info.Maturity != "final" {
-			t.Errorf("0x%04x (%s): Maturity=%q, want \"final\"", id, info.Name, info.Maturity)
+		if info.Maturity != MaturityFinal && info.Maturity != MaturityStandardizing {
+			t.Errorf("0x%04x (%s): Maturity=%q, want \"final\" or \"standardizing\"", id, info.Name, info.Maturity)
 			continue
 		}
 		// The name from the TLS registry must be in pqcSafeFamilies so that
@@ -214,10 +221,10 @@ func TestTLSGroup_NamesInPQCSafeFamilies(t *testing.T) {
 }
 
 // TestTLSGroup_DraftKyber_NamesInDeprecated confirms that the two draft Kyber
-// codepoint names are in deprecatedAlgorithms and NOT in pqcSafeFamilies.
+// codepoint names are in preStandardPQC and NOT in pqcSafeFamilies.
 // This is the negative half of the sync check above.
 func TestTLSGroup_DraftKyber_NamesInDeprecated(t *testing.T) {
-	draftCodepoints := []uint16{0x6399, 0x636D}
+	draftCodepoints := []uint16{0x6399, 0x639A}
 	for _, id := range draftCodepoints {
 		info, ok := ClassifyTLSGroup(id)
 		if !ok {
@@ -225,10 +232,10 @@ func TestTLSGroup_DraftKyber_NamesInDeprecated(t *testing.T) {
 		}
 		if pqcSafeFamilies[info.Name] {
 			t.Errorf("0x%04x (%s): name is in pqcSafeFamilies — "+
-				"draft Kyber must be in deprecatedAlgorithms, not pqcSafeFamilies", id, info.Name)
+				"draft Kyber must be in preStandardPQC, not pqcSafeFamilies", id, info.Name)
 		}
-		if !deprecatedAlgorithms[info.Name] {
-			t.Errorf("0x%04x (%s): name is NOT in deprecatedAlgorithms — "+
+		if !preStandardPQC[info.Name] {
+			t.Errorf("0x%04x (%s): name is NOT in preStandardPQC — "+
 				"draft Kyber must be classified Deprecated, not Safe", id, info.Name)
 		}
 		// ClassifyAlgorithm must return Deprecated, never Vulnerable
@@ -613,13 +620,14 @@ func TestWarnOnUnknownSector_WarningListsAllSectors(t *testing.T) {
 	}
 }
 
-// TestWarnOnUnknownSector_SixValidSectors confirms exactly 6 entries exist.
+// TestWarnOnUnknownSector_SixValidSectors confirms the preset count (8 since
+// "gov" and "telecom" were added; the test name is kept for history).
 // If someone adds a sector without updating docs, this test detects the drift.
 func TestWarnOnUnknownSector_SixValidSectors(t *testing.T) {
-	const wantCount = 6
+	const wantCount = 8
 	if len(SectorShelfLife) != wantCount {
 		t.Errorf("SectorShelfLife has %d entries, want exactly %d "+
-			"(medical, finance, state, infra, code, generic)",
+			"(medical, finance, state, gov, telecom, infra, code, generic)",
 			len(SectorShelfLife), wantCount)
 	}
 }

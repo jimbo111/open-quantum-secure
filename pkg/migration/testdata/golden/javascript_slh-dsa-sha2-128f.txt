@@ -1,0 +1,18 @@
+Language: javascript
+
+--- Before ---
+// Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+// Node.js 24.8+: node:crypto has native SLH-DSA keys and sign()/verify() (OpenSSL 3.5+).
+// If generateKeyPairSync rejects 'slh-dsa-sha2-128f' (older Node, or a build linked to an older
+// system OpenSSL), use @noble/post-quantum
+// (npm install @noble/post-quantum, module '@noble/post-quantum/slh-dsa.js').
+const { generateKeyPairSync, sign, verify } = require('node:crypto');
+
+const { publicKey, privateKey } = generateKeyPairSync('slh-dsa-sha2-128f');
+const signature = sign(null, message, privateKey);
+const isValid = verify(null, message, publicKey, signature);
+
+--- Explanation ---
+Replace SPHINCS+ signing with SLH-DSA-SHA2-128f (FIPS 205) via node:crypto (Node.js 24.8+).

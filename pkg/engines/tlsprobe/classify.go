@@ -2,6 +2,7 @@ package tlsprobe
 
 import (
 	"crypto/tls"
+	"strconv"
 	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -300,49 +301,124 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 		ff = append(ff, f)
 	}
 
-	// Finding for the leaf certificate signing key (public key algorithm).
-	if result.LeafCertKeyAlgo != "" {
+	// Authentication findings inferred from raw ClientHellos: the signature
+	// schemes outside crypto/tls's list that the server answered with a
+	// ServerHello — all it has when the raw fallback was needed
+	// (FallbackSigSchemes), or an ML-DSA certificate held next to the
+	// classical one of the completed handshake (AltPQSigSchemes). In TLS 1.3
+	// the scheme fixes the certificate key type, but the certificate itself
+	// was never seen, so this is reported as the handshake signature ("#sig",
+	// like the signature component of a TLS 1.2 suite) and not as a "#cert"
+	// finding with key size, chain position or expiry. Both sources use the
+	// same location, so an endpoint that drops its classical certificate
+	// keeps the identity of its ML-DSA finding across scans; a TLS 1.3 suite
+	// has no signature component, so nothing else lives at "#sig" here.
+	seenSig := map[string]bool{}
+	altSig := map[int]bool{} // indexes into ff of AltPQSigSchemes findings
+	addSigFinding := func(scheme uint16, all []uint16, alt bool) {
+		name, ok := sigSchemeAlgorithms[scheme]
+		if !ok || seenSig[name] {
+			return
+		}
+		seenSig[name] = true
 		f := findings.UnifiedFinding{
 			Location: findings.Location{
-				File:         basePath + "#cert",
+				File:         basePath + "#sig",
 				Line:         0,
 				ArtifactType: "tls-endpoint",
 			},
 			Algorithm: &findings.Algorithm{
-				Name:      result.LeafCertKeyAlgo,
+				Name:      name,
 				Primitive: "signature",
-				KeySize:   result.LeafCertKeySize,
 			},
-			Confidence:    findings.ConfidenceHigh,
-			SourceEngine:  "tls-probe",
-			Reachable:     findings.ReachableYes,
-			RawIdentifier: "cert:" + result.LeafCertKeyAlgo + "|" + result.Target,
+			// Inferred from accept/reject behaviour (validated by a control
+			// probe), not read from a certificate.
+			Confidence:       findings.ConfidenceMediumHigh,
+			SourceEngine:     "tls-probe",
+			Reachable:        findings.ReachableYes,
+			RawIdentifier:    "signature:" + name + "|" + result.CipherSuiteName + "|" + result.Target,
+			SupportedSigAlgs: fallbackSchemesFor(name, all),
+		}
+		if alt {
+			f.Recommendation = altSigRecommendation(scheme)
+			altSig[len(ff)] = true
 		}
 		applyGroupFields(&f, result.NegotiatedGroupID, groupInfo, groupKnown)
 		ff = append(ff, f)
 	}
+	for _, scheme := range result.FallbackSigSchemes {
+		addSigFinding(scheme, result.FallbackSigSchemes, false)
+	}
+	for _, scheme := range result.AltPQSigSchemes {
+		addSigFinding(scheme, result.AltPQSigSchemes, true)
+	}
 
-	// Finding for the certificate signature algorithm (the algorithm used to sign
-	// this certificate — distinct from the public key type). Suffix #cert-sig
-	// prevents DedupeKey collisions with the #cert (key type) finding above.
-	if result.LeafCertSigAlgo != "" {
-		f := findings.UnifiedFinding{
-			Location: findings.Location{
-				File:         basePath + "#cert-sig",
-				Line:         0,
-				ArtifactType: "tls-endpoint",
-			},
-			Algorithm: &findings.Algorithm{
-				Name:      result.LeafCertSigAlgo,
-				Primitive: "digital-signature",
-			},
-			Confidence:    findings.ConfidenceHigh,
-			SourceEngine:  "tls-probe",
-			Reachable:     findings.ReachableYes,
-			RawIdentifier: "cert-sig:" + result.LeafCertSigAlgo + "|" + result.Target,
+	// Certificate findings: one for each certificate's public key and one
+	// for the algorithm its issuer signed it with. Results built without a
+	// CertChain (older callers, tests) fall back to the Leaf* fields.
+	chain := result.CertChain
+	if len(chain) == 0 && (result.LeafCertKeyAlgo != "" || result.LeafCertSigAlgo != "") {
+		chain = []CertInfo{{KeyAlgo: result.LeafCertKeyAlgo, KeySize: result.LeafCertKeySize, SigAlgo: result.LeafCertSigAlgo}}
+	}
+	for i, ci := range chain {
+		// The leaf keeps the historical "#cert" / "#cert-sig" locations so
+		// dedupe keys, baselines and suppressions written against earlier
+		// versions still match; chain certificates are indexed.
+		idx, role := "", "leaf"
+		if i > 0 {
+			idx = "[" + strconv.Itoa(i) + "]"
+			role = "intermediate"
+			if ci.SelfSigned {
+				role = "root"
+			}
 		}
-		applyGroupFields(&f, result.NegotiatedGroupID, groupInfo, groupKnown)
-		ff = append(ff, f)
+		meta := "|" + result.Target + "|chain=" + strconv.Itoa(i) + "|role=" + role
+		if !ci.NotAfter.IsZero() {
+			meta += "|notAfter=" + ci.NotAfter.UTC().Format("2006-01-02")
+		}
+		if ci.KeyAlgo != "" {
+			f := findings.UnifiedFinding{
+				Location: findings.Location{
+					File:         basePath + "#cert" + idx,
+					Line:         0,
+					ArtifactType: "tls-endpoint",
+				},
+				Algorithm: &findings.Algorithm{
+					Name:      ci.KeyAlgo,
+					Primitive: "signature",
+					KeySize:   ci.KeySize,
+				},
+				Confidence:    findings.ConfidenceHigh,
+				SourceEngine:  "tls-probe",
+				Reachable:     findings.ReachableYes,
+				RawIdentifier: "cert:" + ci.KeyAlgo + meta,
+			}
+			applyGroupFields(&f, result.NegotiatedGroupID, groupInfo, groupKnown)
+			ff = append(ff, f)
+		}
+		// Signature on the certificate (made by the issuer's key — distinct
+		// from the subject key type above). A self-signed root's signature is
+		// skipped: trust anchors are trusted by configuration and their
+		// self-signature is never verified, so it is not a dependency.
+		if ci.SigAlgo != "" && !(i > 0 && ci.SelfSigned) {
+			f := findings.UnifiedFinding{
+				Location: findings.Location{
+					File:         basePath + "#cert-sig" + idx,
+					Line:         0,
+					ArtifactType: "tls-endpoint",
+				},
+				Algorithm: &findings.Algorithm{
+					Name:      ci.SigAlgo,
+					Primitive: "digital-signature",
+				},
+				Confidence:    findings.ConfidenceHigh,
+				SourceEngine:  "tls-probe",
+				Reachable:     findings.ReachableYes,
+				RawIdentifier: "cert-sig:" + ci.SigAlgo + meta,
+			}
+			applyGroupFields(&f, result.NegotiatedGroupID, groupInfo, groupKnown)
+			ff = append(ff, f)
+		}
 	}
 
 	// For TLS 1.3, the key exchange is implicit (not in the cipher suite name).
@@ -376,11 +452,30 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 		ff = append(ff, f)
 	}
 
-	// TLS 1.2 fallback finding (Sprint 9, Feature 3): when the server negotiated
-	// PQC via TLS 1.3 but also accepted a classical-only TLS 1.2 handshake, emit
-	// a downgrade-vulnerability finding. An HNDL attacker can force the client to
-	// use TLS 1.2, bypassing the ML-KEM protection negotiated in TLS 1.3.
+	// TLS 1.2 fallback finding (Sprint 9, Feature 3): the server negotiated a
+	// PQC group in TLS 1.3 but also completes a classical TLS 1.2 handshake.
+	//
+	// This is not an active-downgrade hole: a TLS 1.3 server stamps the
+	// downgrade sentinel into ServerHello.random (RFC 8446 §4.1.3) and a
+	// TLS 1.3 client aborts when it sees it, so an attacker cannot push a
+	// PQC-capable client down to TLS 1.2. The real exposure is narrower —
+	// clients that only speak TLS 1.2 get classical key exchange, and their
+	// sessions can be recorded now and decrypted later. That is a medium
+	// finding. Static-RSA suites are the exception: with no ephemeral key
+	// exchange at all, one key compromise decrypts every recorded session,
+	// so those stay high.
 	if result.AcceptedTLS12 && groupKnown && groupInfo.PQCPresent {
+		sev := findings.SevMedium
+		detail := "TLS-1.2-only clients negotiate classical KEX (HNDL-exposed): the server offers " +
+			groupInfo.Name + " in TLS 1.3 but still accepts TLS 1.2, where no post-quantum key exchange exists. " +
+			"TLS 1.3 clients are not affected (RFC 8446 downgrade protection). " +
+			quantum.TLS12FallbackRemediation
+		if isStaticRSASuite(result.TLS12CipherSuite, result.TLS12CipherSuiteName) {
+			sev = findings.SevHigh
+			detail = "TLS-1.2-only clients negotiate static RSA key transport (HNDL-exposed, no forward secrecy): " +
+				"every recorded session is decryptable with the server key alone. " +
+				"Remove TLS_RSA_* suites now. " + quantum.TLS12FallbackRemediation
+		}
 		f := findings.UnifiedFinding{
 			Location: findings.Location{
 				File:         basePath + "#tls12-fallback",
@@ -388,19 +483,22 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 				ArtifactType: "tls-endpoint",
 			},
 			Algorithm: &findings.Algorithm{
-				Name:      "TLS_1.2_Fallback",
+				Name:      quantum.TLS12FallbackName,
 				Primitive: "key-exchange",
 			},
-			Confidence:    findings.ConfidenceHigh,
-			SourceEngine:  "tls-probe",
-			Reachable:     findings.ReachableYes,
-			QuantumRisk:   findings.QRVulnerable,
-			Severity:      findings.SevHigh,
-			HNDLRisk:      "immediate",
-			Recommendation: "Server supports ML-KEM via TLS 1.3 but also accepts classical-only TLS 1.2 — " +
-				"an HNDL attacker can force downgrade. Disable TLS 1.2 to eliminate the vulnerability. " +
-				"TLS 1.2 cipher: " + result.TLS12CipherSuiteName + ". CNSA 2.0 deadline: 2030.",
-			RawIdentifier: "tls12-fallback:" + result.TLS12CipherSuiteName + "|" + result.Target,
+			Confidence:     findings.ConfidenceHigh,
+			SourceEngine:   "tls-probe",
+			Reachable:      findings.ReachableYes,
+			QuantumRisk:    findings.QRVulnerable,
+			Severity:       sev,
+			HNDLRisk:       "immediate",
+			Recommendation: detail + " TLS 1.2 cipher: " + result.TLS12CipherSuiteName + ".",
+			// The migration target is the hybrid group every client reaches
+			// once TLS 1.2 is off; the orchestrator keeps this verdict (see
+			// keepEngineDetail) because the suite decides the severity.
+			TargetAlgorithm: quantum.TLS12FallbackTarget.Algorithm,
+			TargetStandard:  quantum.TLS12FallbackTarget.Standard,
+			RawIdentifier:   "tls12-fallback:" + result.TLS12CipherSuiteName + "|" + result.Target,
 		}
 		applyGroupFields(&f, result.NegotiatedGroupID, groupInfo, groupKnown)
 		ff = append(ff, f)
@@ -417,9 +515,39 @@ func observationToFindings(result ProbeResult) []findings.UnifiedFinding {
 		}
 	}
 
+	// Raw fallback: the certificate chain is encrypted in TLS 1.3 and was not
+	// observed, so the inventory for this endpoint is incomplete. Composed
+	// after ECH so "ECH_ENABLED" stays a prefix (see the note below).
+	if result.RawFallback {
+		for i := range ff {
+			ff[i].PartialInventory = true
+			if ff[i].PartialInventoryReason != "" {
+				ff[i].PartialInventoryReason += "+" + fallbackPartialReason
+			} else {
+				ff[i].PartialInventoryReason = fallbackPartialReason
+			}
+		}
+	}
+
+	// Dual-certificate findings: only the ML-DSA certificate went unobserved;
+	// the classical chain of the same endpoint was read in full.
+	if !result.RawFallback {
+		for i := range ff {
+			if !altSig[i] {
+				continue
+			}
+			ff[i].PartialInventory = true
+			if ff[i].PartialInventoryReason != "" {
+				ff[i].PartialInventoryReason += "+" + fallbackPartialReason
+			} else {
+				ff[i].PartialInventoryReason = fallbackPartialReason
+			}
+		}
+	}
+
 	// Apply session-level Sprint 2 volume fields to every finding.
 	for i := range ff {
-		applyVolumeFields(&ff[i], result)
+		applyVolumeFields(&ff[i], result, groupKnown)
 	}
 
 	// Deep-probe results (Sprint 7): annotate the kex finding with accepted and
@@ -501,19 +629,48 @@ func applyGroupFields(f *findings.UnifiedFinding, groupID uint16, info quantum.G
 }
 
 // applyVolumeFields copies the Sprint 2 size-based detection fields from a
-// ProbeResult onto a finding. These fields are session-level (same values for
-// every finding emitted for one probe) and describe the handshake byte volume
-// and its classifier output.
-func applyVolumeFields(f *findings.UnifiedFinding, result ProbeResult) {
-	if result.HandshakeVolumeClass != "" && result.HandshakeVolumeClass != "unknown" {
-		f.HandshakeVolumeClass = result.HandshakeVolumeClass
-	} else if result.HandshakeVolumeClass != "" {
-		// Preserve "unknown" so consumers can distinguish "not probed" (empty)
-		// from "probed but unclassified" ("unknown").
+// ProbeResult onto a finding.
+//
+// The volume class is a heuristic guess at the key exchange from handshake
+// size alone. When the negotiated group is known the answer is already exact,
+// and the guess can only contradict it (a classical handshake with a long
+// certificate chain lands in the "hybrid-kem" band), so the class is reported
+// only when no group was identified. The raw byte count is always kept.
+func applyVolumeFields(f *findings.UnifiedFinding, result ProbeResult, groupKnown bool) {
+	if !groupKnown && result.HandshakeVolumeClass != "" {
+		// "unknown" is preserved so consumers can distinguish "not probed"
+		// (empty) from "probed but unclassified".
 		f.HandshakeVolumeClass = result.HandshakeVolumeClass
 	}
 	total := result.BytesIn + result.BytesOut
 	if total > 0 {
 		f.HandshakeBytes = total
 	}
+}
+
+// isStaticRSASuite reports whether a TLS 1.2 cipher suite uses RSA key
+// transport (TLS_RSA_WITH_*) rather than an ephemeral key exchange.
+func isStaticRSASuite(id uint16, name string) bool {
+	if name == "" {
+		name = tls.CipherSuiteName(id)
+	}
+	return strings.HasPrefix(name, "TLS_RSA_WITH_")
+}
+
+// fallbackPartialReason marks findings whose certificate was not observed:
+// every finding of an endpoint that was only reachable through the
+// raw-ClientHello fallback, and the ML-DSA finding of a dual-certificate
+// endpoint.
+const fallbackPartialReason = "TLS13_CERT_NOT_OBSERVED"
+
+// fallbackSchemesFor returns the accepted signature schemes that map to the
+// algorithm name (several rsa_pss_pss_* schemes share one name).
+func fallbackSchemesFor(name string, schemes []uint16) []uint16 {
+	var out []uint16
+	for _, s := range schemes {
+		if sigSchemeAlgorithms[s] == name {
+			out = append(out, s)
+		}
+	}
+	return out
 }

@@ -398,11 +398,11 @@ func TestIsConfigFile_HCL(t *testing.T) {
 		{"/app/terraform.tfvars", true},            // well-known
 		{"/app/config/crypto.tf", true},            // config dir keyword
 		{"/app/security.hcl", true},                // security keyword
-		{"/app/random.tf", false},                  // no crypto keyword, no config dir
-		{"/app/random.hcl", false},                 // no crypto keyword, no config dir
+		{"/app/random.tf", true},                   // IaC extensions are always scanned
+		{"/app/random.hcl", true},                  // IaC extensions are always scanned
 		{"/app/config/settings.hcl", true},         // config dir keyword
 		{"/app/config/prod.tfvars", true},           // non-well-known .tfvars in config dir
-		{"/app/random.tfvars", false},               // no crypto keyword, no config dir
+		{"/app/random.tfvars", true},                // IaC extensions are always scanned
 		{"/app/settings/staging.tfvars", true},      // .tfvars in settings dir
 	}
 

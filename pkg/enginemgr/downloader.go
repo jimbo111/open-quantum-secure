@@ -1,6 +1,9 @@
 package enginemgr
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -132,12 +135,30 @@ func downloadOne(ctx context.Context, info EngineInfo, entry ManifestEngine, opt
 		return result
 	}
 
+	// Archive downloads: validate the format and the member to extract before
+	// touching the network.
+	member := ""
+	if plat.Archive != "" {
+		if plat.Archive != archiveZip && plat.Archive != archiveTarGz {
+			result.setErr(fmt.Errorf("engine %q: unsupported archive format %q (want %q or %q)", info.Name, plat.Archive, archiveZip, archiveTarGz))
+			return result
+		}
+		member = plat.ArchivePath
+		if member == "" {
+			member = binaryName
+		}
+		if !validArchiveMember(member) {
+			result.setErr(fmt.Errorf("engine %q: invalid archive member path %q", info.Name, member))
+			return result
+		}
+	}
+
 	// Refuse unverifiable binaries by default. A manifest entry without a real
 	// SHA-256 gives no integrity-after-fetch guarantee — installing it means
 	// trusting the release host (and every CA) with arbitrary code execution.
 	unverified := plat.SHA256 == "" || plat.SHA256 == "placeholder"
 	if unverified && !opts.AllowUnverified {
-		result.setErr(fmt.Errorf("engine %q: refusing to install unverified binary (manifest SHA-256 is %q); pass --allow-unverified to install anyway", info.Name, plat.SHA256))
+		result.setErr(fmt.Errorf("engine %q: refusing to install unverified binary (manifest SHA-256 is %q): %w; pass --allow-unverified to install anyway", info.Name, plat.SHA256, ErrUnverified))
 		return result
 	}
 
@@ -169,7 +190,7 @@ func downloadOne(ctx context.Context, info EngineInfo, entry ManifestEngine, opt
 			}
 		}
 
-		n, err := downloadAtomicVerify(ctx, client, plat.URL, plat.SHA256, destPath, info.Name, opts.ProgressFunc)
+		n, err := downloadAtomicVerify(ctx, client, plat.URL, plat.SHA256, destPath, info.Name, opts.ProgressFunc, archiveSpec{format: plat.Archive, member: member})
 		if err == nil {
 			result.BytesRead = n
 			if unverified {
@@ -230,8 +251,143 @@ func SecureHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
+// ErrUnverified marks a download refused because its manifest entry carries
+// no real SHA-256. Callers use errors.Is to offer manual install commands.
+var ErrUnverified = errors.New("no verified checksum in manifest")
+
+// Archive formats understood by the downloader.
+const (
+	archiveZip   = "zip"
+	archiveTarGz = "tar.gz"
+)
+
+// archiveSpec says how to obtain the executable from the downloaded file.
+// The zero value means the download IS the executable.
+type archiveSpec struct {
+	format string // "", archiveZip or archiveTarGz
+	member string // path of the executable inside the archive
+}
+
+// validArchiveMember accepts a clean, relative, forward-slash member path
+// with no parent-directory components.
+func validArchiveMember(m string) bool {
+	if m == "" || strings.HasPrefix(m, "/") || strings.ContainsAny(m, "\\\x00") {
+		return false
+	}
+	for _, part := range strings.Split(m, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// sameArchiveMember compares an archive entry name with the wanted member,
+// tolerating a leading "./".
+func sameArchiveMember(entry, want string) bool {
+	return strings.TrimPrefix(entry, "./") == want
+}
+
+// extractArchiveMember copies the single member named by spec out of the
+// already-verified archive at archivePath into a new 0755 temp file in dir
+// and returns that file's path. Only that one regular file is ever written,
+// always to a name this process chose, so hostile entry names (absolute
+// paths, "..", symlinks) cannot place anything on disk. The member is capped
+// at maxEngineSize to bound decompression.
+func extractArchiveMember(archivePath string, spec archiveSpec, dir string) (string, error) {
+	var src io.Reader
+	switch spec.format {
+	case archiveZip:
+		zr, err := zip.OpenReader(archivePath)
+		if err != nil {
+			return "", fmt.Errorf("open zip: %w", err)
+		}
+		defer zr.Close()
+		for _, f := range zr.File {
+			if !sameArchiveMember(f.Name, spec.member) {
+				continue
+			}
+			if !f.Mode().IsRegular() {
+				return "", fmt.Errorf("archive member %q is not a regular file", spec.member)
+			}
+			rc, err := f.Open()
+			if err != nil {
+				return "", fmt.Errorf("open archive member %q: %w", spec.member, err)
+			}
+			defer rc.Close()
+			src = rc
+			break
+		}
+	case archiveTarGz:
+		f, err := os.Open(archivePath)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return "", fmt.Errorf("open gzip: %w", err)
+		}
+		defer gz.Close()
+		tr := tar.NewReader(gz)
+		for {
+			hdr, err := tr.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return "", fmt.Errorf("read tar: %w", err)
+			}
+			if !sameArchiveMember(hdr.Name, spec.member) {
+				continue
+			}
+			if hdr.Typeflag != tar.TypeReg {
+				return "", fmt.Errorf("archive member %q is not a regular file", spec.member)
+			}
+			src = tr
+			break
+		}
+	default:
+		return "", fmt.Errorf("unsupported archive format %q", spec.format)
+	}
+	if src == nil {
+		return "", fmt.Errorf("archive does not contain %q", spec.member)
+	}
+
+	out, err := os.CreateTemp(dir, ".engine-extract-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("create temp file: %w", err)
+	}
+	outPath := out.Name()
+	fail := func(err error) (string, error) {
+		out.Close()
+		os.Remove(outPath)
+		return "", err
+	}
+	if err := out.Chmod(0755); err != nil && runtime.GOOS != "windows" {
+		return fail(fmt.Errorf("chmod temp file: %w", err))
+	}
+	n, err := io.Copy(out, io.LimitReader(src, maxEngineSize+1))
+	if err != nil {
+		return fail(fmt.Errorf("extract %q: %w", spec.member, err))
+	}
+	if n > maxEngineSize {
+		return fail(fmt.Errorf("extract %q: exceeds maximum size (%d bytes)", spec.member, maxEngineSize))
+	}
+	if n == 0 {
+		return fail(fmt.Errorf("extract %q: empty file", spec.member))
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(outPath)
+		return "", fmt.Errorf("close temp file: %w", err)
+	}
+	return outPath, nil
+}
+
 // downloadAtomicVerify performs the actual HTTP download, SHA-256 verification, and atomic rename.
-func downloadAtomicVerify(ctx context.Context, client *http.Client, dlURL, expectedSHA256, destPath, engineName string, progressFn func(string, int64)) (int64, error) {
+// With a non-zero archive spec the verified download is an archive and the
+// named member is what gets installed at destPath.
+func downloadAtomicVerify(ctx context.Context, client *http.Client, dlURL, expectedSHA256, destPath, engineName string, progressFn func(string, int64), archive archiveSpec) (int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
 	if err != nil {
 		return 0, err
@@ -309,6 +465,17 @@ func downloadAtomicVerify(ctx context.Context, client *http.Client, dlURL, expec
 		if gotHash != expectedSHA256 {
 			return 0, fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", engineName, expectedSHA256, gotHash)
 		}
+	}
+
+	// Archive download: the hash above covered the archive; now pull the one
+	// executable out of it and install that instead of the archive itself.
+	if archive.format != "" {
+		extracted, err := extractArchiveMember(tmpPath, archive, dir)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", engineName, err)
+		}
+		os.Remove(tmpPath)
+		tmpPath = extracted // deferred cleanup now guards the extracted file
 	}
 
 	// Reject symlinks at destination to prevent symlink-following attacks.

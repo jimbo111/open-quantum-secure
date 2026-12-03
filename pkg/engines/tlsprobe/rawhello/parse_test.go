@@ -505,3 +505,33 @@ func FuzzParseKeyShareExtGroup(f *testing.F) {
 		_, _ = parseKeyShareExtGroup(data, isHRR)
 	})
 }
+
+// TestParseServerHelloBody_SelectedVersion: supported_versions is surfaced so
+// callers can tell a TLS 1.3 ServerHello from a TLS 1.2 one.
+func TestParseServerHelloBody_SelectedVersion(t *testing.T) {
+	build := func(exts []byte) []byte {
+		body := []byte{0x03, 0x03}
+		body = append(body, make([]byte, 32)...)
+		body = append(body, 0x00, 0x13, 0x02, 0x00, byte(len(exts)>>8), byte(len(exts)))
+		return append(body, exts...)
+	}
+	ks := []byte{0x00, 0x33, 0x00, 0x05, 0x11, 0xec, 0x00, 0x01, 0x42}
+	sv := []byte{0x00, 0x2b, 0x00, 0x02, 0x03, 0x04}
+	for name, tc := range map[string]struct {
+		exts []byte
+		want uint16
+	}{
+		"version-first": {append(append([]byte(nil), sv...), ks...), 0x0304},
+		"version-last":  {append(append([]byte(nil), ks...), sv...), 0x0304},
+		"absent":        {ks, 0},
+		"bad-length":    {[]byte{0x00, 0x2b, 0x00, 0x01, 0x03}, 0},
+	} {
+		r, err := parseServerHelloBody(build(tc.exts))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if r.SelectedVersion != tc.want {
+			t.Errorf("%s: SelectedVersion = %#04x, want %#04x", name, r.SelectedVersion, tc.want)
+		}
+	}
+}

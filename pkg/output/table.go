@@ -9,10 +9,33 @@ import (
 	"unicode/utf8"
 )
 
-var useColor = os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+// useColor forces colour on regardless of the writer. Tests set it; normal
+// runs leave it false and rely on tableColorEnabled.
+var useColor = false
 
-func colorize(code, s string) string {
-	if !useColor {
+// tableColorEnabled reports whether ANSI colour should be written to w:
+// only for a terminal (character device), and never when NO_COLOR is set or
+// TERM is "dumb". Files, pipes and buffers get plain text.
+func tableColorEnabled(w io.Writer) bool {
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// painter applies ANSI colour when enabled.
+type painter bool
+
+func (p painter) colorize(code, s string) string {
+	if !p {
 		return s
 	}
 	return "\033[" + code + "m" + s + "\033[0m"
@@ -20,6 +43,8 @@ func colorize(code, s string) string {
 
 // WriteTable writes findings as a human-readable table.
 func WriteTable(w io.Writer, result ScanResult) error {
+	p := painter(useColor || tableColorEnabled(w))
+	colorize := p.colorize
 	if len(result.Findings) == 0 {
 		fmt.Fprintf(w, "No findings detected in %s\n", result.Target)
 		if len(result.Engines) > 0 {
@@ -33,7 +58,7 @@ func WriteTable(w io.Writer, result ScanResult) error {
 	fmt.Fprintf(w, "\nOQS Scanner v%s — %s\n", result.Version, result.Target)
 	fmt.Fprintf(w, "Engines: %s\n", strings.Join(result.Engines, ", "))
 	fmt.Fprintf(w, "%s\n", strings.Repeat("─", 80))
-	fmt.Fprintf(w, "%s\n", colorize("90", "Legend: [QV]=Vulnerable [QW]=Weakened [QS]=Safe [QR]=Resistant [DEP]=Deprecated [HNDL:IMM/DEF]=Harvest-Now-Decrypt-Later [PQC]=PQC-negotiated [EFFORT:S/M/C]=Migration effort (Simple/Moderate/Complex)"))
+	fmt.Fprintf(w, "%s\n", colorize("90", "Legend: [QV]=Vulnerable [QW]=Weakened [QS]=Safe [QR]=Resistant [DEP]=Deprecated [HNDL:IMM/DEF]=Harvest-Now-Decrypt-Later [PQC]=PQC-negotiated [NET]=Network endpoint/log [BIN]=Binary artifact [CFG]=Config file [EFFORT:S/M/C]=Migration effort (Simple/Moderate/Complex)"))
 	fmt.Fprintln(w)
 
 	// Column widths
@@ -100,7 +125,7 @@ func WriteTable(w io.Writer, result ScanResult) error {
 
 		// Quantum risk badge
 		if f.QuantumRisk != "" && string(f.QuantumRisk) != "unknown" {
-			badge := riskBadge(string(f.QuantumRisk))
+			badge := p.riskBadge(string(f.QuantumRisk))
 			if details != "" {
 				details += " "
 			}
@@ -131,12 +156,17 @@ func WriteTable(w io.Writer, result ScanResult) error {
 			details += pqcBadge
 		}
 
-		// Binary artifact badge
-		if f.Location.ArtifactType != "" {
+		// Artifact badge: live endpoints and network logs are [NET], files
+		// pulled from binaries and archives are [BIN].
+		if at := f.Location.ArtifactType; at != "" {
 			if details != "" {
 				details += " "
 			}
-			details += "[BIN]"
+			if isNetworkArtifact(at) {
+				details += "[NET]"
+			} else {
+				details += "[BIN]"
+			}
 		}
 
 		// Config scanner badge
@@ -148,7 +178,7 @@ func WriteTable(w io.Writer, result ScanResult) error {
 		}
 
 		// Migration effort badge
-		if badge := effortBadge(f.MigrationEffort); badge != "" {
+		if badge := p.effortBadge(f.MigrationEffort); badge != "" {
 			if details != "" {
 				details += " "
 			}
@@ -259,7 +289,8 @@ func truncate(s string, maxLen int) string {
 	return string(runes[:maxLen-1]) + "…"
 }
 
-func riskBadge(risk string) string {
+func (p painter) riskBadge(risk string) string {
+	colorize := p.colorize
 	switch risk {
 	case "quantum-vulnerable":
 		return colorize("1;31", "[QV]") // bold red
@@ -276,7 +307,8 @@ func riskBadge(risk string) string {
 	}
 }
 
-func effortBadge(effort string) string {
+func (p painter) effortBadge(effort string) string {
+	colorize := p.colorize
 	switch effort {
 	case "simple":
 		return colorize("32", "[EFFORT:S]")
@@ -301,4 +333,15 @@ func shortenPath(path string, maxLen int) string {
 		short = filepath.Base(path)
 	}
 	return truncate(short, maxLen)
+}
+
+// isNetworkArtifact reports whether a Location.ArtifactType names a network
+// source (a probed TLS/SSH endpoint, a CT log entry, a captured handshake)
+// rather than a binary or archive on disk.
+func isNetworkArtifact(artifactType string) bool {
+	switch artifactType {
+	case "tls-endpoint", "ssh-endpoint", "ct-log", "tls-handshake":
+		return true
+	}
+	return strings.HasSuffix(artifactType, "-endpoint")
 }

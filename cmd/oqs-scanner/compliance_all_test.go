@@ -28,6 +28,24 @@ func TestExpandComplianceAll_ExpandsSentinel(t *testing.T) {
 	}
 }
 
+// TestExpandComplianceAll_CoversEveryFrameworkOnce pins the set "all" expands
+// to: the nine shipped frameworks, each once. Aliases (pci-dss-4.0.1) resolve
+// for validation but must not make a framework run twice.
+func TestExpandComplianceAll_CoversEveryFrameworkOnce(t *testing.T) {
+	expanded := expandComplianceAll([]string{"all"})
+	want := []string{
+		"anssi-guide-pqc", "asd-ism", "bsi-tr-02102", "canada-cccs", "cnsa-2.0",
+		"eu-pqc-roadmap", "ncsc-uk", "nist-ir-8547", "pci-dss-4.0",
+	}
+	sort.Strings(expanded)
+	if !reflect.DeepEqual(expanded, want) {
+		t.Errorf("expandComplianceAll([\"all\"]) = %v, want %v", expanded, want)
+	}
+	if err := validateComplianceFlags([]string{"pci-dss-4.0.1", "eu-pqc-roadmap", "canada-cccs"}); err != nil {
+		t.Errorf("alias and new framework IDs should validate, got %v", err)
+	}
+}
+
 func TestExpandComplianceAll_NoSentinel(t *testing.T) {
 	in := []string{"cnsa-2.0", "pci-dss-4.0"}
 	out := expandComplianceAll(in)
@@ -65,5 +83,31 @@ func TestValidateComplianceFlags_AllFailsWithoutExpansion(t *testing.T) {
 	err := validateComplianceFlags([]string{"all"})
 	if err == nil {
 		t.Error("validateComplianceFlags([\"all\"]) returned nil — \"all\" must be expanded before validation, never whitelisted through")
+	}
+}
+
+// TestExpandComplianceAll_AliasDedup: an alias names the same framework as its
+// canonical ID, so listing both (or "all" plus the alias) must evaluate and
+// report that framework once, not twice.
+func TestExpandComplianceAll_AliasDedup(t *testing.T) {
+	for _, in := range [][]string{
+		{"all", "pci-dss-4.0.1"},
+		{"pci-dss-4.0", "pci-dss-4.0.1"},
+		{"pci-dss-4.0.1", "pci-dss-4.0"},
+	} {
+		out := expandComplianceAll(in)
+		n := 0
+		for _, id := range out {
+			if fw, ok := compliance.Get(id); ok && fw.ID() == "pci-dss-4.0" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("expandComplianceAll(%v) = %v: PCI DSS appears %d times, want 1", in, out, n)
+		}
+	}
+	// An alias on its own is kept as typed.
+	if out := expandComplianceAll([]string{"pci-dss-4.0.1"}); !reflect.DeepEqual(out, []string{"pci-dss-4.0.1"}) {
+		t.Errorf("expandComplianceAll([pci-dss-4.0.1]) = %v, want unchanged", out)
 	}
 }

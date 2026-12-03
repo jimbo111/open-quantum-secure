@@ -87,7 +87,7 @@ func buildMinimalJar(utf8Constant string) []byte {
 	return buf.Bytes()
 }
 
-// buildClassBytes builds a minimal valid Java class file with one Utf8 constant.
+// buildClassBytes builds a minimal valid Java class file with one string literal.
 func buildClassBytes(utf8Constant string) []byte {
 	var buf bytes.Buffer
 	writeU32 := func(v uint32) { _ = binary.Write(&buf, binary.BigEndian, v) }
@@ -98,11 +98,14 @@ func buildClassBytes(utf8Constant string) []byte {
 	writeU16(0)  // minor
 	writeU16(61) // major
 
-	// cpCount=2: slot1=Utf8(utf8Constant)
-	writeU16(2)
+	// cpCount=3: slot1=Utf8(utf8Constant), slot2=String→1 (a string literal;
+	// only literals are classified as algorithm identifiers).
+	writeU16(3)
 	writeU8(1) // tagUtf8
 	writeU16(uint16(len(utf8Constant)))
 	buf.WriteString(utf8Constant)
+	writeU8(8) // tagString
+	writeU16(1)
 	return buf.Bytes()
 }
 
@@ -317,50 +320,64 @@ func buildMinimalDotNetPE(t *testing.T, hasCLI bool, sectionPayload []byte) []by
 
 	// Optional header fixed fields (96 bytes)
 	w16(0x010B) // PE32
-	buf.WriteByte(0); buf.WriteByte(0) // linker version
+	buf.WriteByte(0)
+	buf.WriteByte(0)     // linker version
 	w32(sectionDataSize) // SizeOfCode
-	w32(0); w32(0)       // init/uninit data
-	w32(0x1000)          // entry point
-	w32(0x1000)          // base of code
-	w32(0)               // base of data
-	w32(0x00400000)      // image base
-	w32(0x1000)          // section alignment
-	w32(0x200)           // file alignment
-	w16(4); w16(0)       // OS version
-	w16(0); w16(0)       // image version
-	w16(4); w16(0)       // subsystem version
-	w32(0)               // Win32VersionValue
-	w32(0x3000)          // SizeOfImage
+	w32(0)
+	w32(0)          // init/uninit data
+	w32(0x1000)     // entry point
+	w32(0x1000)     // base of code
+	w32(0)          // base of data
+	w32(0x00400000) // image base
+	w32(0x1000)     // section alignment
+	w32(0x200)      // file alignment
+	w16(4)
+	w16(0) // OS version
+	w16(0)
+	w16(0) // image version
+	w16(4)
+	w16(0)                 // subsystem version
+	w32(0)                 // Win32VersionValue
+	w32(0x3000)            // SizeOfImage
 	w32(sectionDataOffset) // SizeOfHeaders
-	w32(0)               // CheckSum
-	w16(2); w16(0)       // Subsystem, DllCharacteristics
-	w32(0x100000); w32(0x1000) // stack reserve/commit
-	w32(0x100000); w32(0x1000) // heap reserve/commit
-	w32(0)               // LoaderFlags
-	w32(16)              // NumberOfRvaAndSizes
+	w32(0)                 // CheckSum
+	w16(2)
+	w16(0) // Subsystem, DllCharacteristics
+	w32(0x100000)
+	w32(0x1000) // stack reserve/commit
+	w32(0x100000)
+	w32(0x1000) // heap reserve/commit
+	w32(0)      // LoaderFlags
+	w32(16)     // NumberOfRvaAndSizes
 
 	// Data directories (16 × 8 bytes = 128 bytes)
 	for i := 0; i < 14; i++ {
-		w32(0); w32(0)
+		w32(0)
+		w32(0)
 	}
 	// Entry 14: COM descriptor
 	if hasCLI {
-		w32(0x2000); w32(72)
+		w32(0x2000)
+		w32(72)
 	} else {
-		w32(0); w32(0)
+		w32(0)
+		w32(0)
 	}
-	w32(0); w32(0) // entry 15
+	w32(0)
+	w32(0) // entry 15
 
 	// Section header ".text"
 	name := [8]byte{'.', 't', 'e', 'x', 't'}
 	buf.Write(name[:])
-	w32(sectionDataSize)    // VirtualSize
-	w32(0x1000)             // VirtualAddress
-	w32(sectionDataSize)    // SizeOfRawData
-	w32(sectionDataOffset)  // PointerToRawData
-	w32(0); w32(0)          // relocs, linenumbers
-	w16(0); w16(0)          // reloc/lineno counts
-	w32(0x60000020)         // Characteristics
+	w32(sectionDataSize)   // VirtualSize
+	w32(0x1000)            // VirtualAddress
+	w32(sectionDataSize)   // SizeOfRawData
+	w32(sectionDataOffset) // PointerToRawData
+	w32(0)
+	w32(0) // relocs, linenumbers
+	w16(0)
+	w16(0)          // reloc/lineno counts
+	w32(0x60000020) // Characteristics
 
 	// Section data
 	buf.Write(sectionPayload)

@@ -224,17 +224,17 @@ func TestComputeHNDLSurplus_DefaultMigrationLag(t *testing.T) {
 }
 
 func TestComputeHNDLSurplus_DefaultTimeToCRQC(t *testing.T) {
-	// Passing timeToCRQCYears=0 should use the dynamic default (≥ 0).
+	// Passing timeToCRQCYears=0 should use the dynamic default (≥ 1).
 	// We can't pin the exact value across years, but the result must be
-	// arithmetically consistent with a non-negative CRQC window.
+	// arithmetically consistent with the minimum CRQC horizon.
 	surplus := ComputeHNDLSurplus(10, 5, 0)
-	// timeToCRQC is always ≥ 0, so surplus ≤ (10 + 5) = 15.
-	if surplus > 15 {
-		t.Errorf("ComputeHNDLSurplus(10, 5, 0) = %d, want ≤ 15 (CRQC must be ≥ 0)", surplus)
+	// timeToCRQC is always ≥ 1, so surplus ≤ (10 + 5) - 1 = 14.
+	if surplus > 14 {
+		t.Errorf("ComputeHNDLSurplus(10, 5, 0) = %d, want ≤ 14 (horizon must be ≥ 1)", surplus)
 	}
-	// With shelf=10 and default lag=5, surplus should always map to HIGH for any
-	// year ≤ 2031 (surplus = 15 - crqc ≥ 15 - 5 = 10 when crqc≥0 today) or remain
-	// elevated when CRQC arrives (surplus = 15 - 0 = 15 in year 2031+).
+	// With shelf=10 and default lag=5, surplus maps to HIGH from 2021 on
+	// (surplus = 15 - (2033 - year) > 2) and stays there past the horizon
+	// (surplus = 15 - 1 = 14).
 	level := HNDLLevelFromSurplus(surplus)
 	if level != HNDLLevelHigh {
 		t.Errorf("10y shelf with defaults should be HNDLLevelHigh, got %s (surplus=%d)", level, surplus)

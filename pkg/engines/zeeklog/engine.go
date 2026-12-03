@@ -48,7 +48,9 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		}
 		recs, err := readSSLLog(ctx, opts.ZeekSSLPath)
 		if err != nil {
-			return nil, fmt.Errorf("zeek-log: ssl.log: %w", err)
+			if !keepPartial(ctx, "ssl.log", len(recs), err) {
+				return all, fmt.Errorf("zeek-log: ssl.log: %w", err)
+			}
 		}
 		for _, rec := range recs {
 			all = append(all, sslRecordToFindings(rec)...)
@@ -64,7 +66,9 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		}
 		recs, err := readX509Log(ctx, opts.ZeekX509Path)
 		if err != nil {
-			return nil, fmt.Errorf("zeek-log: x509.log: %w", err)
+			if !keepPartial(ctx, "x509.log", len(recs), err) {
+				return all, fmt.Errorf("zeek-log: x509.log: %w", err)
+			}
 		}
 		for _, rec := range recs {
 			all = append(all, x509RecordToFindings(rec)...)
@@ -75,9 +79,22 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 	return all, nil
 }
 
+// keepPartial decides what to do when a log could not be read to the end
+// (decompression cap, truncated gzip from a live rotation, I/O error). If
+// records were parsed before the failure they are real observations: keep
+// them and warn that the inventory is partial rather than discarding
+// everything. Cancellation and failures before the first record stay errors.
+func keepPartial(ctx context.Context, what string, parsed int, err error) bool {
+	if ctx.Err() != nil || parsed == 0 {
+		return false
+	}
+	warnf("%s: stopped early (%v); keeping %d record(s) read so far — inventory is partial", what, err, parsed)
+	return true
+}
+
 // openLogFile opens path for reading with symlink/non-regular-file rejection and
-// transparent gzip decompression. The returned ReadCloser is always size-capped
-// at maxDecompressedBytes. Caller must call Close() on the returned value.
+// transparent gzip decompression (size-capped for .gz only — see
+// openMaybeGzip). Caller must call Close() on the returned value.
 func openLogFile(path string) (io.ReadCloser, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {

@@ -1,0 +1,29 @@
+Language: go
+
+--- Before ---
+import (
+	"crypto/ecdh"
+	"crypto/rand"
+)
+
+priv, _ := ecdh.P256().GenerateKey(rand.Reader)
+shared, _ := priv.ECDH(peerPub)
+
+--- After ---
+import "crypto/mlkem" // Go 1.24+ standard library (FIPS 203)
+
+// Recipient: generate a decapsulation key and publish dk.EncapsulationKey().Bytes().
+dk, err := mlkem.GenerateKey768()
+if err != nil {
+	return err
+}
+// Sender: encapsulate to the recipient's encapsulation key.
+sharedKey, ciphertext := dk.EncapsulationKey().Encapsulate()
+// Recipient: recover the same 32-byte shared key from the ciphertext.
+recovered, err := dk.Decapsulate(ciphertext)
+if err != nil {
+	return err
+}
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via the standard library crypto/mlkem package (Go 1.24+). For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.

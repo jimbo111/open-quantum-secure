@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
@@ -39,44 +40,52 @@ func scanPEM(path string, data []byte) []findings.UnifiedFinding {
 		if idx := bytes.Index(consumed, []byte("-----BEGIN ")); idx >= 0 {
 			blockLine = line + bytes.Count(consumed[:idx], []byte("\n"))
 		}
-		if f := findingForPEMBlock(path, blockLine, block); f != nil {
-			out = append(out, *f)
-		}
+		out = append(out, findingsForPEMBlock(path, blockLine, block)...)
 		line += bytes.Count(consumed, []byte("\n"))
 		rest = next
 	}
 	return out
 }
 
-// findingForPEMBlock maps one decoded PEM block to a finding, or nil when the
-// block type is unrecognized or unparseable.
+// findingsForPEMBlock maps one decoded PEM block to its findings. Certificate
+// blocks can yield two (subject key and issuer signature) and PKCS#7 bundles
+// one or two per contained certificate; every other block yields at most one.
+func findingsForPEMBlock(path string, line int, block *pem.Block) []findings.UnifiedFinding {
+	switch block.Type {
+	case "CERTIFICATE", "TRUSTED CERTIFICATE", "X509 CERTIFICATE":
+		return certificateFindings(path, line, block.Bytes)
+	case "PKCS7", "CMS":
+		return pkcs7CertificateFindings(path, line, block.Bytes)
+	}
+	if f := findingForPEMBlock(path, line, block); f != nil {
+		return []findings.UnifiedFinding{*f}
+	}
+	return nil
+}
+
+// findingForPEMBlock maps one decoded single-object PEM block to a finding,
+// or nil when the block type is unrecognized or unparseable.
 func findingForPEMBlock(path string, line int, block *pem.Block) *findings.UnifiedFinding {
 	encrypted := block.Type == "ENCRYPTED PRIVATE KEY" || block.Headers["DEK-Info"] != ""
 
 	switch block.Type {
-	case "CERTIFICATE", "TRUSTED CERTIFICATE":
-		return certificateFinding(path, line, block.Bytes)
-
 	case "CERTIFICATE REQUEST", "NEW CERTIFICATE REQUEST":
-		csr, err := x509.ParseCertificateRequest(block.Bytes)
-		if err != nil {
-			return nil
-		}
-		name, size, curve := publicKeyInfo(csr.PublicKey)
-		if name == "" {
-			return nil
-		}
-		f := newFinding(path, line, &findings.Algorithm{
-			Name: name, Primitive: "signature", KeySize: size, Curve: curve,
-		}, fmt.Sprintf("certificate-request cn=%q", csr.Subject.CommonName), findings.ConfidenceHigh)
-		return &f
+		return certificateRequestFinding(path, line, block.Bytes)
 
 	case "PUBLIC KEY":
-		pub, err := x509.ParsePKIXPublicKey(block.Bytes)
-		if err != nil {
-			return nil
+		if pub, err := x509.ParsePKIXPublicKey(block.Bytes); err == nil {
+			if f := publicKeyFinding(path, line, pub); f != nil {
+				return f
+			}
 		}
-		return publicKeyFinding(path, line, pub)
+		// A key type crypto/x509 does not know (ML-KEM, ML-DSA, ...):
+		// resolve the SubjectPublicKeyInfo algorithm OID.
+		if alg, _, ok := spkiAlgorithm(block.Bytes); ok {
+			f := newFinding(path, line, &findings.Algorithm{Name: alg.name, Primitive: alg.primitive},
+				"public-key", findings.ConfidenceHigh)
+			return &f
+		}
+		return nil
 
 	case "RSA PUBLIC KEY":
 		pub, err := x509.ParsePKCS1PublicKey(block.Bytes)
@@ -91,11 +100,15 @@ func findingForPEMBlock(path string, line int, block *pem.Block) *findings.Unifi
 		return &f
 
 	case "PRIVATE KEY":
-		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-		if err != nil {
-			return nil
+		if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+			if f := privateKeyFinding(path, line, key); f != nil {
+				return f
+			}
 		}
-		return privateKeyFinding(path, line, key)
+		// crypto/x509 rejects every PKCS#8 key whose algorithm it does not
+		// implement, which used to make a committed ML-DSA private key
+		// invisible. The algorithm OID is still readable.
+		return pkcs8OIDFinding(path, line, block.Bytes)
 
 	case "RSA PRIVATE KEY":
 		if encrypted {
@@ -143,47 +156,290 @@ func findingForPEMBlock(path string, line int, block *pem.Block) *findings.Unifi
 
 // scanDERCertificate handles raw DER files (.der, and binary .cer/.crt).
 func scanDERCertificate(path string, data []byte) []findings.UnifiedFinding {
-	if f := certificateFinding(path, 1, data); f != nil {
+	return certificateFindings(path, 1, data)
+}
+
+// scanDERCertificateRequest handles binary PKCS#10 files (.csr, .req).
+func scanDERCertificateRequest(path string, data []byte) []findings.UnifiedFinding {
+	if f := certificateRequestFinding(path, 1, data); f != nil {
 		return []findings.UnifiedFinding{*f}
 	}
 	return nil
 }
 
-// certificateFinding parses one DER certificate and emits a finding carrying
-// the subject-key algorithm, size, subject CN, and expiry.
-func certificateFinding(path string, line int, der []byte) *findings.UnifiedFinding {
+// scanDERPrivateKey handles binary private keys (.p8, .pk8, .pkcs8, .key,
+// .der): PKCS#8, PKCS#1 RSA and SEC 1 EC.
+func scanDERPrivateKey(path string, data []byte) []findings.UnifiedFinding {
+	if len(data) == 0 || data[0] != 0x30 {
+		return nil
+	}
+	var f *findings.UnifiedFinding
+	if key, err := x509.ParsePKCS8PrivateKey(data); err == nil {
+		f = privateKeyFinding(path, 1, key)
+	} else if key, err := x509.ParsePKCS1PrivateKey(data); err == nil {
+		f = privateKeyFinding(path, 1, key)
+	} else if key, err := x509.ParseECPrivateKey(data); err == nil {
+		f = privateKeyFinding(path, 1, key)
+	}
+	if f == nil {
+		f = pkcs8OIDFinding(path, 1, data)
+	}
+	if f == nil {
+		return nil
+	}
+	return []findings.UnifiedFinding{*f}
+}
+
+// certificateRequestFinding parses one DER PKCS#10 request and emits a
+// finding for the key it asks to have certified.
+func certificateRequestFinding(path string, line int, der []byte) *findings.UnifiedFinding {
+	csr, err := x509.ParseCertificateRequest(der)
+	if err != nil {
+		return nil
+	}
+	alg := findings.Algorithm{Primitive: "signature"}
+	alg.Name, alg.KeySize, alg.Curve = publicKeyInfo(csr.PublicKey)
+	if alg.Name == "" {
+		resolved, _, ok := spkiAlgorithm(csr.RawSubjectPublicKeyInfo)
+		if !ok {
+			return nil
+		}
+		alg.Name, alg.Primitive = resolved.name, resolved.primitive
+	}
+	f := newFinding(path, line, &alg,
+		fmt.Sprintf("certificate-request cn=%q", csr.Subject.CommonName), findings.ConfidenceHigh)
+	return &f
+}
+
+// NIST IR 8547 transition dates for quantum-vulnerable public-key
+// algorithms: deprecated after 2030, disallowed after 2035. A certificate
+// whose validity runs past these dates commits its relying parties to a
+// classical key for longer than the transition allows.
+var (
+	nistDeprecationEnd = time.Date(2030, 12, 31, 23, 59, 59, 0, time.UTC)
+	nistDisallowEnd    = time.Date(2035, 12, 31, 23, 59, 59, 0, time.UTC)
+)
+
+// now is the clock used for expiry checks (a variable so it can be pinned).
+var now = time.Now
+
+// certificateFindings parses one DER certificate and emits:
+//
+//   - a finding for the SUBJECT key (algorithm, size, curve), with subject,
+//     issuer and validity in RawIdentifier and a recommendation when the
+//     certificate is expired or a quantum-vulnerable key stays valid past
+//     the NIST IR 8547 dates;
+//   - a second finding for the ISSUER's signature algorithm when the
+//     certificate is not self-signed (a different key, to be migrated
+//     separately) or when the signature uses a broken digest (MD2/MD4/MD5/SHA-1).
+//
+// The subject key is resolved from the SubjectPublicKeyInfo, never from the
+// signature: an ML-KEM certificate signed with ML-DSA is an ML-KEM key, and
+// an ML-DSA certificate issued by an RSA CA is an ML-DSA key.
+func certificateFindings(path string, line int, der []byte) []findings.UnifiedFinding {
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
-		// Possibly a PQC certificate Go cannot parse — fall back to the raw
-		// signature-algorithm OID.
+		// Not parseable by crypto/x509 at all — fall back to the outer
+		// signature-algorithm OID, which is all that can be read.
 		if name := pqcSigAlgNameFromDER(der); name != "" {
 			f := newFinding(path, line, &findings.Algorithm{Name: name, Primitive: "signature"},
-				"certificate (PQC signature algorithm)", findings.ConfidenceMediumHigh)
-			return &f
+				"certificate-signature (PQC signature algorithm)", findings.ConfidenceMediumHigh)
+			return []findings.UnifiedFinding{f}
 		}
 		return nil
 	}
 
-	name, size, curve := publicKeyInfo(cert.PublicKey)
-	if name == "" {
-		// Unknown public key algorithm — try the signature OID (PQC certs
-		// surface as UnknownSignatureAlgorithm in Go's x509).
-		if pqc := pqcSigAlgNameFromDER(der); pqc != "" {
-			name = pqc
-		} else if cert.PublicKeyAlgorithm != x509.UnknownPublicKeyAlgorithm {
-			name = cert.PublicKeyAlgorithm.String()
+	// --- subject key ---
+	alg := findings.Algorithm{Primitive: "signature"}
+	alg.Name, alg.KeySize, alg.Curve = publicKeyInfo(cert.PublicKey)
+	unknownOID := ""
+	if alg.Name == "" {
+		resolved, oid, ok := spkiAlgorithm(cert.RawSubjectPublicKeyInfo)
+		switch {
+		case ok:
+			alg.Name, alg.Primitive = resolved.name, resolved.primitive
+		case cert.PublicKeyAlgorithm != x509.UnknownPublicKeyAlgorithm:
+			alg.Name = cert.PublicKeyAlgorithm.String()
+		default:
+			unknownOID = oid
 		}
 	}
 
-	rawID := fmt.Sprintf("certificate cn=%q not-after=%s", cert.Subject.CommonName, cert.NotAfter.Format("2006-01-02"))
-	if name == "" {
-		f := newFinding(path, line, nil, rawID+" (unknown algorithm)", findings.ConfidenceMedium)
+	subject := nameLabel(cert.Subject)
+	issuer := nameLabel(cert.Issuer)
+	rawID := fmt.Sprintf("certificate cn=%q issuer=%q not-before=%s not-after=%s",
+		subject, issuer, cert.NotBefore.Format("2006-01-02"), cert.NotAfter.Format("2006-01-02"))
+
+	vulnerable := alg.Name != "" &&
+		quantum.ClassifyAlgorithm(alg.Name, alg.Primitive, alg.KeySize).Risk == quantum.RiskVulnerable
+	note, recommendation := validityNote(cert.NotAfter, vulnerable)
+	if note != "" {
+		rawID += "; " + note
+	}
+
+	var out []findings.UnifiedFinding
+	if alg.Name == "" {
+		if unknownOID != "" {
+			rawID += " (unknown key algorithm oid " + unknownOID + ")"
+		} else {
+			rawID += " (unknown algorithm)"
+		}
+		f := newFinding(path, line, nil, rawID, findings.ConfidenceMedium)
+		f.Recommendation = recommendation
+		out = append(out, f)
+	} else {
+		f := newFinding(path, line, &alg, rawID, findings.ConfidenceHigh)
+		f.Recommendation = recommendation
+		out = append(out, f)
+	}
+
+	// --- issuer signature ---
+	sigName := ""
+	if cert.SignatureAlgorithm != x509.UnknownSignatureAlgorithm {
+		sigName = cert.SignatureAlgorithm.String()
+	} else {
+		sigName = sigAlgNameFromDER(der)
+	}
+	selfSigned := bytes.Equal(cert.RawIssuer, cert.RawSubject)
+	weakDigest := weakSignatureDigest(cert.SignatureAlgorithm) || quantum.BrokenSignatureDigest(sigName) != ""
+	if sigName != "" && (!selfSigned || weakDigest) {
+		out = append(out, newFinding(path, line,
+			&findings.Algorithm{Name: sigName, Primitive: "signature"},
+			fmt.Sprintf("certificate-signature cn=%q issuer=%q", subject, issuer),
+			findings.ConfidenceHigh))
+	}
+	return out
+}
+
+// nameLabel returns the common name of a distinguished name, or the whole
+// name when it has none.
+func nameLabel(n pkix.Name) string {
+	if n.CommonName != "" {
+		return n.CommonName
+	}
+	return n.String()
+}
+
+// validityNote compares a certificate's expiry with the clock and with the
+// NIST IR 8547 transition dates. It returns a short marker for
+// RawIdentifier and the matching recommendation, or two empty strings.
+// vulnerable says whether the subject key is quantum-vulnerable.
+func validityNote(notAfter time.Time, vulnerable bool) (note, recommendation string) {
+	date := notAfter.Format("2006-01-02")
+	switch {
+	case notAfter.Before(now()):
+		return "expired",
+			"Certificate expired on " + date + ". Remove it from the repository or replace it; do not reissue it with a quantum-vulnerable key."
+	case vulnerable && notAfter.After(nistDisallowEnd):
+		return "valid-beyond-2035",
+			"Certificate validity (until " + date + ") extends beyond NIST IR 8547 deprecation (2030) and disallowance (2035) of quantum-vulnerable public-key algorithms. Reissue with a shorter lifetime and plan its replacement with an ML-DSA or hybrid certificate."
+	case vulnerable && notAfter.After(nistDeprecationEnd):
+		return "valid-beyond-2030",
+			"Certificate validity (until " + date + ") extends beyond NIST IR 8547 deprecation (2030) of quantum-vulnerable public-key algorithms; they are disallowed after 2035. Reissue with a shorter lifetime and plan its replacement with an ML-DSA or hybrid certificate."
+	}
+	return "", ""
+}
+
+// weakSignatureDigest reports whether a certificate signature algorithm
+// uses a digest that is broken today (MD2, MD5, SHA-1).
+func weakSignatureDigest(a x509.SignatureAlgorithm) bool {
+	switch a {
+	case x509.MD2WithRSA, x509.MD5WithRSA, x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
+		return true
+	}
+	return false
+}
+
+// pkcs8Info mirrors PKCS#8 PrivateKeyInfo / RFC 5958 OneAsymmetricKey far
+// enough to read the algorithm. Trailing optional fields are ignored.
+type pkcs8Info struct {
+	Version    int
+	Algo       pkix.AlgorithmIdentifier
+	PrivateKey []byte
+}
+
+// pkcs8OIDFinding emits a private-key finding for a PKCS#8 structure that
+// crypto/x509 could not parse, resolving the algorithm from its OID. An
+// OID this engine does not know still yields a finding (with no algorithm
+// and the OID in RawIdentifier): the key is committed either way. Returns
+// nil when der is not a PKCS#8 structure.
+func pkcs8OIDFinding(path string, line int, der []byte) *findings.UnifiedFinding {
+	var info pkcs8Info
+	rest, err := asn1.Unmarshal(der, &info)
+	if err != nil || len(rest) != 0 || info.Version < 0 || info.Version > 1 ||
+		len(info.Algo.Algorithm) == 0 || len(info.PrivateKey) == 0 {
+		return nil
+	}
+	if alg, ok := keyAlgFromOID(info.Algo.Algorithm); ok {
+		f := newFinding(path, line, &findings.Algorithm{Name: alg.name, Primitive: alg.primitive},
+			privateKeyRawID, findings.ConfidenceHigh)
 		return &f
 	}
-	f := newFinding(path, line, &findings.Algorithm{
-		Name: name, Primitive: "signature", KeySize: size, Curve: curve,
-	}, rawID, findings.ConfidenceHigh)
+	f := newFinding(path, line, nil,
+		privateKeyRawID+" (unknown algorithm oid "+info.Algo.Algorithm.String()+")",
+		findings.ConfidenceMedium)
 	return &f
+}
+
+// spkiInfo mirrors X.509 SubjectPublicKeyInfo.
+type spkiInfo struct {
+	Algo      pkix.AlgorithmIdentifier
+	PublicKey asn1.BitString
+}
+
+// spkiAlgorithm resolves the algorithm of a DER SubjectPublicKeyInfo from
+// its OID. oid is returned (when readable) even if it is not a known key
+// algorithm.
+func spkiAlgorithm(der []byte) (alg keyAlg, oid string, ok bool) {
+	var info spkiInfo
+	if rest, err := asn1.Unmarshal(der, &info); err != nil || len(rest) != 0 {
+		return keyAlg{}, "", false
+	}
+	oid = info.Algo.Algorithm.String()
+	alg, ok = keyAlgFromOID(info.Algo.Algorithm)
+	return alg, oid, ok
+}
+
+// PKCS#7 / CMS SignedData, as far as needed to reach the certificate set of
+// a "certs-only" bundle (.p7b / .p7c).
+type pkcs7ContentInfo struct {
+	ContentType asn1.ObjectIdentifier
+	Content     asn1.RawValue // [0] EXPLICIT SignedData
+}
+
+type pkcs7SignedData struct {
+	Version      int
+	DigestAlgs   asn1.RawValue
+	ContentInfo  asn1.RawValue
+	Certificates asn1.RawValue `asn1:"optional,tag:0"`
+}
+
+var oidPKCS7SignedData = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2}
+
+// pkcs7CertificateFindings emits the findings of every certificate in a
+// DER PKCS#7 SignedData bundle.
+func pkcs7CertificateFindings(path string, line int, der []byte) []findings.UnifiedFinding {
+	var ci pkcs7ContentInfo
+	if _, err := asn1.Unmarshal(der, &ci); err != nil || !ci.ContentType.Equal(oidPKCS7SignedData) ||
+		ci.Content.Class != asn1.ClassContextSpecific || ci.Content.Tag != 0 {
+		return nil
+	}
+	var sd pkcs7SignedData
+	if _, err := asn1.Unmarshal(ci.Content.Bytes, &sd); err != nil {
+		return nil
+	}
+	var out []findings.UnifiedFinding
+	rest := sd.Certificates.Bytes
+	for i := 0; i < 1000 && len(rest) > 0; i++ {
+		var raw asn1.RawValue
+		next, err := asn1.Unmarshal(rest, &raw)
+		if err != nil {
+			break
+		}
+		out = append(out, certificateFindings(path, line, raw.FullBytes)...)
+		rest = next
+	}
+	return out
 }
 
 // certificateASN mirrors the top-level X.509 Certificate SEQUENCE just enough
@@ -194,14 +450,32 @@ type certificateASN struct {
 	SignatureValue     asn1.BitString
 }
 
-// pqcSigAlgNameFromDER extracts the certificate's signature-algorithm OID and
-// resolves it against the PQC OID table. Returns "" when unknown.
-func pqcSigAlgNameFromDER(der []byte) string {
+// sigAlgOIDFromDER returns the dotted outer signature-algorithm OID of a
+// DER certificate, or "" when it cannot be read.
+func sigAlgOIDFromDER(der []byte) string {
 	var c certificateASN
 	if _, err := asn1.Unmarshal(der, &c); err != nil {
 		return ""
 	}
-	return quantum.LookupPQCSigAlgName(c.SignatureAlgorithm.Algorithm.String())
+	return c.SignatureAlgorithm.Algorithm.String()
+}
+
+// pqcSigAlgNameFromDER extracts the certificate's signature-algorithm OID and
+// resolves it against the PQC OID table, in canonical spelling ("ML-DSA-65").
+// Returns "" when unknown.
+func pqcSigAlgNameFromDER(der []byte) string {
+	return canonicalPQCName(quantum.LookupPQCSigAlgName(sigAlgOIDFromDER(der)))
+}
+
+// sigAlgNameFromDER names a certificate signature algorithm crypto/x509 does
+// not model, from its OID: a PQC algorithm in canonical spelling
+// ("ML-DSA-65"), or a classical one Go leaves unnamed, such as
+// "md2WithRSAEncryption". Returns "" when the OID is in neither table.
+func sigAlgNameFromDER(der []byte) string {
+	if name := pqcSigAlgNameFromDER(der); name != "" {
+		return name
+	}
+	return quantum.LookupClassicalSigAlgName(sigAlgOIDFromDER(der))
 }
 
 // publicKeyFinding emits a finding for a parsed public key value.

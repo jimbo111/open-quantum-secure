@@ -2,6 +2,10 @@
 # (EVP_aes_128_cbc(), EVP_sha256(), TLS_client_method(), ...); the wrapper
 # parses those identifiers into algorithm + key size + mode. Metadata carries
 # a static algorithm name only where one is unambiguous.
+#
+# crypto-cpp.yml is this file with `language: cpp` and a "-cpp" id suffix
+# (ast-grep matches per language, and .cpp/.cc/.hpp files are C++). Keep the
+# two in sync: TestCppRulesMirrorOpenSSLRules fails when they drift.
 rules:
   - id: crypto-openssl-evp-encrypt-init
     language: c
@@ -62,7 +66,7 @@ rules:
     rule:
       # A bare single-argument call pattern parses as a C declaration, not a
       # call, and never matches — the context/selector form pins it to
-      # call_expression (verified against ast-grep 0.45).
+      # call_expression (verified against ast-grep 0.38.0).
       pattern:
         context: "SSL_CTX_new($METHOD);"
         selector: call_expression
@@ -118,3 +122,33 @@ rules:
     metadata:
       algorithm: HMAC
       primitive: mac
+
+  # EVP_PKEY_CTX_new_from_name(libctx, "ML-KEM-768", propq) - OpenSSL 3.x
+  # name-based key contexts; the name string is the algorithm.
+  - id: crypto-openssl-evp-pkey-ctx-new-from-name
+    language: c
+    rule:
+      pattern: EVP_PKEY_CTX_new_from_name($LIB, $ALGO, $PROPS)
+    message: "OpenSSL EVP_PKEY_CTX_new_from_name: $ALGO"
+    severity: warning
+    metadata:
+      primitive: pke
+
+  # SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768:X25519") and the SSL_ /
+  # *_curves_list spellings. The wrapper reads the group string: a list that
+  # names an ML-KEM hybrid is reported as that hybrid (quantum-safe key
+  # exchange is on offer), a classical-only list as its first group. Only
+  # string literals are matched; a variable cannot be judged statically.
+  - id: crypto-openssl-tls-groups-list
+    language: c
+    rule:
+      pattern: $FN($CTX, $GROUPS)
+    constraints:
+      FN:
+        regex: "^(SSL_CTX_set1_groups_list|SSL_set1_groups_list|SSL_CTX_set1_curves_list|SSL_set1_curves_list)$"
+      GROUPS:
+        kind: string_literal
+    message: "OpenSSL TLS key-exchange groups: $GROUPS"
+    severity: warning
+    metadata:
+      primitive: key-agree

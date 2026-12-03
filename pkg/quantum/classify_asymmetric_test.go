@@ -203,7 +203,7 @@ func TestClassifyAsymmetric_RSA(t *testing.T) {
 			{
 				algName:   "RSAES-PKCS1-v1_5",
 				primitive: "",
-				wantSev:   SeverityHigh,
+				wantSev:   SeverityCritical,
 				wantRec:   []string{"RSA"},
 			},
 		}
@@ -234,15 +234,17 @@ func TestClassifyAsymmetric_RSA(t *testing.T) {
 				wantRec:   []string{"ML-KEM"},
 			},
 			{
+				// RSAES-OAEP is an encryption scheme: a signature tag is
+				// engine noise and must not demote it to a deferred finding.
 				algName:   "RSAES-OAEP",
 				primitive: "signature",
-				wantSev:   SeverityHigh,
-				wantRec:   []string{"ML-DSA", "SLH-DSA"},
+				wantSev:   SeverityCritical,
+				wantRec:   []string{"ML-KEM"},
 			},
 			{
 				algName:   "RSAES-OAEP",
 				primitive: "",
-				wantSev:   SeverityHigh,
+				wantSev:   SeverityCritical,
 				wantRec:   []string{"RSA"},
 			},
 		}
@@ -333,8 +335,10 @@ func TestClassifyAsymmetric_ECDSA(t *testing.T) {
 			algName:   "ECDSA",
 			primitive: "key-exchange",
 			keySize:   256,
-			wantSev:   SeverityCritical,
-			wantRec:   []string{"ML-KEM"},
+			// Signature-only family: a key-exchange tag is engine noise and
+			// must not turn it into an HNDL-immediate ML-KEM finding.
+			wantSev:   SeverityHigh,
+			wantRec:   []string{"ML-DSA"},
 		},
 	}
 	for _, tc := range cases {
@@ -407,7 +411,7 @@ func TestClassifyAsymmetric_ECDH_ECDHE(t *testing.T) {
 			algName:   "ECDH",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -439,7 +443,7 @@ func TestClassifyAsymmetric_ECDH_ECDHE(t *testing.T) {
 			algName:   "ECDHE",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -497,8 +501,10 @@ func TestClassifyAsymmetric_EdDSA(t *testing.T) {
 			algName:   "EdDSA",
 			primitive: "key-exchange",
 			keySize:   0,
-			wantSev:   SeverityCritical,
-			wantRec:   []string{"ML-KEM"},
+			// Signature-only family: a key-exchange tag is engine noise and
+			// must not turn it into an HNDL-immediate ML-KEM finding.
+			wantSev:   SeverityHigh,
+			wantRec:   []string{"ML-DSA"},
 		},
 		{
 			name:      "Ed25519 signature",
@@ -537,8 +543,10 @@ func TestClassifyAsymmetric_EdDSA(t *testing.T) {
 			algName:   "Ed448",
 			primitive: "key-exchange",
 			keySize:   0,
-			wantSev:   SeverityCritical,
-			wantRec:   []string{"ML-KEM"},
+			// Signature-only family: a key-exchange tag is engine noise and
+			// must not turn it into an HNDL-immediate ML-KEM finding.
+			wantSev:   SeverityHigh,
+			wantRec:   []string{"ML-DSA"},
 		},
 	}
 	for _, tc := range cases {
@@ -603,7 +611,7 @@ func TestClassifyAsymmetric_DH(t *testing.T) {
 			algName:   "DH",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -611,8 +619,10 @@ func TestClassifyAsymmetric_DH(t *testing.T) {
 			algName:   "DH",
 			primitive: "signature",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"ML-DSA", "SLH-DSA"},
+			// Key-agreement-only family: a signature tag is engine noise and
+			// must not demote it to a deferred ML-DSA finding.
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 		{
 			name:      "FFDH key-agree",
@@ -635,7 +645,7 @@ func TestClassifyAsymmetric_DH(t *testing.T) {
 			algName:   "FFDH",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -659,7 +669,7 @@ func TestClassifyAsymmetric_DH(t *testing.T) {
 			algName:   "Diffie-Hellman",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 	}
@@ -709,7 +719,7 @@ func TestClassifyAsymmetric_CurveBased(t *testing.T) {
 			algName:   "X25519",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 		{
@@ -741,7 +751,7 @@ func TestClassifyAsymmetric_CurveBased(t *testing.T) {
 			algName:   "X448",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
+			wantSev:   SeverityCritical,
 			wantRec:   []string{"ML-KEM"},
 		},
 	}
@@ -784,8 +794,8 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "ElGamal",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"NIST PQC"},
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 
 		// ECIES
@@ -810,8 +820,8 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "ECIES",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"NIST PQC"},
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 
 		// MQV
@@ -836,8 +846,8 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "MQV",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"NIST PQC"},
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 
 		// ECMQV
@@ -862,8 +872,8 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "ECMQV",
 			primitive: "",
 			keySize:   0,
-			wantSev:   SeverityHigh,
-			wantRec:   []string{"NIST PQC"},
+			wantSev:   SeverityCritical,
+			wantRec:   []string{"ML-KEM"},
 		},
 
 		// DSA
@@ -888,8 +898,10 @@ func TestClassifyAsymmetric_Other(t *testing.T) {
 			algName:   "DSA",
 			primitive: "key-exchange",
 			keySize:   0,
-			wantSev:   SeverityCritical,
-			wantRec:   []string{"ML-KEM"},
+			// Signature-only family: a key-exchange tag is engine noise and
+			// must not turn it into an HNDL-immediate ML-KEM finding.
+			wantSev:   SeverityHigh,
+			wantRec:   []string{"ML-DSA"},
 		},
 	}
 	for _, tc := range cases {
@@ -930,8 +942,10 @@ func TestClassifyAsymmetric_Korean(t *testing.T) {
 			algName:   "KCDSA",
 			primitive: "key-exchange",
 			keySize:   0,
-			wantSev:   SeverityCritical,
-			wantRec:   []string{"ML-KEM"},
+			// Signature-only family: a key-exchange tag is engine noise and
+			// must not turn it into an HNDL-immediate ML-KEM finding.
+			wantSev:   SeverityHigh,
+			wantRec:   []string{"ML-DSA"},
 		},
 		{
 			name:      "KCDSA with key size 3072",
@@ -962,8 +976,10 @@ func TestClassifyAsymmetric_Korean(t *testing.T) {
 			algName:   "EC-KCDSA",
 			primitive: "key-exchange",
 			keySize:   0,
-			wantSev:   SeverityCritical,
-			wantRec:   []string{"ML-KEM"},
+			// Signature-only family: a key-exchange tag is engine noise and
+			// must not turn it into an HNDL-immediate ML-KEM finding.
+			wantSev:   SeverityHigh,
+			wantRec:   []string{"ML-DSA"},
 		},
 		{
 			name:      "EC-KCDSA P-256",
@@ -1060,12 +1076,14 @@ func TestClassifyAsymmetric_PrimitiveSeverityMatrix(t *testing.T) {
 		{"key-exchange", SeverityCritical},
 		{"key-agree", SeverityCritical},
 		{"kem", SeverityCritical},
-		{"signature", SeverityHigh},
-		{"sign", SeverityHigh},           // normalizePrimitive("sign") → "signature"
-		{"digital-signature", SeverityHigh}, // normalizePrimitive → "signature"
-		{"pke", SeverityCritical},            // pke now routes to key-agree/kem/pke case
-		{"public-key", SeverityCritical},     // normalizePrimitive → "pke" → Critical
-		{"", SeverityHigh},               // default branch
+		// ECDH is key-agreement-only: a signature tag cannot be right, so the
+		// family wins and the finding stays Critical / HNDL-immediate.
+		{"signature", SeverityCritical},
+		{"sign", SeverityCritical},
+		{"digital-signature", SeverityCritical},
+		{"pke", SeverityCritical},        // pke now routes to key-agree/kem/pke case
+		{"public-key", SeverityCritical}, // normalizePrimitive → "pke" → Critical
+		{"", SeverityCritical},           // ECDH is kex-only: routed to key-agree by name
 	}
 
 	// Use ECDH as the representative vulnerable algorithm
@@ -1251,10 +1269,17 @@ func TestClassifyAsymmetric_NormalizePrimitiveVariants(t *testing.T) {
 		})
 	}
 
-	// public-key normalizes to pke → SeverityCritical (key-agree/kem/pke case)
-	got := ClassifyAlgorithm("ECDSA", "public-key", 256)
+	// public-key normalizes to pke. RSA is dual-use, so the tag decides →
+	// SeverityCritical (key-agree/kem/pke case). ECDSA is signature-only, so
+	// the same tag is overridden by the family → SeverityHigh.
+	got := ClassifyAlgorithm("RSA", "public-key", 2048)
 	if got.Severity != SeverityCritical {
-		t.Errorf("ClassifyAlgorithm(ECDSA, \"public-key\", 256).Severity = %q, want %q",
+		t.Errorf("ClassifyAlgorithm(RSA, \"public-key\", 2048).Severity = %q, want %q",
 			got.Severity, SeverityCritical)
+	}
+	got = ClassifyAlgorithm("ECDSA", "public-key", 256)
+	if got.Severity != SeverityHigh {
+		t.Errorf("ClassifyAlgorithm(ECDSA, \"public-key\", 256).Severity = %q, want %q",
+			got.Severity, SeverityHigh)
 	}
 }

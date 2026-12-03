@@ -1,0 +1,19 @@
+Language: rust
+
+--- Before ---
+use rsa::{RsaPrivateKey, pkcs1v15::SigningKey};
+
+let priv_key = RsaPrivateKey::new(&mut rng, 2048)?;
+let signing_key = SigningKey::<Sha256>::new(priv_key);
+let sig = signing_key.sign(message);
+
+--- After ---
+use oqs::sig::{Sig, Algorithm};
+
+let sig = Sig::new(Algorithm::MlDsa65)?;
+let (pk, sk) = sig.keypair()?;
+let signature = sig.sign(message, &sk)?;
+sig.verify(message, &signature, &pk)?;
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via the oqs crate.

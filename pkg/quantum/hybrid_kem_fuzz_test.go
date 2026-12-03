@@ -124,8 +124,12 @@ func FuzzClassifyTLSGroup_Full(f *testing.F) {
 		0x11EB, 0x11EC, 0x11ED, 0x11EE,
 		// Pure ML-KEM
 		0x0200, 0x0201, 0x0202,
+		// ML-KEM-512 hybrids
+		0x11E9, 0x11EA,
 		// Draft Kyber
-		0x6399, 0x636D,
+		0x6399, 0x639A,
+		// Unassigned
+		0x636D,
 		// Classical ECDH
 		0x0017, 0x0018, 0x0019, 0x001d, 0x001e,
 		// Classical FFDH
@@ -159,16 +163,17 @@ func FuzzClassifyTLSGroup_Full(f *testing.F) {
 			t.Errorf("0x%04x: ok=true but Name is empty", id)
 		}
 
-		// Invariant 4: Maturity is one of the three valid values
+		// Invariant 4: Maturity is one of the valid values
 		switch info.Maturity {
-		case "", "final", "draft":
+		case "", MaturityFinal, MaturityStandardizing, MaturityDraft:
 			// valid
 		default:
-			t.Errorf("0x%04x: Maturity=%q — expected \"\", \"final\", or \"draft\"", id, info.Maturity)
+			t.Errorf("0x%04x: Maturity=%q — expected \"\", \"final\", \"standardizing\", or \"draft\"", id, info.Maturity)
 		}
 
-		// Invariant 5: PQC-final codepoints must classify as Safe via ClassifyAlgorithm
-		if info.PQCPresent && info.Maturity == "final" {
+		// Invariant 5: PQC codepoints over a final FIPS KEM (published or
+		// still standardizing) must classify as Safe via ClassifyAlgorithm
+		if info.PQCPresent && (info.Maturity == MaturityFinal || info.Maturity == MaturityStandardizing) {
 			got := ClassifyAlgorithm(info.Name, "kem", 0)
 			if got.Risk != RiskSafe {
 				t.Errorf("0x%04x (%s): ClassifyAlgorithm returned %q, want RiskSafe — "+

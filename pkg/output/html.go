@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"io"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -15,27 +16,158 @@ import (
 //go:embed templates/report.html.tmpl
 var htmlTemplateFS embed.FS
 
+// htmlMaxRows caps the per-occurrence table so a large scan stays a usable
+// page; the full list is in the JSON and CSV outputs.
+const htmlMaxRows = 2000
+
+// htmlMaxGroups caps the executive summary table.
+const htmlMaxGroups = 500
+
+// htmlReport is the template view model: the scan result plus an
+// executive summary grouped by algorithm and a capped, severity-sorted
+// occurrence list.
+type htmlReport struct {
+	ScanResult
+	Groups          []htmlAlgGroup
+	GroupsTruncated int
+	Rows            []findings.UnifiedFinding
+	RowsTruncated   int
+	MaxRows         int
+}
+
+// htmlAlgGroup is one executive-summary row.
+type htmlAlgGroup struct {
+	Name            string
+	Count           int
+	Files           int
+	WorstSeverity   findings.Severity
+	WorstRisk       findings.QuantumRisk
+	TargetAlgorithm string
+	TargetStandard  string
+	HNDLRisk        string
+	MigrationEffort string
+	files           map[string]struct{}
+}
+
+func findingIdentifier(f findings.UnifiedFinding) string {
+	switch {
+	case f.Algorithm != nil && f.Algorithm.Name != "":
+		return f.Algorithm.Name
+	case f.Dependency != nil && f.Dependency.Library != "":
+		return f.Dependency.Library
+	}
+	return f.RawIdentifier
+}
+
+var hndlRank = map[string]int{"immediate": 0, "deferred": 1}
+var effortRank = map[string]int{findings.EffortComplex: 0, findings.EffortModerate: 1, findings.EffortSimple: 2}
+
+func rankIn(m map[string]int, k string) int {
+	if v, ok := m[k]; ok {
+		return v
+	}
+	return len(m) + 1
+}
+
+// buildHTMLReport groups findings by algorithm and selects the most severe
+// occurrences for the detail table.
+func buildHTMLReport(result ScanResult) htmlReport {
+	groups := map[string]*htmlAlgGroup{}
+	var order []string
+	for _, f := range result.Findings {
+		name := findingIdentifier(f)
+		g := groups[name]
+		if g == nil {
+			g = &htmlAlgGroup{Name: name, WorstSeverity: f.Severity, WorstRisk: f.QuantumRisk, files: map[string]struct{}{}}
+			groups[name] = g
+			order = append(order, name)
+		}
+		g.Count++
+		g.files[f.Location.File] = struct{}{}
+		if severityRank(f.Severity) < severityRank(g.WorstSeverity) {
+			g.WorstSeverity = f.Severity
+		}
+		if riskRank(f.QuantumRisk) < riskRank(g.WorstRisk) {
+			g.WorstRisk = f.QuantumRisk
+		}
+		if g.TargetAlgorithm == "" && f.TargetAlgorithm != "" {
+			g.TargetAlgorithm, g.TargetStandard = f.TargetAlgorithm, f.TargetStandard
+		}
+		if f.HNDLRisk != "" && rankIn(hndlRank, f.HNDLRisk) < rankIn(hndlRank, g.HNDLRisk) {
+			g.HNDLRisk = f.HNDLRisk
+		}
+		if f.MigrationEffort != "" && rankIn(effortRank, f.MigrationEffort) < rankIn(effortRank, g.MigrationEffort) {
+			g.MigrationEffort = f.MigrationEffort
+		}
+	}
+	rep := htmlReport{ScanResult: result, MaxRows: htmlMaxRows}
+	for _, name := range order {
+		g := groups[name]
+		g.Files = len(g.files)
+		rep.Groups = append(rep.Groups, *g)
+	}
+	sort.SliceStable(rep.Groups, func(i, j int) bool {
+		a, b := rep.Groups[i], rep.Groups[j]
+		if ra, rb := severityRank(a.WorstSeverity), severityRank(b.WorstSeverity); ra != rb {
+			return ra < rb
+		}
+		if ra, rb := riskRank(a.WorstRisk), riskRank(b.WorstRisk); ra != rb {
+			return ra < rb
+		}
+		return a.Count > b.Count
+	})
+	if len(rep.Groups) > htmlMaxGroups {
+		rep.GroupsTruncated = len(rep.Groups) - htmlMaxGroups
+		rep.Groups = rep.Groups[:htmlMaxGroups]
+	}
+
+	rows := result.Findings
+	if len(rows) > htmlMaxRows {
+		idx := make([]int, len(rows))
+		for i := range idx {
+			idx[i] = i
+		}
+		sort.SliceStable(idx, func(i, j int) bool {
+			a, b := rows[idx[i]], rows[idx[j]]
+			if ra, rb := severityRank(a.Severity), severityRank(b.Severity); ra != rb {
+				return ra < rb
+			}
+			return riskRank(a.QuantumRisk) < riskRank(b.QuantumRisk)
+		})
+		sel := make([]findings.UnifiedFinding, htmlMaxRows)
+		for i := range sel {
+			sel[i] = rows[idx[i]]
+		}
+		rep.RowsTruncated = len(rows) - htmlMaxRows
+		rows = sel
+	}
+	rep.Rows = rows
+	return rep
+}
+
 // WriteHTML writes findings as a self-contained HTML report.
 func WriteHTML(w io.Writer, result ScanResult) error {
 	funcMap := template.FuncMap{
-		"joinStrings":  joinStringsFunc,
-		"gradeColor":   gradeColorFunc,
-		"riskColor":    riskColorFunc,
-		"riskLabel":    riskLabelFunc,
-		"sevColor":     sevColorFunc,
-		"now":          func() string { return time.Now().Format("2006-01-02 15:04:05 MST") },
-		"hasFlowPath":  func(path []findings.FlowStep) bool { return len(path) > 0 },
-		"reachBadge": reachBadgeFunc,
-		"reachLabel": reachLabelFunc,
-		"reachSort":  reachSortFunc,
-		"shortPath":  shortPathFunc,
+		"sevRank":     func(s findings.Severity) int { return severityRank(s) },
+		"riskRank":    func(r findings.QuantumRisk) int { return riskRank(r) },
+		"joinStrings": joinStringsFunc,
+		"gradeColor":  gradeColorFunc,
+		"riskColor":   riskColorFunc,
+		"riskLabel":   riskLabelFunc,
+		"sevColor":    sevColorFunc,
+		"now":         func() string { return time.Now().Format("2006-01-02 15:04:05 MST") },
+		"hasFlowPath": func(path []findings.FlowStep) bool { return len(path) > 0 },
+		"reachBadge":  reachBadgeFunc,
+		"reachLabel":  reachLabelFunc,
+		"reachSort":   reachSortFunc,
+		"shortPath":   shortPathFunc,
 	}
 
 	tmpl, err := template.New("report.html.tmpl").Funcs(funcMap).ParseFS(htmlTemplateFS, "templates/report.html.tmpl")
 	if err != nil {
 		return fmt.Errorf("parse HTML template: %w", err)
 	}
-	return tmpl.Execute(w, result)
+	return tmpl.Execute(w, buildHTMLReport(result))
 }
 
 func joinStringsFunc(ss []string, sep string) string {

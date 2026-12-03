@@ -7,6 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -14,9 +18,18 @@ const (
 	defaultHTTPTimeout = 10 * time.Second
 	defaultBaseURL     = "https://crt.sh"
 	// maxBodyBytes caps the JSON list response; maxDERBytes caps DER certificate
-	// responses. Both prevent memory exhaustion from unexpectedly large responses.
-	maxBodyBytes = 4 << 20 // 4 MiB for JSON list
-	maxDERBytes  = 1 << 20 // 1 MiB for DER cert
+	// responses. The list is decoded as a stream, so the cap only bounds how
+	// much is read from a hostile or runaway server: popular domains
+	// legitimately return tens of megabytes, which the previous 4 MiB cap cut
+	// mid-array and turned into a parse error with no findings.
+	maxBodyBytes = 256 << 20 // 256 MiB for JSON list
+	maxDERBytes  = 1 << 20   // 1 MiB for DER cert
+	// maxListEntries bounds the decoded entry slice independently of the byte cap.
+	maxListEntries = 500000
+	// maxRetryWait is the longest Retry-After the client will sleep through.
+	// A longer value means crt.sh has rate-limited this client for the
+	// foreseeable future; waiting would stall the whole scan, so fail fast.
+	maxRetryWait = 60 * time.Second
 	// maxCertsToFetch limits per-hostname DER fetches. Most hostnames have O(10)
 	// active certs; fetching more than this provides diminishing value relative to
 	// the additional HTTP round-trips against the shared rate limiter budget.
@@ -28,7 +41,18 @@ const (
 type crtShClient struct {
 	httpClient *http.Client
 	baseURL    string
+
+	// onThrottle, when set, is called with the server-requested wait each
+	// time crt.sh answers 429, so the engine can pause its shared rate limiter.
+	onThrottle func(time.Duration)
+
+	mu           sync.Mutex
+	blockedUntil time.Time // set when a Retry-After beyond maxRetryWait was seen
 }
+
+// errRateLimited is returned when crt.sh asks the client to stay away for
+// longer than maxRetryWait.
+var errRateLimited = errors.New("crt.sh rate-limited")
 
 func newCrtShClient(timeout time.Duration, baseURL string) *crtShClient {
 	if timeout <= 0 {
@@ -93,11 +117,19 @@ func (c *crtShClient) queryHostname(ctx context.Context, hostname string) ([]crt
 		return nil, fmt.Errorf("ctlookup: crt.sh returned HTTP %d for %s", resp.StatusCode, hostname)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	entries, truncated, err := decodeCrtShJSON(io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
-		return nil, fmt.Errorf("ctlookup: read crt.sh response: %w", err)
+		return nil, err
 	}
-	return parseCrtShJSON(body)
+	if truncated {
+		fmt.Fprintf(os.Stderr,
+			"WARNING: ct-lookup: crt.sh response for %s was incomplete; using the %d entries received\n",
+			hostname, len(entries))
+	}
+	if len(entries) > maxListEntries {
+		entries = entries[:maxListEntries]
+	}
+	return entries, nil
 }
 
 // fetchCertDER downloads the DER-encoded certificate for the given crt.sh cert ID.
@@ -129,8 +161,14 @@ func (c *crtShClient) fetchCertDER(ctx context.Context, certID int64) ([]byte, e
 }
 
 // doWithRetry executes req and retries once on 429 or 5xx. The Retry-After
-// header is respected (fallback 2s). Both attempts are bounded by ctx.
+// header is respected (fallback 2s) up to maxRetryWait; a longer value fails
+// immediately with errRateLimited, and so does every later request until that
+// time has passed. Both attempts are bounded by ctx.
 func (c *crtShClient) doWithRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
+	if until := c.blocked(); !until.IsZero() {
+		return nil, fmt.Errorf("%w (retry after %s)", errRateLimited, until.UTC().Format(time.RFC3339))
+	}
+
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -140,8 +178,24 @@ func (c *crtShClient) doWithRetry(ctx context.Context, req *http.Request) (*http
 	}
 
 	wait := retryAfterDuration(resp)
+	throttled := resp.StatusCode == http.StatusTooManyRequests
+	status := resp.StatusCode
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10)) //nolint:errcheck
 	resp.Body.Close()
+
+	if wait > maxRetryWait {
+		c.mu.Lock()
+		if until := time.Now().Add(wait); until.After(c.blockedUntil) {
+			c.blockedUntil = until
+		}
+		c.mu.Unlock()
+		return nil, fmt.Errorf("%w: HTTP %d with Retry-After %s exceeds the %s limit",
+			errRateLimited, status, wait.Round(time.Second), maxRetryWait)
+	}
+	if throttled && c.onThrottle != nil {
+		// Hold back every other goroutine sharing the limiter as well.
+		c.onThrottle(wait)
+	}
 
 	t := time.NewTimer(wait)
 	defer t.Stop()
@@ -159,24 +213,50 @@ func (c *crtShClient) doWithRetry(ctx context.Context, req *http.Request) (*http
 	return c.httpClient.Do(req2)
 }
 
-// retryAfterDuration parses the Retry-After response header as seconds.
-// Falls back to 2s when the header is absent or unparseable. An
-// attacker-controlled Retry-After must not overflow or stall the scanner,
-// so values beyond maxRetryAfter are clamped.
+// blocked returns the time until which crt.sh asked us to stay away, or the
+// zero time when requests may proceed.
+func (c *crtShClient) blocked() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Now().Before(c.blockedUntil) {
+		return c.blockedUntil
+	}
+	return time.Time{}
+}
+
+// retryAfterDuration parses the Retry-After response header, which RFC 9110
+// section 10.2.3 allows as either delay-seconds or an HTTP-date. Falls back
+// to 2s when the header is absent, unparseable or not in the future. An
+// attacker-controlled Retry-After must not overflow, so values beyond
+// maxRetryAfter are clamped; the caller refuses to sleep past maxRetryWait.
 func retryAfterDuration(resp *http.Response) time.Duration {
 	const maxRetryAfter = 1 * time.Hour
-	if s := resp.Header.Get("Retry-After"); s != "" {
-		var secs float64
-		if _, err := fmt.Sscanf(s, "%f", &secs); err == nil && secs > 0 {
-			// Clamp before multiplying — secs * 1e9 can overflow int64
-			// (float→int conversion of an out-of-range value is
-			// implementation-defined per Go spec; observed to saturate
-			// to MaxInt64 on darwin and wrap to MinInt64 on linux).
-			if secs >= maxRetryAfter.Seconds() {
-				return maxRetryAfter
-			}
-			return time.Duration(secs * float64(time.Second))
-		}
+	const fallback = 2 * time.Second
+	s := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if s == "" {
+		return fallback
 	}
-	return 2 * time.Second
+	if secs, err := strconv.ParseFloat(s, 64); err == nil {
+		// Clamp before multiplying: secs * 1e9 can overflow int64, and the
+		// float-to-int conversion of an out-of-range value is
+		// implementation-defined. The comparison is false for NaN.
+		if !(secs > 0) {
+			return fallback
+		}
+		if secs >= maxRetryAfter.Seconds() {
+			return maxRetryAfter
+		}
+		return time.Duration(secs * float64(time.Second))
+	}
+	if when, err := http.ParseTime(s); err == nil {
+		d := time.Until(when)
+		if d <= 0 {
+			return fallback
+		}
+		if d > maxRetryAfter {
+			return maxRetryAfter
+		}
+		return d
+	}
+	return fallback
 }

@@ -1,0 +1,16 @@
+Language: python
+
+--- Before ---
+# Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+# liboqs 0.14+ names this parameter set SLH_DSA_PURE_SHA2_128F (older releases: SPHINCS+-SHA2-128f-simple).
+import oqs  # pip install liboqs-python
+
+with oqs.Signature("SLH_DSA_PURE_SHA2_128F") as signer:
+    public_key = signer.generate_keypair()
+    signature = signer.sign(message)
+    valid = signer.verify(message, signature, public_key)
+
+--- Explanation ---
+Replace SPHINCS+ signing with SLH-DSA-SHA2-128f (FIPS 205) via liboqs-python.

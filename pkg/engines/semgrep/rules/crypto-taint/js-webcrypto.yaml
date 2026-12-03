@@ -1,12 +1,28 @@
 rules:
   - id: js-webcrypto-generatekey
     patterns:
-      - pattern: |
-          crypto.subtle.generateKey(...)
-    message: "Web Crypto API generateKey detected — verify algorithm is quantum-safe"
+      - pattern-either:
+          # Algorithm given as {name: 'ECDSA', ...} or as a bare string.
+          - pattern: |
+              crypto.subtle.generateKey({..., name: "$ALG", ...}, ...)
+          - pattern: |
+              crypto.subtle.generateKey("$ALG", ...)
+          # Algorithm not a literal (variable, spread, ...): still reported,
+          # with the generic metadata.algorithm below.
+          - patterns:
+              - pattern: |
+                  crypto.subtle.generateKey(...)
+              - pattern-not: |
+                  crypto.subtle.generateKey({..., name: "...", ...}, ...)
+              - pattern-not: |
+                  crypto.subtle.generateKey("...", ...)
+    # semgrep's SARIF output carries neither rule metadata nor metavariable
+    # bindings, but it does interpolate metavariables into the message. The
+    # trailing "[algorithm=...]" marker is parsed by the engine
+    # (algorithmFromMessage); keep its exact form.
+    message: "Web Crypto API generateKey detected — verify algorithm is quantum-safe [algorithm=$ALG]"
     languages: [javascript, typescript]
     severity: WARNING
     metadata:
       algorithm: WebCrypto
-      primitive: asymmetric
       cwe: "CWE-327"

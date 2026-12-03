@@ -444,11 +444,12 @@ func TestScan_MalformedInputsNeverError(t *testing.T) {
 	}
 }
 
-func TestScan_SkipsDotDirsVendorAndOversized(t *testing.T) {
+func TestScan_SkipsVCSDirsVendorAndOversized(t *testing.T) {
 	certPEM := pemEncode("CERTIFICATE", selfSignedCertDER(t, "skip.example"))
 	dir := t.TempDir()
 	writeFile(t, dir, filepath.Join(".git", "cert.pem"), certPEM)
-	writeFile(t, dir, filepath.Join(".ssh", "id_rsa.pub"), []byte("ssh-rsa AAAA x\n"))
+	writeFile(t, dir, filepath.Join(".hg", "store", "cert.pem"), certPEM)
+	writeFile(t, dir, filepath.Join(".terraform", "modules", "cert.pem"), certPEM)
 	writeFile(t, dir, filepath.Join("vendor", "dep", "cert.pem"), certPEM)
 	writeFile(t, dir, filepath.Join("node_modules", "m", "cert.pem"), certPEM)
 	oversized := make([]byte, maxKeyFileSize+1)

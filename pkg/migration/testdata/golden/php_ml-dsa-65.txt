@@ -1,0 +1,17 @@
+Language: php
+
+--- Before ---
+$key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+openssl_sign($message, $signature, $key, OPENSSL_ALGO_SHA256);
+
+--- After ---
+// PHP's openssl extension has no ML-DSA-65 key type (openssl_pkey_new only knows
+// RSA/DSA/DH/EC and the Curve25519/448 types). Until it does, drive OpenSSL 3.5+ directly
+// or terminate signatures in a service written against a PQC-capable library.
+$key = '/etc/app/keys/ml-dsa-65.key';
+exec('openssl genpkey -algorithm ML-DSA-65 -out ' . escapeshellarg($key));
+exec('openssl pkeyutl -sign -inkey ' . escapeshellarg($key)
+    . ' -in ' . escapeshellarg($messageFile) . ' -out ' . escapeshellarg($signatureFile));
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via the OpenSSL 3.5+ command line (PHP's openssl extension has no PQC key types).

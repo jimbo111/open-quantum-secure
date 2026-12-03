@@ -7,6 +7,14 @@
 # 'RS256' -> RSA, 'md5' -> MD5, ...); metadata carries a static algorithm
 # name only where one is unambiguous (createDiffieHellman, createECDH).
 #
+# Post-quantum key types ('ml-kem-768', 'ml-dsa-65', ... - Node 24.7+) flow
+# through the same $TYPE capture and are normalized to ML-KEM-768 / ML-DSA-65.
+#
+# `{ key: $VAL, $$$ }` does not match an object whose only property is `key`
+# (verified against ast-grep 0.38.0), so object-shaped patterns list the
+# one-property form too, and the modulusLength rules look the property up with
+# a `has: kind: pair` sub-rule wherever it sits in the options object.
+#
 # Patterns containing object literals ({ key: $VAL }) must be quoted:
 # unquoted they are parsed as YAML flow mappings, not pattern strings.
 rules:
@@ -32,7 +40,11 @@ rules:
   - id: crypto-node-generate-key-pair-sync
     language: javascript
     rule:
-      pattern: crypto.generateKeyPairSync($TYPE, $$$)
+      # `f($TYPE, $$$)` does not match the one-argument call that the
+      # ML-KEM / ML-DSA / Ed25519 key types allow, so list both shapes.
+      any:
+        - pattern: crypto.generateKeyPairSync($TYPE)
+        - pattern: crypto.generateKeyPairSync($TYPE, $$$)
     message: "Node crypto.generateKeyPairSync: $TYPE"
     severity: warning
     metadata:
@@ -41,7 +53,17 @@ rules:
   - id: crypto-node-generate-key-pair-modulus
     language: javascript
     rule:
-      pattern: "crypto.generateKeyPair($TYPE, { modulusLength: $BITS, $$$ }, $CB)"
+      pattern: crypto.generateKeyPair($TYPE, $OPTS, $CB)
+      has:
+        stopBy: end
+        kind: pair
+        all:
+          - has:
+              field: key
+              regex: "^modulusLength$"
+          - has:
+              field: value
+              pattern: $BITS
     message: "Node crypto.generateKeyPair: $TYPE $BITS-bit"
     severity: warning
     metadata:
@@ -50,7 +72,17 @@ rules:
   - id: crypto-node-generate-key-pair-sync-modulus
     language: javascript
     rule:
-      pattern: "crypto.generateKeyPairSync($TYPE, { modulusLength: $BITS, $$$ })"
+      pattern: crypto.generateKeyPairSync($TYPE, $OPTS)
+      has:
+        stopBy: end
+        kind: pair
+        all:
+          - has:
+              field: key
+              regex: "^modulusLength$"
+          - has:
+              field: value
+              pattern: $BITS
     message: "Node crypto.generateKeyPairSync: $TYPE $BITS-bit"
     severity: warning
     metadata:
@@ -97,20 +129,28 @@ rules:
   - id: crypto-node-jwt-sign
     language: javascript
     rule:
-      pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO, $$$ })"
+      any:
+        - pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO })"
+        - pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO, $$$ })"
+        - pattern: "jwt.sign($PAYLOAD, $KEY, { $$$, algorithm: $ALGO })"
+        - pattern: "jwt.sign($PAYLOAD, $KEY, { $$$, algorithm: $ALGO, $$$ })"
     message: "jsonwebtoken jwt.sign: $ALGO"
     severity: warning
     metadata:
       primitive: signature
 
+  # No static primitive: generateKey takes signature (ECDSA, RSA-PSS,
+  # RSASSA-PKCS1-v1_5, Ed25519), key-agreement (ECDH, X25519), encryption
+  # (RSA-OAEP), cipher (AES-*) and MAC (HMAC) algorithms. The wrapper derives
+  # the primitive from the captured $ALGO name.
   - id: crypto-node-webcrypto-generate-key
     language: javascript
     rule:
-      pattern: "crypto.subtle.generateKey({ name: $ALGO, $$$ }, $EXT, $USAGES)"
+      any:
+        - pattern: "crypto.subtle.generateKey({ name: $ALGO }, $EXT, $USAGES)"
+        - pattern: "crypto.subtle.generateKey({ name: $ALGO, $$$ }, $EXT, $USAGES)"
     message: "WebCrypto crypto.subtle.generateKey: $ALGO"
     severity: warning
-    metadata:
-      primitive: pke
 
   # --- TypeScript ---
   - id: crypto-node-create-hash-ts
@@ -134,7 +174,11 @@ rules:
   - id: crypto-node-generate-key-pair-sync-ts
     language: typescript
     rule:
-      pattern: crypto.generateKeyPairSync($TYPE, $$$)
+      # `f($TYPE, $$$)` does not match the one-argument call that the
+      # ML-KEM / ML-DSA / Ed25519 key types allow, so list both shapes.
+      any:
+        - pattern: crypto.generateKeyPairSync($TYPE)
+        - pattern: crypto.generateKeyPairSync($TYPE, $$$)
     message: "Node crypto.generateKeyPairSync: $TYPE"
     severity: warning
     metadata:
@@ -143,7 +187,17 @@ rules:
   - id: crypto-node-generate-key-pair-modulus-ts
     language: typescript
     rule:
-      pattern: "crypto.generateKeyPair($TYPE, { modulusLength: $BITS, $$$ }, $CB)"
+      pattern: crypto.generateKeyPair($TYPE, $OPTS, $CB)
+      has:
+        stopBy: end
+        kind: pair
+        all:
+          - has:
+              field: key
+              regex: "^modulusLength$"
+          - has:
+              field: value
+              pattern: $BITS
     message: "Node crypto.generateKeyPair: $TYPE $BITS-bit"
     severity: warning
     metadata:
@@ -152,7 +206,17 @@ rules:
   - id: crypto-node-generate-key-pair-sync-modulus-ts
     language: typescript
     rule:
-      pattern: "crypto.generateKeyPairSync($TYPE, { modulusLength: $BITS, $$$ })"
+      pattern: crypto.generateKeyPairSync($TYPE, $OPTS)
+      has:
+        stopBy: end
+        kind: pair
+        all:
+          - has:
+              field: key
+              regex: "^modulusLength$"
+          - has:
+              field: value
+              pattern: $BITS
     message: "Node crypto.generateKeyPairSync: $TYPE $BITS-bit"
     severity: warning
     metadata:
@@ -199,17 +263,25 @@ rules:
   - id: crypto-node-jwt-sign-ts
     language: typescript
     rule:
-      pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO, $$$ })"
+      any:
+        - pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO })"
+        - pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO, $$$ })"
+        - pattern: "jwt.sign($PAYLOAD, $KEY, { $$$, algorithm: $ALGO })"
+        - pattern: "jwt.sign($PAYLOAD, $KEY, { $$$, algorithm: $ALGO, $$$ })"
     message: "jsonwebtoken jwt.sign: $ALGO"
     severity: warning
     metadata:
       primitive: signature
 
+  # No static primitive: generateKey takes signature (ECDSA, RSA-PSS,
+  # RSASSA-PKCS1-v1_5, Ed25519), key-agreement (ECDH, X25519), encryption
+  # (RSA-OAEP), cipher (AES-*) and MAC (HMAC) algorithms. The wrapper derives
+  # the primitive from the captured $ALGO name.
   - id: crypto-node-webcrypto-generate-key-ts
     language: typescript
     rule:
-      pattern: "crypto.subtle.generateKey({ name: $ALGO, $$$ }, $EXT, $USAGES)"
+      any:
+        - pattern: "crypto.subtle.generateKey({ name: $ALGO }, $EXT, $USAGES)"
+        - pattern: "crypto.subtle.generateKey({ name: $ALGO, $$$ }, $EXT, $USAGES)"
     message: "WebCrypto crypto.subtle.generateKey: $ALGO"
     severity: warning
-    metadata:
-      primitive: pke

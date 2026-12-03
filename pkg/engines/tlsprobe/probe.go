@@ -1,6 +1,7 @@
 package tlsprobe
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -30,24 +31,28 @@ type ProbeResult struct {
 	LeafCertKeySize   int    // bits
 	LeafCertSigAlgo   string // human-readable sig alg, e.g. "SHA256-RSA", "mldsa65"
 	LeafCertSigAlgOID string // dotted OID, e.g. "2.16.840.1.101.3.4.3.18"; empty for unknown
-	Verified          bool   // true if manual cert verification passed
-	VerifyError       string // non-empty if verification failed
-	Error             error  // non-nil means handshake failed entirely
-	Duration          time.Duration
+	// CertChain describes every certificate the server presented, in wire
+	// order (leaf first). Intermediates carry their own keys and signatures,
+	// and all of them have to be replaced for the chain to be quantum-safe.
+	CertChain   []CertInfo
+	Verified    bool   // true if manual cert verification passed
+	VerifyError string // non-empty if verification failed
+	Error       error  // non-nil means handshake failed entirely
+	Duration    time.Duration
 
 	// Size-based passive detection fields (Sprint 2, S2.1–S2.3).
 	// Diagnostic: surfaced in JSON output via /dashboard only; not consumed by classifier.
-	IncomingSegments    int64  // approximate number of incoming TCP segments during handshake
+	IncomingSegments int64 // approximate number of incoming TCP segments during handshake
 	// Diagnostic: surfaced in JSON output via /dashboard only; not consumed by classifier.
-	OutgoingSegments    int64  // approximate number of outgoing TCP segments during handshake
-	BytesIn             int64  // total bytes received during handshake (authoritative volume signal)
-	BytesOut            int64  // total bytes sent during handshake (authoritative volume signal)
+	OutgoingSegments     int64  // approximate number of outgoing TCP segments during handshake
+	BytesIn              int64  // total bytes received during handshake (authoritative volume signal)
+	BytesOut             int64  // total bytes sent during handshake (authoritative volume signal)
 	HandshakeVolumeClass string // "classical", "hybrid-kem", "full-pqc", or "unknown" (S2.3)
 
 	// ECH detection fields (Sprint 2, S2.4).
-	ECHDetected bool   // true when Encrypted Client Hello is detected
+	ECHDetected bool // true when Encrypted Client Hello is detected
 	// Diagnostic: surfaced in JSON output via /dashboard only; not consumed by classifier.
-	ECHSource   string // "dns-https-rr", "tls-ext", or "" when not detected
+	ECHSource string // "dns-https-rr", "tls-ext", or "" when not detected
 
 	// Deep-probe fields (Sprint 7, S7.4).
 	// DeepProbeAcceptedGroups lists IANA SupportedGroup codepoints for which the
@@ -88,9 +93,85 @@ type ProbeResult struct {
 	// Set after the primary TLS 1.3 probe when the target negotiated PQC and
 	// --skip-tls12-fallback is not set. AcceptedTLS12=true means the server also
 	// accepted a TLS 1.2 handshake — a downgrade vulnerability when PQC is present.
-	AcceptedTLS12       bool   // true when server accepted TLS 1.2
-	TLS12CipherSuite    uint16 // cipher suite ID negotiated in TLS 1.2 handshake
+	AcceptedTLS12        bool   // true when server accepted TLS 1.2
+	TLS12CipherSuite     uint16 // cipher suite ID negotiated in TLS 1.2 handshake
 	TLS12CipherSuiteName string // human-readable name of the TLS 1.2 cipher suite
+
+	// Raw-ClientHello fallback fields (see fallback.go). RawFallback is true
+	// when crypto/tls could not complete the handshake and the TLS version,
+	// cipher suite and group above were read from the plaintext ServerHello
+	// of a hand-built ClientHello instead. No certificate was observed in
+	// that case: CertChain and the Leaf* fields stay empty.
+	RawFallback bool
+	// RawFallbackCause is the crypto/tls handshake error that triggered it.
+	RawFallbackCause string
+	// FallbackSigSchemes lists the TLS SignatureScheme codepoints outside
+	// crypto/tls's list that the server holds a certificate for (it answered
+	// a ClientHello offering only that scheme with a ServerHello).
+	FallbackSigSchemes []uint16
+	// FallbackSigInconclusive is true when the server answered the control
+	// scheme too, so the per-scheme probes identified nothing.
+	FallbackSigInconclusive bool
+	// ExtraProbes counts the connections the fallback opened, so the
+	// follow-up phases charge them to the per-target probe budget.
+	ExtraProbes int
+
+	// Dual-certificate check fields (see dualcert.go). AltPQSigSchemes lists
+	// the ML-DSA SignatureScheme codepoints the server holds a certificate
+	// for in addition to the classical certificate it presented in the
+	// completed handshake. That ML-DSA certificate was not observed.
+	AltPQSigSchemes []uint16
+	// AltPQSigInconclusive is true when the server answered a ClientHello
+	// offering only ML-DSA schemes but the scheme could not be validated
+	// (it answered the control scheme as well).
+	AltPQSigInconclusive bool
+}
+
+// CertInfo is the cryptographic summary of one certificate in the presented chain.
+type CertInfo struct {
+	KeyAlgo    string    // subject public key algorithm: "RSA", "ECDSA", "Ed25519", ...
+	KeySize    int       // bits; 0 when not applicable or unknown
+	SigAlgo    string    // algorithm the issuer signed this certificate with
+	SigAlgOID  string    // dotted OID of SigAlgo; empty when it could not be parsed
+	NotAfter   time.Time // end of validity
+	IsCA       bool      // basicConstraints CA flag
+	SelfSigned bool      // subject == issuer (a root sent in the chain)
+}
+
+// certInfoFrom extracts the CertInfo for one parsed certificate.
+//
+// For known algorithms Go's SignatureAlgorithm.String() returns a readable
+// name (e.g. "SHA256-RSA"). For PQC algorithms not yet in the standard library
+// it returns "UnknownSignatureAlgorithm"; the OID is then read from the raw
+// TBSCertificate and resolved through the PQC OID table (e.g. "mldsa65"),
+// then through the classical one (e.g. "md2WithRSAEncryption", which Go no
+// longer parses). Only an OID in neither table is reported as "unknown-<oid>".
+func certInfoFrom(cert *x509.Certificate) CertInfo {
+	ci := CertInfo{
+		NotAfter:   cert.NotAfter,
+		IsCA:       cert.IsCA,
+		SelfSigned: len(cert.RawSubject) > 0 && bytes.Equal(cert.RawSubject, cert.RawIssuer),
+	}
+	ci.KeyAlgo, ci.KeySize = extractKeyInfo(cert)
+	ci.SigAlgOID = extractSigAlgOIDFromRawTBS(cert.RawTBSCertificate)
+	name := cert.SignatureAlgorithm.String()
+	if cert.SignatureAlgorithm == x509.UnknownSignatureAlgorithm || name == "UnknownSignatureAlgorithm" {
+		if pqcName := quantum.LookupPQCSigAlgName(ci.SigAlgOID); pqcName != "" {
+			name = pqcName
+		} else if classical := quantum.LookupClassicalSigAlgName(ci.SigAlgOID); classical != "" {
+			// A classical algorithm crypto/x509 does not name — MD2 or MD4
+			// with RSA, a SHA-224 form, RSASSA-PSS with unusual parameters.
+			name = classical
+		} else if ci.SigAlgOID != "" {
+			oid := ci.SigAlgOID
+			if len(oid) > 128 {
+				oid = oid[:128]
+			}
+			name = "unknown-" + oid
+		}
+	}
+	ci.SigAlgo = name
+	return ci
 }
 
 // ProbeOpts configures a single TLS probe.
@@ -189,6 +270,33 @@ func probe(ctx context.Context, target string, opts ProbeOpts) ProbeResult {
 
 	if err := tlsConn.HandshakeContext(dialCtx); err != nil {
 		result.Error = fmt.Errorf("TLS handshake with %s: %w", target, err)
+		// The server (or crypto/tls) aborted at the TLS level. That is what
+		// a server whose certificate needs a signature scheme Go does not
+		// offer — ML-DSA above all — looks like; ask again with raw
+		// ClientHellos before writing the target off.
+		if isTLSAlertError(err) && ctx.Err() == nil {
+			tlsConn.Close()
+			fbCtx, fbCancel := context.WithTimeout(ctx, fallbackBudget(timeout))
+			fb, ok := rawFallbackFn(fbCtx, net.JoinHostPort(resolvedIP, port), fallbackSNI(host), timeout)
+			fbCancel()
+			result.ExtraProbes = fb.Probes
+			if ok {
+				result.RawFallback = true
+				result.RawFallbackCause = err.Error()
+				result.Error = nil
+				result.TLSVersion = tlsVersion13
+				result.CipherSuiteID = fb.CipherSuite
+				result.CipherSuiteName = tls.CipherSuiteName(fb.CipherSuite)
+				result.NegotiatedGroupID = fb.Group
+				result.FallbackSigSchemes = fb.SigSchemes
+				result.FallbackSigInconclusive = fb.SigInconclusive
+				result.Verified = false
+				result.VerifyError = "certificate not observed (encrypted in TLS 1.3; raw ClientHello fallback)"
+				if opts.DetectECH {
+					result.ECHDetected, result.ECHSource = detectECH(ctx, host, opts.Timeout, opts.DenyPrivate)
+				}
+			}
+		}
 		result.Duration = time.Since(start)
 		return result
 	}
@@ -220,31 +328,16 @@ func probe(ctx context.Context, target string, opts ProbeOpts) ProbeResult {
 		result.ECHSource = echSource
 	}
 
-	// Extract leaf cert info.
-	if len(capturedCerts) > 0 {
-		leaf := capturedCerts[0]
-		result.LeafCertKeyAlgo, result.LeafCertKeySize = extractKeyInfo(leaf)
-
-		// Populate sig alg name and OID. For known algorithms Go's String()
-		// returns a readable name (e.g. "SHA256-RSA"). For PQC algorithms not yet
-		// in Go's standard library, String() returns "UnknownSignatureAlgorithm";
-		// we parse the raw OID from the TBSCertificate and look it up in the PQC
-		// OID table to produce a canonical name (e.g. "mldsa65").
-		sigAlgOID := extractSigAlgOIDFromRawTBS(leaf.RawTBSCertificate)
-		result.LeafCertSigAlgOID = sigAlgOID
-		sigAlgName := leaf.SignatureAlgorithm.String()
-		if sigAlgName == "UnknownSignatureAlgorithm" {
-			if pqcName := quantum.LookupPQCSigAlgName(sigAlgOID); pqcName != "" {
-				sigAlgName = pqcName
-			} else if sigAlgOID != "" {
-				oid := sigAlgOID
-				if len(oid) > 128 {
-					oid = oid[:128]
-				}
-				sigAlgName = "unknown-" + oid
-			}
-		}
-		result.LeafCertSigAlgo = sigAlgName
+	// Extract cert info for the whole presented chain; the Leaf* fields
+	// mirror entry 0.
+	for _, c := range capturedCerts {
+		result.CertChain = append(result.CertChain, certInfoFrom(c))
+	}
+	if len(result.CertChain) > 0 {
+		leaf := result.CertChain[0]
+		result.LeafCertKeyAlgo, result.LeafCertKeySize = leaf.KeyAlgo, leaf.KeySize
+		result.LeafCertSigAlgOID = leaf.SigAlgOID
+		result.LeafCertSigAlgo = leaf.SigAlgo
 	}
 
 	// Manual certificate verification (unless --tls-insecure).
@@ -278,6 +371,17 @@ func probe(ctx context.Context, target string, opts ProbeOpts) ProbeResult {
 	return result
 }
 
+// fallbackBudget is the wall-clock allowance for the whole raw fallback of
+// one target: three per-connection timeouts, at most 60 seconds (the same
+// ceiling the follow-up phases use). A healthy server answers each of the
+// (at most maxFallbackProbes) hellos in a round trip.
+func fallbackBudget(timeout time.Duration) time.Duration {
+	if d := 3 * timeout; d < 60*time.Second {
+		return d
+	}
+	return 60 * time.Second
+}
+
 // extractKeyInfo returns the key algorithm name and size from a certificate.
 func extractKeyInfo(cert *x509.Certificate) (string, int) {
 	switch pub := cert.PublicKey.(type) {
@@ -291,7 +395,20 @@ func extractKeyInfo(cert *x509.Certificate) (string, int) {
 	case ed25519.PublicKey:
 		return "Ed25519", 256
 	default:
-		return cert.PublicKeyAlgorithm.String(), 0
+		if cert.PublicKeyAlgorithm != x509.UnknownPublicKeyAlgorithm {
+			return cert.PublicKeyAlgorithm.String(), 0
+		}
+		// A key type crypto/x509 does not model (ML-DSA, SLH-DSA, ...). Name
+		// it from the SubjectPublicKeyInfo OID; "0" — what String() returns
+		// for the unknown enum — must never reach the classifier.
+		oid := extractSPKIAlgOID(cert.RawSubjectPublicKeyInfo)
+		if name := quantum.LookupPQCSigAlgName(oid); name != "" {
+			return name, 0
+		}
+		if oid != "" {
+			return "unknown-" + oid, 0
+		}
+		return "unknown", 0
 	}
 }
 
@@ -319,8 +436,8 @@ func parseHostPort(target string) (string, string, error) {
 // tbsCertPartial is used to extract the signature algorithm from a TBSCertificate
 // without unmarshalling the full structure. Only the first three fields are needed.
 type tbsCertPartial struct {
-	Version            int               `asn1:"optional,explicit,default:0,tag:0"`
-	SerialNumber       asn1.RawValue     // parsed as raw bytes to avoid math/big import
+	Version            int           `asn1:"optional,explicit,default:0,tag:0"`
+	SerialNumber       asn1.RawValue // parsed as raw bytes to avoid math/big import
 	SignatureAlgorithm pkix.AlgorithmIdentifier
 }
 
@@ -336,6 +453,19 @@ func extractSigAlgOIDFromRawTBS(rawTBS []byte) string {
 		return ""
 	}
 	return tbs.SignatureAlgorithm.Algorithm.String()
+}
+
+// extractSPKIAlgOID returns the dotted algorithm OID of a DER-encoded
+// SubjectPublicKeyInfo, or "" on parse error.
+func extractSPKIAlgOID(rawSPKI []byte) string {
+	var spki struct {
+		Algorithm pkix.AlgorithmIdentifier
+		PublicKey asn1.BitString
+	}
+	if _, err := asn1.Unmarshal(rawSPKI, &spki); err != nil || len(spki.Algorithm.Algorithm) == 0 {
+		return ""
+	}
+	return spki.Algorithm.Algorithm.String()
 }
 
 // loadCACert reads a PEM file and returns a certificate pool.

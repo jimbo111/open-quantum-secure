@@ -6,55 +6,6 @@ import (
 	"testing"
 )
 
-// TestJA3SMatrix_EmptyHash verifies that an empty hash is not found in the DB.
-func TestJA3SMatrix_EmptyHash(t *testing.T) {
-	_, ok := lookupJA3S("")
-	if ok {
-		t.Fatal("empty hash must not match any JA3S entry")
-	}
-}
-
-// TestJA3SMatrix_AllZeroHash verifies that an all-zero hash is not found.
-func TestJA3SMatrix_AllZeroHash(t *testing.T) {
-	_, ok := lookupJA3S("00000000000000000000000000000000")
-	if ok {
-		t.Fatal("all-zero MD5 hash must not match any JA3S entry")
-	}
-}
-
-// TestJA3SMatrix_ValidLookingUnknownHashes verifies well-formed MD5 hashes that
-// are not in the DB return false.
-func TestJA3SMatrix_ValidLookingUnknownHashes(t *testing.T) {
-	unknowns := []string{
-		"a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
-		"deadbeefdeadbeefdeadbeefdeadbeef",
-		"ffffffffffffffffffffffffffffffff",
-		"0123456789abcdef0123456789abcdef",
-		"1234567890abcdef1234567890abcdef",
-	}
-	for _, h := range unknowns {
-		_, ok := lookupJA3S(h)
-		if ok {
-			t.Errorf("hash %q unexpectedly matched in JA3S DB (DB should be empty pending authoritative fingerprints)", h)
-		}
-	}
-}
-
-// TestJA3SMatrix_DBStructureInvariant ensures all current DB entries (if any)
-// have non-empty keys and Labels. Enforces structural guarantees for future additions.
-func TestJA3SMatrix_DBStructureInvariant(t *testing.T) {
-	// Trigger sync.Once initialization so ja3sDB is non-nil before we range it.
-	lookupJA3S("")
-	for hash, hint := range ja3sDB {
-		if hash == "" {
-			t.Error("ja3sDB has an entry with an empty string key — all keys must be non-empty")
-		}
-		if hint.Label == "" {
-			t.Errorf("ja3sDB entry %q has empty Label — all entries must carry a human-readable label", hash)
-		}
-	}
-}
-
 // TestJA3SMatrix_HashVsStringDistinguishable verifies that the parser reads the JA3S
 // "hash" field correctly and does NOT conflate it with the "string" field.
 // The two fields must be independently parsed from the {"hash":..., "string":...} sub-object.

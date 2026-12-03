@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"sort"
 	"time"
 )
 
@@ -31,9 +32,41 @@ type ManifestEngine struct {
 }
 
 // ManifestPlatform describes a platform-specific binary download.
+//
+// When Archive is empty the URL serves the bare executable. Upstream projects
+// (ast-grep, syft) publish archives instead; for those Archive names the
+// format ("zip" or "tar.gz") and ArchivePath the member to install (default:
+// the engine's binary name, with ".exe" on Windows). SHA256 always covers the
+// downloaded file itself — the archive, not the extracted member — so it can
+// be checked against the upstream project's published checksums.
 type ManifestPlatform struct {
-	URL    string `json:"url"`
-	SHA256 string `json:"sha256"`
+	URL         string `json:"url"`
+	SHA256      string `json:"sha256"`
+	Archive     string `json:"archive,omitempty"`
+	ArchivePath string `json:"archivePath,omitempty"`
+}
+
+// PlaceholderSHA256 is the sentinel for "hash not computed yet". Entries
+// carrying it (or an empty hash) are refused at install time.
+const PlaceholderSHA256 = "placeholder"
+
+// UnverifiedEntries lists "engine/platform" keys of downloadable manifest
+// entries without a real SHA-256, sorted. A release must have none: such
+// entries make `engines install` refuse to install the engine.
+func (m *Manifest) UnverifiedEntries() []string {
+	var out []string
+	for name, e := range m.Engines {
+		if !e.DownloadSupported {
+			continue
+		}
+		for plat, p := range e.Platforms {
+			if p.SHA256 == "" || p.SHA256 == PlaceholderSHA256 {
+				out = append(out, name+"/"+plat)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // PlatformKey returns the manifest key for the current OS/arch (e.g. "darwin/arm64").

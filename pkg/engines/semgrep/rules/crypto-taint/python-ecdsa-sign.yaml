@@ -2,18 +2,21 @@ rules:
   - id: python-ecdsa-sign
     patterns:
       - pattern: $KEY.sign(...)
+      # `from M import ...` is not a valid semgrep Python pattern (it fails
+      # with a rule parse error and the whole rule is dropped); a metavariable
+      # matches each imported name instead.
       - pattern-either:
           - pattern-inside: |
               import ecdsa
               ...
           - pattern-inside: |
-              from ecdsa import ...
+              from ecdsa import $NAME
               ...
           - pattern-inside: |
               from cryptography.hazmat.primitives.asymmetric import ec
               ...
           - pattern-inside: |
-              from cryptography.hazmat.primitives.asymmetric.ec import ...
+              from cryptography.hazmat.primitives.asymmetric.ec import $NAME
               ...
     message: "ECDSA signing detected — quantum-vulnerable elliptic curve signature"
     languages: [python]

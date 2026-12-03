@@ -79,8 +79,10 @@ func TestX509Dedup_OrderIndependent(t *testing.T) {
 		sb.WriteString(header)
 		for i, idx := range order {
 			r := rows[idx]
+			// The file id belongs to the certificate (row), not to its
+			// position in the log: it is part of the dedupe key.
 			sb.WriteString(fmt.Sprintf("1704067200.%d\tFuid%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				i, i, r.keyAlg, r.sigAlg, r.keyType, r.keyLen, r.curve, r.sanDNS))
+				i, idx, r.keyAlg, r.sigAlg, r.keyType, r.keyLen, r.curve, r.sanDNS))
 		}
 		return sb.String()
 	}

@@ -42,7 +42,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"c", "cpp", "java", "python", "go", "swift", "php", "objc", "rust", "javascript", "typescript"},
 		BinaryName:  "cipherscope",
 		BuildTool:   "cargo",
-		InstallHint: "oqs-scanner engines install cipherscope",
+		InstallHint: "cargo install --git https://github.com/script3r/cipherscope --tag v0.3.0 --locked",
 	},
 	{
 		Name:        "cryptoscan",
@@ -51,7 +51,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"c", "cpp", "java", "python", "go", "swift", "php", "rust", "javascript", "typescript", "ruby", "csharp", "kotlin", "scala"},
 		BinaryName:  "cryptoscan",
 		BuildTool:   "go",
-		InstallHint: "oqs-scanner engines install cryptoscan",
+		InstallHint: "go install github.com/csnp/cryptoscan/cmd/cryptoscan@v1.5.0\n  # or: download a release from https://github.com/csnp/cryptoscan/releases/tag/v1.5.0 (checksums.txt)",
 	},
 	{
 		Name:        "astgrep",
@@ -60,7 +60,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"c", "cpp", "java", "python", "go", "javascript", "typescript", "rust", "ruby", "csharp", "kotlin", "php"},
 		BinaryName:  "ast-grep",
 		BuildTool:   "cargo",
-		InstallHint: "cargo install ast-grep\n  # or: npm install -g @ast-grep/cli",
+		InstallHint: "cargo install ast-grep --locked\n  # or: npm install -g @ast-grep/cli\n  # or: pip install ast-grep-cli\n  # or: brew install ast-grep",
 	},
 	{
 		Name:        "semgrep",
@@ -69,7 +69,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"java", "python", "go", "javascript", "typescript", "c", "cpp", "ruby", "rust", "php"},
 		BinaryName:  "semgrep",
 		BuildTool:   "pip",
-		InstallHint: "pip install semgrep\n  # or: pipx install semgrep",
+		InstallHint: "pip install semgrep\n  # or: pipx install semgrep\n  # or: brew install semgrep",
 	},
 	{
 		Name:        "cryptodeps",
@@ -78,7 +78,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"go", "java", "python", "javascript", "rust", "ruby", "dotnet", "php"},
 		BinaryName:  "cryptodeps",
 		BuildTool:   "go",
-		InstallHint: "oqs-scanner engines install cryptodeps",
+		InstallHint: "go install github.com/csnp/qramm-cryptodeps/cmd/cryptodeps@v1.3.1\n  # or: download a release from https://github.com/csnp/cryptodeps/releases/tag/v1.3.1 (checksums.txt)",
 	},
 	{
 		Name:        "cdxgen",
@@ -96,7 +96,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"go", "java", "python", "javascript", "ruby", "rust", "dotnet", "php", "cpp", "c"},
 		BinaryName:  "syft",
 		BuildTool:   "go",
-		InstallHint: "curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh",
+		InstallHint: "curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh\n  # or: brew install syft",
 	},
 	{
 		Name:        "cbomkit-theia",
@@ -105,7 +105,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"(artifacts)"},
 		BinaryName:  "cbomkit-theia",
 		BuildTool:   "go",
-		InstallHint: "oqs-scanner engines install cbomkit-theia",
+		InstallHint: "go install github.com/cbomkit/cbomkit-theia@v1.1.2\n  # or: docker build -t cbomkit-theia https://github.com/IBM/cbomkit-theia.git#v1.1.2",
 	},
 	{
 		Name:        "binary-scanner",
@@ -328,4 +328,16 @@ func isExecutable(path string) bool {
 // their version to stderr still show a banner under `engines list`.
 func probeVersionCtx(parent context.Context, binaryPath string) string {
 	return engines.ProbeVersionCombined(parent, binaryPath)
+}
+
+// ManualInstallHint returns the commands a user can run to install the engine
+// without `oqs-scanner engines install`, or "" when none are known. Engines
+// whose only registered hint is the installer itself (the first-party engines
+// distributed solely through the manifest) have no manual route.
+func ManualInstallHint(info EngineInfo) string {
+	hint := strings.TrimSpace(info.InstallHint)
+	if hint == "" || info.BinaryName == "" || strings.HasPrefix(hint, "oqs-scanner engines install") {
+		return ""
+	}
+	return hint
 }

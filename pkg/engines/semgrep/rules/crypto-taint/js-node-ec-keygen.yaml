@@ -10,12 +10,21 @@ rules:
               crypto.generateKeyPair("ec", ...)
           - pattern: |
               crypto.generateKeyPairSync("ec", ...)
-          - pattern: |
-              crypto.createECDH(...)
     message: "Node crypto elliptic-curve key generation detected — quantum-vulnerable asymmetric algorithm"
     languages: [javascript, typescript]
     severity: WARNING
     metadata:
       algorithm: ECDSA
       primitive: asymmetric
+      cwe: "CWE-327"
+  - id: js-node-ecdh
+    patterns:
+      - pattern: |
+          crypto.createECDH(...)
+    message: "Node crypto ECDH key agreement detected — quantum-vulnerable key exchange (harvest-now-decrypt-later)"
+    languages: [javascript, typescript]
+    severity: WARNING
+    metadata:
+      algorithm: ECDH
+      primitive: key-exchange
       cwe: "CWE-327"

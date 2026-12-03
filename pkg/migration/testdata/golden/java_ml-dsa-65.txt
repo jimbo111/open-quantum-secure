@@ -1,0 +1,42 @@
+Language: java
+
+--- Before ---
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+
+KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+kpg.initialize(2048);
+KeyPair kp = kpg.generateKeyPair();
+Signature signer = Signature.getInstance("SHA256withRSA");
+
+--- After ---
+// JDK 24+ (JEP 497): ML-DSA is in the standard library, no provider needed.
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.security.spec.NamedParameterSpec;
+
+KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-DSA");
+kpg.initialize(NamedParameterSpec.ML_DSA_65);
+KeyPair kp = kpg.generateKeyPair();
+
+Signature signer = Signature.getInstance("ML-DSA");
+signer.initSign(kp.getPrivate());
+signer.update(message);
+byte[] signature = signer.sign();
+
+Signature verifier = Signature.getInstance("ML-DSA");
+verifier.initVerify(kp.getPublic());
+verifier.update(message);
+boolean valid = verifier.verify(signature);
+
+// JDK 21 and earlier: add Bouncy Castle 1.79+ (bcprov-jdk18on) and use its "BC" provider:
+//   import org.bouncycastle.jce.provider.BouncyCastleProvider;
+//   import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
+//   Security.addProvider(new BouncyCastleProvider());
+//   KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-DSA", "BC");
+//   kpg.initialize(MLDSAParameterSpec.ml_dsa_65);
+//   Signature signer = Signature.getInstance("ML-DSA", "BC");
+
+--- Explanation ---
+Replace RSA signing with ML-DSA-65 (FIPS 204) via the JDK 24+ built-in ML-DSA provider (Bouncy Castle "BC" provider on older JDKs).

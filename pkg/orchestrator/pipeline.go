@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime/debug"
@@ -11,6 +12,75 @@ import (
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
+
+// errEngineTimeout marks an engine that used up its own time budget
+// (ScanOptions.EngineTimeout) while the scan as a whole was still running.
+var errEngineTimeout = errors.New("engine exceeded its time budget")
+
+// engineRun is the outcome of one engine execution.
+type engineRun struct {
+	results  []findings.UnifiedFinding
+	err      error // nil on success; already carries the engine name
+	timedOut bool  // the engine's own budget expired (not the scan's)
+	duration time.Duration
+}
+
+// metrics converts the run into its EngineMetrics record.
+func (r engineRun) metrics(name string) EngineMetrics {
+	em := EngineMetrics{Name: name, Duration: r.duration, Findings: len(r.results), TimedOut: r.timedOut}
+	if r.err != nil {
+		em.Error = r.err.Error()
+	}
+	return em
+}
+
+// runEngine executes one engine with the two protections every engine gets:
+//
+//   - A panic inside the engine (hostile TLS peer, malformed log line, a bug)
+//     becomes an error instead of crashing the scanner.
+//   - When opts.EngineTimeout is set, the engine runs under its own deadline
+//     derived from ctx. One slow engine then costs only its own results: the
+//     others keep theirs and the scan is reported as partial. Without it the
+//     only deadline is the scan-wide one, and hitting that discards
+//     everything.
+func runEngine(ctx context.Context, eng engines.Engine, opts engines.ScanOptions) (run engineRun) {
+	start := time.Now()
+	engCtx := ctx
+	if opts.EngineTimeout > 0 {
+		var cancel context.CancelFunc
+		engCtx, cancel = context.WithTimeout(ctx, opts.EngineTimeout)
+		defer cancel()
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			run = engineRun{err: fmt.Errorf("%s: panic: %v\n%s", eng.Name(), r, debug.Stack())}
+		}
+		run.duration = time.Since(start)
+	}()
+
+	res, err := eng.Scan(engCtx, opts)
+	run.results = res
+	// The engine's budget ran out while the scan itself is still alive. An
+	// engine may swallow the cancellation and return whatever it had, so the
+	// verdict comes from the context, not from err.
+	if opts.EngineTimeout > 0 && ctx.Err() == nil && errors.Is(engCtx.Err(), context.DeadlineExceeded) {
+		run.timedOut = true
+		run.err = fmt.Errorf("%s: %w (%s)", eng.Name(), errEngineTimeout, opts.EngineTimeout)
+		return run
+	}
+	if err != nil {
+		run.err = fmt.Errorf("%s: %w", eng.Name(), err)
+	}
+	return run
+}
+
+// scanNetworkEngineWithRecover runs a Tier-5 network engine, converting a
+// panic into a returned error (with nil results) instead of crashing the
+// scanner.
+func scanNetworkEngineWithRecover(ctx context.Context, eng engines.Engine, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
+	run := runEngine(ctx, eng, opts)
+	return run.results, run.err
+}
 
 // runFileEnginesParallel runs every file-based engine in its own goroutine
 // and merges results in deterministic engine order. Returns the merged
@@ -23,61 +93,30 @@ import (
 // race on Algorithm.Name and other shared pointers.
 //
 // Context cancellation (timeout / explicit cancel) is reported as an
-// "aborted" error rather than the misleading "all engines failed".
+// "aborted" error rather than the misleading "all engines failed". An engine
+// that only exhausted its own budget (EngineMetrics.TimedOut) is an ordinary
+// per-engine failure.
 func runFileEnginesParallel(ctx context.Context, fileEngines []engines.Engine, opts engines.ScanOptions) ([]findings.UnifiedFinding, []EngineMetrics, error) {
-	type engineResult struct {
-		results []findings.UnifiedFinding
-		err     error
-		metrics EngineMetrics
-	}
-	perEngine := make([]engineResult, len(fileEngines))
+	runs := make([]engineRun, len(fileEngines))
 
 	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var errs []error
-
 	for i, eng := range fileEngines {
 		i, eng := i, eng
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			engStart := time.Now()
-			defer func() {
-				if r := recover(); r != nil {
-					panicErr := fmt.Errorf("%s: panic: %v\n%s", eng.Name(), r, debug.Stack())
-					mu.Lock()
-					errs = append(errs, panicErr)
-					mu.Unlock()
-					perEngine[i].metrics = EngineMetrics{
-						Name:     eng.Name(),
-						Duration: time.Since(engStart),
-						Error:    panicErr.Error(),
-					}
-				}
-			}()
-			res, err := eng.Scan(ctx, opts)
-			dur := time.Since(engStart)
-			em := EngineMetrics{
-				Name:     eng.Name(),
-				Duration: dur,
-				Findings: len(res),
-			}
-			if err != nil {
-				em.Error = err.Error()
-			}
-			perEngine[i] = engineResult{results: res, err: err, metrics: em}
-			if err != nil {
-				mu.Lock()
-				errs = append(errs, fmt.Errorf("%s: %w", eng.Name(), err))
-				mu.Unlock()
-			}
+			runs[i] = runEngine(ctx, eng, opts)
 		}()
 	}
 	wg.Wait()
 
 	engineMetrics := make([]EngineMetrics, len(fileEngines))
-	for i := range perEngine {
-		engineMetrics[i] = perEngine[i].metrics
+	var errs []error
+	for i, eng := range fileEngines {
+		engineMetrics[i] = runs[i].metrics(eng.Name())
+		if runs[i].err != nil {
+			errs = append(errs, runs[i].err)
+		}
 	}
 
 	if ctx.Err() != nil {
@@ -85,105 +124,116 @@ func runFileEnginesParallel(ctx context.Context, fileEngines []engines.Engine, o
 	}
 
 	var allFindings []findings.UnifiedFinding
-	for _, er := range perEngine {
-		for i := range er.results {
-			allFindings = append(allFindings, er.results[i].Clone())
+	for _, r := range runs {
+		for i := range r.results {
+			allFindings = append(allFindings, r.results[i].Clone())
 		}
 	}
 
 	if len(errs) == len(fileEngines) {
 		return nil, engineMetrics, fmt.Errorf("all engines failed: %v", errs)
 	}
-	if len(errs) > 0 {
-		for _, e := range errs {
-			fmt.Fprintf(os.Stderr, "WARNING: engine error (partial results): %s\n", e)
-		}
+	for _, e := range errs {
+		fmt.Fprintf(os.Stderr, "WARNING: engine error (partial results): %s\n", e)
 	}
 	return allFindings, engineMetrics, nil
 }
 
-// runNetworkEnginesTwoPass runs Tier-5 network engines in two passes, with
-// optional ECH-hostname enrichment for ct-lookup between them.
+// runNetworkEnginesTwoPass runs the Tier-5 network engines.
 //
-// Pass 1 runs every network engine except ct-lookup. The findings are
-// appended to the main allFindings slice as they come in.
+// Pass 1 runs the engines concurrently: they talk to different endpoints or
+// read different log files and share nothing, so probing a slow TLS target
+// no longer holds up the SSH probe or the Zeek log parse. Their findings are
+// appended in engine order, so the result does not depend on which finished
+// first.
 //
-// Between passes, when opts.CTLookupFromECH is set, ECH-enabled findings
-// from pass 1 (typically tls-probe) are mined for hostnames and appended
-// to a copy of opts.CTLookupTargets. This is what lets the user say
-// "scan tls-probe; for any ECH-protected target, also resolve the cert
-// chain via CT logs" without naming hosts twice.
+// ct-lookup normally runs in pass 1 too. Only when opts.CTLookupFromECH is
+// set does it wait for a second pass: ECH-enabled findings from pass 1
+// (typically tls-probe) are mined for hostnames and appended to a copy of
+// opts.CTLookupTargets. This is what lets the user say "scan tls-probe; for
+// any ECH-protected target, also resolve the cert chain via CT logs"
+// without naming hosts twice.
 //
-// Pass 2 runs ct-lookup with the (possibly-enriched) opts.
-//
-// Returns the appended findings list, per-engine metrics, and a slice of
+// Returns allFindings with the network findings appended, per-engine
+// metrics (pass-1 engines in engine order, then ct-lookup), and a slice of
 // non-fatal errors. Errors are logged to stderr inside the function as
-// well; callers use the error slice for the "all-network-engines-failed"
-// summary check.
+// well; callers use the error slice for the "nothing was inventoried" check.
 func runNetworkEnginesTwoPass(ctx context.Context, networkEngines []engines.Engine, opts engines.ScanOptions, allFindings []findings.UnifiedFinding) ([]findings.UnifiedFinding, []EngineMetrics, []error) {
 	var engineMetrics []EngineMetrics
 	var networkErrs []error
-	ctlookupOpts := opts
 
-	// Pass 1: every network engine except ct-lookup.
-	for _, eng := range networkEngines {
-		if eng.Name() == "ct-lookup" {
+	collect := func(eng engines.Engine, run engineRun) {
+		if run.err != nil {
+			fmt.Fprintf(os.Stderr, "WARNING: %s\n", run.err)
+			networkErrs = append(networkErrs, run.err)
+		}
+		engineMetrics = append(engineMetrics, run.metrics(eng.Name()))
+		for i := range run.results {
+			allFindings = append(allFindings, run.results[i].Clone())
+		}
+	}
+	isDeferred := func(eng engines.Engine) bool {
+		return opts.CTLookupFromECH && eng.Name() == "ct-lookup"
+	}
+
+	// Pass 1: everything that does not depend on another engine's output.
+	runs := make([]engineRun, len(networkEngines))
+	started := make([]bool, len(networkEngines))
+	var wg sync.WaitGroup
+	for i, eng := range networkEngines {
+		if isDeferred(eng) {
 			continue
 		}
 		if ctx.Err() != nil {
 			break
 		}
-		engStart := time.Now()
-		res, err := scanNetworkEngineWithRecover(ctx, eng, opts)
-		em := EngineMetrics{Name: eng.Name(), Duration: time.Since(engStart), Findings: len(res)}
-		if err != nil {
-			em.Error = err.Error()
-			fmt.Fprintf(os.Stderr, "WARNING: %s: %v\n", eng.Name(), err)
-			networkErrs = append(networkErrs, fmt.Errorf("%s: %w", eng.Name(), err))
-		}
-		engineMetrics = append(engineMetrics, em)
-		for i := range res {
-			allFindings = append(allFindings, res[i].Clone())
+		i, eng := i, eng
+		started[i] = true
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runs[i] = runEngine(ctx, eng, opts)
+		}()
+	}
+	wg.Wait()
+	// ct-lookup's metrics come after the other engines', as they always have.
+	for _, wantCT := range []bool{false, true} {
+		for i, eng := range networkEngines {
+			if started[i] && (eng.Name() == "ct-lookup") == wantCT {
+				collect(eng, runs[i])
+			}
 		}
 	}
 
+	if !opts.CTLookupFromECH {
+		return allFindings, engineMetrics, networkErrs
+	}
+
 	// Enrich ct-lookup targets with ECH-enabled hostnames from pass 1.
-	if opts.CTLookupFromECH {
-		echHosts := echHostnamesFromFindings(allFindings)
-		// Copy to avoid mutating caller's backing array via append.
-		ctlookupOpts.CTLookupTargets = append([]string(nil), opts.CTLookupTargets...)
-		seen := make(map[string]bool, len(ctlookupOpts.CTLookupTargets))
-		for _, h := range ctlookupOpts.CTLookupTargets {
+	ctlookupOpts := opts
+	echHosts := echHostnamesFromFindings(allFindings)
+	// Copy to avoid mutating caller's backing array via append.
+	ctlookupOpts.CTLookupTargets = append([]string(nil), opts.CTLookupTargets...)
+	seen := make(map[string]bool, len(ctlookupOpts.CTLookupTargets))
+	for _, h := range ctlookupOpts.CTLookupTargets {
+		seen[h] = true
+	}
+	for _, h := range echHosts {
+		if !seen[h] {
+			ctlookupOpts.CTLookupTargets = append(ctlookupOpts.CTLookupTargets, h)
 			seen[h] = true
-		}
-		for _, h := range echHosts {
-			if !seen[h] {
-				ctlookupOpts.CTLookupTargets = append(ctlookupOpts.CTLookupTargets, h)
-				seen[h] = true
-			}
 		}
 	}
 
 	// Pass 2: ct-lookup with ECH-enriched targets.
 	for _, eng := range networkEngines {
-		if eng.Name() != "ct-lookup" {
+		if !isDeferred(eng) {
 			continue
 		}
 		if ctx.Err() != nil {
 			break
 		}
-		engStart := time.Now()
-		res, err := scanNetworkEngineWithRecover(ctx, eng, ctlookupOpts)
-		em := EngineMetrics{Name: eng.Name(), Duration: time.Since(engStart), Findings: len(res)}
-		if err != nil {
-			em.Error = err.Error()
-			fmt.Fprintf(os.Stderr, "WARNING: %s: %v\n", eng.Name(), err)
-			networkErrs = append(networkErrs, fmt.Errorf("%s: %w", eng.Name(), err))
-		}
-		engineMetrics = append(engineMetrics, em)
-		for i := range res {
-			allFindings = append(allFindings, res[i].Clone())
-		}
+		collect(eng, runEngine(ctx, eng, ctlookupOpts))
 	}
 
 	return allFindings, engineMetrics, networkErrs

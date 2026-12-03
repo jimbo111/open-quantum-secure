@@ -1,0 +1,34 @@
+Scanning /tmp/myapp with 2 engine(s)...
+  • config-scanner (tier pattern, yaml, json, properties, env, toml, xml, ini, hcl)
+  • keyfile (tier pattern, (artifacts))
+Note: 8 engine(s) unavailable (cipherscope, cryptoscan, astgrep, semgrep, cryptodeps, cdxgen, syft, cbomkit-theia) — run 'oqs-scanner engines doctor'. Missing coverage: source AST analysis, dependency/SBOM inventory
+  ✓ keyfile done in 0s (1 raw finding(s))
+  ✓ config-scanner done in 0s (10 raw finding(s))
+Scan completed in 3ms — 11 findings
+
+OQS Scanner v0.1.0 — /tmp/myapp
+Engines: config-scanner, keyfile
+────────────────────────────────────────────────────────────────────────────────
+Legend: [QV]=Vulnerable [QW]=Weakened [QS]=Safe [QR]=Resistant [DEP]=Deprecated [HNDL:IMM/DEF]=Harvest-Now-Decrypt-Later [PQC]=PQC-negotiated [EFFORT:S/M/C]=Migration effort (Simple/Moderate/Complex)
+
+TYPE         IDENTIFIER                   FILE                           LINE     DETAILS
+────────────────────────────────────────────────────────────────────────────────
+algorithm    RSA-2048                     /tmp/myapp/deploy/server.key   1        asymmetric, 2048-bit → ML-DSA-65 [QV] [HNDL:IMM] [EFFORT:C]
+algorithm    X25519                       /tmp/myapp/deploy/nginx.conf   7        key-exchange → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]
+algorithm    ECDH                         /tmp/myapp/deploy/nginx.conf   7        key-exchange, 256-bit → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]
+algorithm    ECDHE                        /tmp/myapp/deploy/nginx.conf   8        key-exchange → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]
+algorithm    RSA                          /tmp/myapp/deploy/nginx.conf   8        asymmetric → ML-DSA-65 [QV] [HNDL:IMM] [CFG] [EFFORT:C]
+algorithm    TLSv1.2                      /tmp/myapp/deploy/nginx.conf   6        protocol → TLS 1.3 [QV] [HNDL:IMM] [CFG] [EFFORT:C]
+algorithm    AES-128-GCM                  /tmp/myapp/deploy/nginx.conf   8        symmetric, 128-bit, GCM → AES-256 [QW] [CFG] [EFFORT:S]
+algorithm    TLSv1.3                      /tmp/myapp/deploy/nginx.conf   6        protocol [QR] [CFG]
+algorithm    SHA-256                      /tmp/myapp/deploy/nginx.conf   8        hash [QR] [CFG]
+algorithm    AES-256-GCM                  /tmp/myapp/deploy/nginx.conf   8        symmetric, 256-bit, GCM [QR] [CFG]
+algorithm    SHA-384                      /tmp/myapp/deploy/nginx.conf   8        hash [QR] [CFG]
+
+────────────────────────────────────────────────────────────────────────────────
+Total: 11 findings (11 algorithms, 0 dependencies)
+Quantum: 6 vulnerable, 1 weakened, 4 safe/resistant, 0 deprecated
+HNDL Risk: 6 immediate (key exchange, by 2030), 0 deferred (signatures, by 2035)
+Quantum Readiness Score: 65/100 (Grade: C)
+
+Tip: run with --format html for a detailed report, or --compliance cnsa-2.0 to evaluate CNSA 2.0 posture.

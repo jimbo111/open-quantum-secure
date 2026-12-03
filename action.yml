@@ -40,7 +40,7 @@ inputs:
     required: false
     default: 'false'
   compliance:
-    description: 'Compliance standard to enforce: cnsa-2.0 or empty (disabled)'
+    description: 'Compliance framework(s) to enforce, comma-separated: anssi-guide-pqc, asd-ism, bsi-tr-02102, canada-cccs, cnsa-2.0, eu-pqc-roadmap, ncsc-uk, nist-ir-8547, pci-dss-4.0, or all. Empty = disabled.'
     required: false
     default: ''
   ci-mode:
@@ -48,9 +48,9 @@ inputs:
     required: false
     default: 'blocking'
   data-lifetime-years:
-    description: 'Expected data retention in years. Adjusts HNDL urgency. 0=disabled. healthcare=30, finance=7, government=25.'
+    description: 'Expected data retention in years (positive integer). Adjusts HNDL urgency. Empty = not set (scanner default). healthcare=30, finance=7, government=25.'
     required: false
-    default: '0'
+    default: ''
   webhook-url:
     description: 'HTTPS URL to POST scan results to on completion (ServiceNow, Jira, etc.)'
     required: false

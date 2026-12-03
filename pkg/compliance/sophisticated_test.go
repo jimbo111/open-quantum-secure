@@ -172,9 +172,10 @@ func TestPCIDSS40_WithClassifiedFinding_NoViolation(t *testing.T) {
 
 	f := algFinding("RSA", "asymmetric", 2048, findings.QRVulnerable, "immediate")
 	violations := fw.Evaluate([]findings.UnifiedFinding{f})
-	// PCI DSS 4.0 passes when findings exist (inventory evidence present).
-	if len(violations) > 0 {
-		t.Errorf("PCI DSS 4.0 should PASS when classified findings exist (evidence of inventory); got: %+v", violations)
+	// PCI DSS passes when findings exist (inventory evidence present). RSA-2048
+	// only carries a warn-level Req 12.3.3 strategy advisory.
+	if errs := xfErrors(violations); len(errs) > 0 {
+		t.Errorf("PCI DSS should PASS when classified findings exist (evidence of inventory); got: %+v", errs)
 	}
 }
 

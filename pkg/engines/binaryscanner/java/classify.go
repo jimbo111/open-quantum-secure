@@ -48,6 +48,18 @@ func classifyAlgorithmString(s string) *ClassifiedAlgorithm {
 
 	up := strings.ToUpper(s)
 
+	// --- Post-quantum algorithms and hybrid groups ---
+	if ca := classifyPQC(s, up); ca != nil {
+		return ca
+	}
+
+	// --- Padding-qualified RSA, DiffieHellman, ECIES, named curves ---
+	// Checked before the transform rule: "SHA256withRSA/PSS" contains a
+	// slash but is a signature name, not ALG/MODE/PADDING.
+	if ca := classifyClassicalAsymmetric(s, up); ca != nil {
+		return ca
+	}
+
 	// --- TLS / SSL protocol identifiers ---
 	if strings.HasPrefix(up, "TLSV") || strings.HasPrefix(up, "SSLV") ||
 		strings.EqualFold(s, "TLS") || strings.EqualFold(s, "SSL") ||
@@ -81,8 +93,20 @@ func classifyAlgorithmString(s string) *ClassifiedAlgorithm {
 		return &ClassifiedAlgorithm{Name: s, Primitive: "ae"}
 	}
 
+	// --- Stateless hash-based signature parameter-set names ---
+	// "sha2_128s", "shake_256f_robust" (SLH-DSA / SPHINCS+) and
+	// "sha256_n32_w2" (LMS) start with a hash name but identify a signature
+	// parameter set, so they are checked before the hash rules.
+	if name := hashBasedSignatureParam(s); name != "" {
+		return &ClassifiedAlgorithm{Name: name, Primitive: "signature"}
+	}
+
 	// --- JCA transform format: ALG/MODE/PADDING ---
 	if strings.Contains(s, "/") {
+		// "SHA-512/256" and "SHA-512/224" are digest names, not transforms.
+		if prim := hashPrimitive(up); prim != "" {
+			return &ClassifiedAlgorithm{Name: s, Primitive: prim}
+		}
 		return classifyTransform(s)
 	}
 
@@ -102,7 +126,7 @@ func classifyAlgorithmString(s string) *ClassifiedAlgorithm {
 	}
 
 	// --- Symmetric ciphers (no mode suffix) ---
-	if symPrim := symmetricPrimitive(up); symPrim != "" {
+	if symPrim := symmetricPrimitive(s, up); symPrim != "" {
 		return &ClassifiedAlgorithm{Name: s, Primitive: symPrim}
 	}
 
@@ -140,6 +164,8 @@ func classifyTransform(s string) *ClassifiedAlgorithm {
 		}
 	case up == "RSA":
 		primitive = "pke"
+	case up == "ECIES" || strings.HasPrefix(up, "ECIESWITH") || up == "ELGAMAL":
+		primitive = "pke"
 	case up == "EC" || up == "ECDSA":
 		primitive = "signature"
 	case up == "DESEDE" || up == "DES" || up == "3DES":
@@ -160,21 +186,62 @@ func isAEADMode(mode string) bool {
 	return mode == "GCM" || mode == "CCM" || mode == "EAX" || mode == "OCB"
 }
 
+// hashNames is the set of recognised digest algorithm names (uppercased).
+// Matching is exact: a prefix rule such as "SHA2*" also catches class names
+// ("Sha2Engine") and parameter-set names ("sha2_128s") that are not digests.
+var hashNames = map[string]bool{
+	"MD2": true, "MD4": true, "MD5": true,
+	"SHA": true, "SHA1": true, "SHA-1": true,
+	"SHA224": true, "SHA256": true, "SHA384": true, "SHA512": true,
+	"SHA-224": true, "SHA-256": true, "SHA-384": true, "SHA-512": true,
+	"SHA-512/224": true, "SHA-512/256": true, "SHA512/224": true, "SHA512/256": true,
+	"SHA3-224": true, "SHA3-256": true, "SHA3-384": true, "SHA3-512": true,
+	"SHAKE128": true, "SHAKE256": true,
+	"RIPEMD160": true, "WHIRLPOOL": true, "SM3": true,
+}
+
 // hashPrimitive returns "hash" if up is a recognised hash algorithm, else "".
 func hashPrimitive(up string) string {
-	switch {
-	case up == "MD5" || up == "MD2":
+	if hashNames[up] {
 		return "hash"
-	case up == "SHA1" || up == "SHA-1":
-		return "hash"
-	case strings.HasPrefix(up, "SHA-") || strings.HasPrefix(up, "SHA2") ||
-		strings.HasPrefix(up, "SHA3") || up == "SHA224" || up == "SHA256" ||
-		up == "SHA384" || up == "SHA512":
-		return "hash"
-	case strings.HasPrefix(up, "SHA3-"):
-		return "hash"
-	case up == "RIPEMD160" || up == "WHIRLPOOL":
-		return "hash"
+	}
+	return ""
+}
+
+// hashBasedSignatureParam recognises parameter-set names of hash-based
+// signature schemes as used by BouncyCastle and liboqs, and returns the
+// scheme name ("SLH-DSA" or "LMS"), or "" when s is not such a name.
+//
+//	sha2_128s, sha2_256f_robust, shake_192s_simple, sha2-128f  → SLH-DSA
+//	sha256_n32_w2, sha256_n24_h10, shake256_n32_w8             → LMS
+func hashBasedSignatureParam(s string) string {
+	low := strings.ToLower(s)
+	for _, p := range []string{"sha2_", "sha2-", "shake_", "shake-"} {
+		rest, ok := strings.CutPrefix(low, p)
+		if !ok || len(rest) < 4 {
+			continue
+		}
+		switch rest[:3] {
+		case "128", "192", "256":
+			if rest[3] == 's' || rest[3] == 'f' {
+				tail := rest[4:]
+				if tail == "" || tail == "_robust" || tail == "_simple" || tail == "-robust" || tail == "-simple" {
+					return "SLH-DSA"
+				}
+			}
+		}
+	}
+	for _, p := range []string{"sha256_n", "shake256_n"} {
+		rest, ok := strings.CutPrefix(low, p)
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(rest, "24_") || strings.HasPrefix(rest, "32_") {
+			tail := rest[3:]
+			if len(tail) >= 2 && (tail[0] == 'w' || tail[0] == 'h') && tail[1] >= '0' && tail[1] <= '9' {
+				return "LMS"
+			}
+		}
 	}
 	return ""
 }
@@ -198,12 +265,21 @@ func signaturePrimitive(up string) string {
 }
 
 // symmetricPrimitive returns the primitive for known symmetric ciphers.
-func symmetricPrimitive(up string) string {
+// s is the identifier as written and up its uppercased form.
+func symmetricPrimitive(s, up string) string {
 	switch up {
 	case "DES", "DESEDE", "3DES", "TRIPLEDES":
 		return "symmetric"
 	case "BLOWFISH", "RC2", "RC4", "RC5", "CAST5", "CAST6", "CAMELLIA",
-		"IDEA", "TWOFISH", "SERPENT", "SKIPJACK", "SEED", "ARIA", "LEA":
+		"TWOFISH", "SERPENT", "SKIPJACK":
+		return "symmetric"
+	}
+	// Cipher names that are also everyday words are matched case-sensitively
+	// in their canonical JCA spelling: "seed", "idea", "aria" and "lea"
+	// appear as ordinary strings (RNG seeds, map keys) far more often than
+	// as cipher names.
+	switch s {
+	case "SEED", "ARIA", "IDEA", "LEA":
 		return "symmetric"
 	}
 	return ""

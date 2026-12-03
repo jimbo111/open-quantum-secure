@@ -2,8 +2,12 @@ package quantum
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Risk represents the quantum risk level of a cryptographic algorithm.
@@ -11,10 +15,10 @@ type Risk string
 
 const (
 	RiskVulnerable Risk = "quantum-vulnerable" // Broken by Shor's algorithm (RSA, ECDSA, ECDH, etc.)
-	RiskWeakened   Risk = "quantum-weakened"    // Weakened by Grover's (AES-128, SHA-1, etc.)
-	RiskSafe       Risk = "quantum-safe"        // PQC algorithms (ML-KEM, ML-DSA, etc.)
-	RiskResistant  Risk = "quantum-resistant"    // Symmetric with sufficient key size (AES-256, SHA-3-256+)
-	RiskDeprecated Risk = "deprecated"           // Classically broken regardless of quantum (MD5, DES, SHA-1)
+	RiskWeakened   Risk = "quantum-weakened"   // Weakened by Grover's (AES-128, SHA-1, etc.)
+	RiskSafe       Risk = "quantum-safe"       // PQC algorithms (ML-KEM, ML-DSA, etc.)
+	RiskResistant  Risk = "quantum-resistant"  // Symmetric with sufficient key size (AES-256, SHA-3-256+)
+	RiskDeprecated Risk = "deprecated"         // Classically broken regardless of quantum (MD5, DES, SHA-1)
 	RiskUnknown    Risk = "unknown"
 )
 
@@ -48,8 +52,8 @@ type Classification struct {
 // ephemeral exchange itself. Only a PQ-KEM session (ML-KEM, X25519MLKEM768, etc.)
 // is HNDL-resistant. See: Mosca, IEEE S&P 2018; Blanco-Romero et al., arXiv:2603.01091 (2026).
 const (
-	HNDLImmediate = "immediate" // Classical key exchange — recorded data can be decrypted when CRQC arrives (CNSA 2.0 networking + firmware-signing complete: 2030)
-	HNDLDeferred  = "deferred"  // Signatures — only future signatures at risk, not past data (CNSA 2.0 general signing complete: 2033)
+	HNDLImmediate = "immediate" // Classical key exchange — recorded data can be decrypted when CRQC arrives
+	HNDLDeferred  = "deferred"  // Signatures — only future signatures at risk, not past data
 )
 
 // pqcSafeFamilies are NIST post-quantum standard families, K-PQC Round 4 finalists,
@@ -66,9 +70,19 @@ var pqcSafeFamilies = map[string]bool{
 	"ML-KEM":  true, // FIPS 203
 	"ML-DSA":  true, // FIPS 204
 	"SLH-DSA": true, // FIPS 205
-	"HQC":     true, // NIST PQC 5th standard (selected March 2025), draft expected 2026
-	"XMSS":    true,
-	"LMS":     true,
+	"HQC":     true, // NIST's 5th PQC selection (March 2025); FIPS 207 (HQC-KEM) pending
+	// Stateful hash-based signatures (NIST SP 800-208). "XMSS" also covers
+	// XMSS^MT / XMSSMT by prefix; "HSS" covers the "HSS-LMS" / "HSS/LMS"
+	// spellings. They get a dedicated branch in ClassifyAlgorithm because
+	// SP 800-208 restricts where they may be used.
+	"XMSS": true,
+	"LMS":  true,
+	"HSS":  true,
+	// X-Wing: X25519 + ML-KEM-768 hybrid KEM (draft-connolly-cfrg-xwing-kem),
+	// the general-purpose hybrid used by HPKE. Both spellings are listed so
+	// "XWing" is not reduced to an unknown first segment.
+	"X-Wing": true,
+	"XWing":  true,
 	// Falcon: NIST-selected (IR 8413) lattice signature, same "selected but
 	// FIPS not yet final" situation as HQC above — gets the same dedicated
 	// RiskSafe + informational-recommendation branch in ClassifyAlgorithm
@@ -82,13 +96,17 @@ var pqcSafeFamilies = map[string]bool{
 	"HAETAE":  true, // Signature, lattice-based
 	"AIMer":   true, // Signature, AES-based MPC-in-the-head
 	"NTRU+":   true, // KEM, NTRU variant
-	// Hybrid KEMs: classical + ML-KEM (IETF draft-ietf-tls-hybrid-design-16)
+	// Hybrid KEMs: classical + ML-KEM (RFC 10024 for 0x11EB–0x11ED)
 	// TLS codepoint classification is handled in Sprint 1 (S1.3); name-based
 	// classification is added here so source/config findings are correct too.
 	"X25519MLKEM768":     true, // 0x11EC — production dominant (>50% Cloudflare, Oct 2025)
 	"SecP256r1MLKEM768":  true, // 0x11EB
 	"SecP384r1MLKEM1024": true, // 0x11ED
-	"curveSM2MLKEM768":   true, // 0x11EE — SM2 hybrid (Chinese national standard pairing)
+	"curveSM2MLKEM768":   true, // 0x11EE — SM2 hybrid (Chinese national standard pairing; separate I-D)
+	// ML-KEM-512 hybrids (draft-rosomakho-tls-ecdhe-mlkem512). Quantum-safe,
+	// but ML-KEM-512 is below the CNSA 2.0 parameter set.
+	"SecP256r1MLKEM512": true, // 0x11E9
+	"MLKEM512X25519":    true, // 0x11EA
 	// OpenSSH hybrid KEX methods. sntrup761x25519 (Streamlined NTRU Prime +
 	// X25519) has been OpenSSH's default since 9.0; mlkem768x25519 since 9.9.
 	// Listed under their SSH wire names so sshd_config / KEXINIT findings
@@ -119,17 +137,35 @@ var pqcSafeFamilies = map[string]bool{
 	"slhdsa-shake-128s": true, "slhdsa-shake-128f": true,
 	"slhdsa-shake-192s": true, "slhdsa-shake-192f": true,
 	"slhdsa-shake-256s": true, "slhdsa-shake-256f": true,
+	// Pre-hash variants (HashML-DSA / HashSLH-DSA), under both the FIPS
+	// spelling and the OID-derived names of pqc_oids.go
+	// ("hash-mldsa44-sha512", "hash-slhdsa-sha2-128s").
+	"HashML-DSA": true, "HashSLH-DSA": true,
+	"hash-mldsa": true, "hash-slhdsa": true,
+}
+
+// pqcCandidateFamilies are the schemes still in round 3 of NIST's additional
+// digital signature process (advanced 2026-05-14, NIST IR 8610). They are
+// post-quantum designs, so findings classify RiskSafe, but none is a
+// standard: the dedicated branch in ClassifyAlgorithm says so. init() also
+// registers them in pqcSafeFamilies for prefix matching ("MAYO-2", "UOV-Ip").
+//
+// HAWK advanced with them but was withdrawn on 2026-07-29 after a
+// vulnerability was found; it is in deprecatedAlgorithms instead.
+var pqcCandidateFamilies = map[string]bool{
+	"FAEST": true, "MAYO": true, "MQOM": true, "QR-UOV": true,
+	"SDitH": true, "SNOVA": true, "SQIsign": true, "UOV": true,
 }
 
 // kpqcEliminatedCandidates are K-PQC candidates eliminated in earlier rounds.
 // These are quantum-vulnerable despite being post-quantum candidates.
 var kpqcEliminatedCandidates = map[string]bool{
-	"GCKSign": true,
+	"GCKSign":  true,
 	"NCC-Sign": true,
-	"SOLMAE":  true,
-	"TiGER":   true,
-	"PALOMA":  true,
-	"REDOG":   true,
+	"SOLMAE":   true,
+	"TiGER":    true,
+	"PALOMA":   true,
+	"REDOG":    true,
 }
 
 // Pre-sorted keys for deterministic longest-prefix matching in extractBaseName.
@@ -140,7 +176,83 @@ var (
 	deprecatedAlgorithmsSorted      []string
 )
 
+// familyKey is a family-table key with its match forms precomputed, so the
+// prefix scans in extractBaseName compare ready-made strings instead of
+// upper-casing and hyphen-stripping every table entry on every call.
+type familyKey struct {
+	key      string // canonical spelling, returned as the base name
+	upper    string // strings.ToUpper(key)
+	stripped string // upper with hyphens removed
+}
+
+func familyKeys(keys []string) []familyKey {
+	out := make([]familyKey, len(keys))
+	for i, k := range keys {
+		u := strings.ToUpper(k)
+		out[i] = familyKey{key: k, upper: u, stripped: strings.ReplaceAll(u, "-", "")}
+	}
+	return out
+}
+
+// prefixIndex buckets a longest-first key table by the first byte of the
+// form being matched, so a lookup only walks the handful of keys that can
+// match instead of the whole table. Order inside a bucket is preserved, so
+// longest-prefix-first semantics are unchanged.
+type prefixIndex [256][]familyKey
+
+func buildPrefixIndex(keys []familyKey, form func(familyKey) string) *prefixIndex {
+	var idx prefixIndex
+	for _, k := range keys {
+		if f := form(k); f != "" {
+			idx[f[0]] = append(idx[f[0]], k)
+		}
+	}
+	return &idx
+}
+
+func upperForm(k familyKey) string    { return k.upper }
+func strippedForm(k familyKey) string { return k.stripped }
+
+// Match tables derived in init() from the *Sorted slices (same order:
+// longest key first).
+var (
+	pqcSafeKeys        []familyKey
+	pqcSafeByUpper     *prefixIndex // pqcSafeKeys bucketed by upper[0]
+	pqcSafeByStripped  *prefixIndex // pqcSafeKeys bucketed by stripped[0]
+	vulnerableKeys     []familyKey
+	vulnerableByUpper  *prefixIndex
+	kpqcEliminatedKeys []familyKey
+	preStandardKeys    []familyKey // preStandardPQCPrefixes
+	koreanKeys         []familyKey // koreanMultiPartNames
+	// preStandardUpper maps the uppercase form of each preStandardPQC key
+	// to the key, for the case-insensitive exact match.
+	preStandardUpper map[string]string
+)
+
+// koreanMultiPartNames are Korean multi-part names that must be matched as
+// complete base names before any generic prefix or separator handling.
+var koreanMultiPartNames = []string{
+	"SMAUG-T", "NTRU+", "EC-KCDSA", "HAS-160", "NCC-Sign",
+}
+
 func init() {
+	for k := range pqcCandidateFamilies {
+		pqcSafeFamilies[k] = true
+	}
+	defer func() {
+		pqcSafeKeys = familyKeys(pqcSafeFamiliesSorted)
+		pqcSafeByUpper = buildPrefixIndex(pqcSafeKeys, upperForm)
+		pqcSafeByStripped = buildPrefixIndex(pqcSafeKeys, strippedForm)
+		vulnerableKeys = familyKeys(quantumVulnerableFamiliesSorted)
+		vulnerableByUpper = buildPrefixIndex(vulnerableKeys, upperForm)
+		kpqcEliminatedKeys = familyKeys(kpqcEliminatedCandidatesSorted)
+		preStandardKeys = familyKeys(preStandardPQCPrefixes)
+		koreanKeys = familyKeys(koreanMultiPartNames)
+		preStandardUpper = make(map[string]string, len(preStandardPQC))
+		for k := range preStandardPQC {
+			preStandardUpper[strings.ToUpper(k)] = k
+		}
+	}()
 	pqcSafeFamiliesSorted = sortedMapKeys(pqcSafeFamilies)
 	quantumVulnerableFamiliesSorted = sortedMapKeys(quantumVulnerableFamilies)
 	kpqcEliminatedCandidatesSorted = sortedMapKeys(kpqcEliminatedCandidates)
@@ -149,6 +261,13 @@ func init() {
 	// match the same input via EqualFold. This makes extractBaseName deterministic
 	// regardless of map iteration order.
 	deprecatedAlgorithmsSorted = sortedMapKeys(deprecatedAlgorithms)
+	deprecatedUpper = make(map[string]string, len(deprecatedAlgorithms)+len(deprecatedAliases))
+	for k := range deprecatedAlgorithms {
+		deprecatedUpper[strings.ToUpper(k)] = k
+	}
+	for alias, canonical := range deprecatedAliases {
+		deprecatedUpper[alias] = canonical
+	}
 	// preStandardPQCPrefixes is hand-written (small, fixed list) but re-sorted
 	// here defensively so a future edit that appends out of length order can't
 	// silently break longest-prefix-first matching (e.g. "SPHINCS" before
@@ -207,24 +326,17 @@ var quantumVulnerableFamilies = map[string]bool{
 	"GOST R 34.10": true, "GOST3410": true,
 }
 
-// deprecatedAlgorithms are classically broken regardless of quantum computing,
-// plus deprecated IETF draft PQ hybrids that predate FIPS 203 standardisation.
-//
-// X25519Kyber768Draft00 (and its TLS codepoint aliases 0x6399/0x636D) must be
-// here so that name-based classification returns RiskDeprecated rather than
-// RiskVulnerable (which would occur if the "X25519" prefix in
-// quantumVulnerableFamilies matched first). The deprecated check runs before
-// the vulnerable-family prefix match (step 1 < step 3 in ClassifyAlgorithm).
-//
-// If further draft Kyber variants appear (e.g. X25519Kyber512Draft00,
-// X25519Kyber1024Draft00), add them here with the same pattern.
+// deprecatedAlgorithms are classically broken regardless of quantum computing.
+// Pre-standard PQC names (Kyber, Dilithium, the draft Kyber hybrids) live in
+// preStandardPQC below: they are superseded, not broken. Lookups go through
+// deprecatedUpper, so matching is case-insensitive and alias-aware.
 var deprecatedAlgorithms = map[string]bool{
 	"MD5": true, "MD4": true, "MD2": true,
 	"SHA-1": true, "SHA1": true,
 	"DES": true, "3DES": true, "DES-EDE3": true, "Triple-DES": true, "TDEA": true,
 	"RC2": true, "RC4": true, "RC5": true,
 	"Blowfish": true,
-	"HAS-160": true,
+	"HAS-160":  true,
 	// TLS 1.0/1.1 are formally deprecated (RFC 8996) — classically broken
 	// (POODLE/BEAST-class weaknesses) regardless of quantum computing.
 	// configscanner's "protocol" vocabulary emits these exact names (see
@@ -246,30 +358,66 @@ var deprecatedAlgorithms = map[string]bool{
 	// literal name directly.
 	"SSLv3": true,
 	"SSLv2": true,
-	// Deprecated IETF draft hybrid KEMs (pre-FIPS 203). These are NOT quantum-safe:
-	// the Kyber component was the pre-standardisation draft, superseded by ML-KEM.
-	// Callers should migrate to X25519MLKEM768 (codepoint 0x11EC).
-	"X25519Kyber768Draft00":  true,
-	"X25519Kyber512Draft00":  true,
-	"X25519Kyber1024Draft00": true,
-	// Pre-standard NIST Round 3 submission names, superseded by ALREADY-FINAL
-	// FIPS standards. The underlying cryptography is quantum-safe; these are
-	// flagged so a finding reads "superseded, here is the current name"
-	// instead of "unrecognized, quantum-vulnerable" (review finding A2/F1).
-	// Parameterized forms with no '-'/'_' separator before the digit suffix
-	// (Kyber512/768/1024, Dilithium2/3/5 — liboqs naming) do NOT resolve via
-	// this exact-match table; they resolve via the preStandardPQCPrefixes
-	// longest-prefix match in extractBaseName below.
-	//
-	// Falcon is intentionally NOT here: its eventual FIPS 206 standard
-	// (FN-DSA) is still pending, so it doesn't fit "superseded by an
-	// already-final standard" — it gets the HQC-style RiskSafe +
-	// informational-recommendation treatment instead (pqcSafeFamilies above,
-	// dedicated branch in ClassifyAlgorithm). See fix-g2-report.md Concerns.
+	// CAST5 / CAST-128 (RFC 2144): 64-bit block cipher, same Sweet32 birthday
+	// exposure as Blowfish and 3DES.
+	"CAST5": true,
+	// HAWK: lattice signature that reached round 3 of NIST's additional
+	// signature process (2026-05-14) and was withdrawn on 2026-07-29 after a
+	// mathematical vulnerability was found. Broken as a design, not merely
+	// superseded, so it belongs here rather than in preStandardPQC.
+	"HAWK": true,
+}
+
+// deprecatedAliases maps alternative spellings of classically broken
+// algorithms (JCA, OpenSSL and OpenSSH names) to their canonical key in
+// deprecatedAlgorithms. Keys are uppercase; lookups are case-insensitive.
+// Without these, "DESede" (Java), "des-ede3-cbc" / "bf-cbc" (OpenSSL) and
+// "3des-cbc" / "arcfour" (OpenSSH) fell through to RiskUnknown.
+var deprecatedAliases = map[string]string{
+	"DESEDE": "3DES", "TRIPLEDES": "3DES", "DES3": "3DES",
+	"DES-EDE": "3DES", "DES-EDE-CBC": "3DES", "DES-EDE3-CBC": "3DES",
+	"DES-CBC": "DES", "DESX": "DES",
+	"BF": "Blowfish", "BF-CBC": "Blowfish",
+	"CAST128": "CAST5",
+	"ARCFOUR": "RC4", "ARCFOUR128": "RC4", "ARCFOUR256": "RC4", "ARC4": "RC4",
+	"HAWK256": "HAWK", "HAWK512": "HAWK", "HAWK1024": "HAWK",
+}
+
+// deprecatedUpper maps the uppercase form of every deprecatedAlgorithms key
+// and every deprecatedAliases key to the canonical deprecatedAlgorithms key.
+// Built in init(); makes the deprecated lookup case-insensitive in O(1).
+var deprecatedUpper map[string]string
+
+// preStandardPQC are pre-standardisation post-quantum names: the NIST
+// Round 3 submission names (superseded by the final FIPS 203/204/205) and
+// the draft TLS hybrids that paired a classical group with round-3 Kyber
+// (superseded by the ML-KEM hybrids of RFC 10024).
+//
+// These are NOT classically broken and still resist a quantum attacker, so
+// they do not belong with MD5/DES in deprecatedAlgorithms: they classify as
+// RiskDeprecated with SeverityMedium and no HNDL exposure. The finding tells
+// the user "this is the superseded name/codepoint, here is the current one".
+//
+// The draft hybrids must be matched before the vulnerable-family prefix scan
+// so "X25519Kyber768Draft00" is not reduced to its classical "X25519" prefix.
+//
+// Falcon is intentionally NOT here: its eventual FIPS 206 standard (FN-DSA)
+// is still pending, so it doesn't fit "superseded by an already-final
+// standard" — it gets the HQC-style RiskSafe + informational-recommendation
+// treatment instead (pqcSafeFamilies above, dedicated branch in
+// ClassifyAlgorithm).
+var preStandardPQC = map[string]bool{
 	"Kyber":     true,
 	"Dilithium": true,
 	"SPHINCS+":  true,
 	"SPHINCS":   true,
+	// Draft hybrid KEMs (TLS codepoints 0x6399 / 0x639A and relatives).
+	// Callers should migrate to X25519MLKEM768 (codepoint 0x11EC).
+	"X25519Kyber768Draft00":  true,
+	"X25519Kyber512Draft00":  true,
+	"X25519Kyber1024Draft00": true,
+	// 0x639A, obsoleted by SecP256r1MLKEM768 (RFC 10024).
+	"SecP256r1Kyber768Draft00": true,
 }
 
 // preStandardPQCPrefixes enables longest-prefix matching (in extractBaseName)
@@ -277,21 +425,114 @@ var deprecatedAlgorithms = map[string]bool{
 // separator before the digit suffix (liboqs naming: "Kyber512", "Dilithium2").
 // Hyphenated forms ("SPHINCS+-128s") already resolve via extractBaseName's
 // default '-'/'_' split and don't strictly need this list, but are included
-// for robustness. Every entry here MUST also be a key in deprecatedAlgorithms
-// — TestPreStandardPQCPrefixes_AllInDeprecatedAlgorithms guards against
+// for robustness. Every entry here MUST also be a key in preStandardPQC
+// — TestPreStandardPQCPrefixes_AllInPreStandardPQC guards against
 // drift. Sorted by length descending in init(). Falcon is deliberately
-// absent (see deprecatedAlgorithms doc comment above) — its parameterized
+// absent (see preStandardPQC doc comment above) — its parameterized
 // forms ("Falcon-512"/"Falcon-1024"/"Falcon512") resolve via the
 // pqcSafeFamiliesSorted prefix match instead, since "Falcon" lives in
 // pqcSafeFamilies now.
 var preStandardPQCPrefixes = []string{"Kyber", "Dilithium", "SPHINCS+", "SPHINCS"}
 
 // ClassifyAlgorithm assesses the quantum risk of a cryptographic algorithm.
+//
+// Results are memoized: the orchestrator classifies every finding, and a
+// scan repeats a small set of (name, primitive, keySize) triples many times.
+// Classification is a pure function of those three inputs, so a cached
+// answer is always identical to a recomputed one.
 func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
+	if len(name) > classifyMemoMaxNameLen {
+		return classifyAlgorithm(name, primitive, keySize)
+	}
+	key := classifyKey{name: name, primitive: primitive, keySize: keySize}
+	if v, ok := classifyMemo.Load(key); ok {
+		return v.(Classification)
+	}
+	c := classifyAlgorithm(name, primitive, keySize)
+	// Bound the memo: a flood of distinct names (fuzzing, hostile input)
+	// resets it rather than growing it without limit.
+	if classifyMemoCount.Load() >= classifyMemoMax {
+		classifyMemo.Clear()
+		classifyMemoCount.Store(0)
+	}
+	if _, loaded := classifyMemo.LoadOrStore(key, c); !loaded {
+		classifyMemoCount.Add(1)
+	}
+	return c
+}
+
+// classifyKey is the memo key for ClassifyAlgorithm.
+type classifyKey struct {
+	name      string
+	primitive string
+	keySize   int
+}
+
+const (
+	// classifyMemoMax bounds the number of memoized classifications.
+	classifyMemoMax = 4096
+	// classifyMemoMaxNameLen keeps oversized names out of the memo so its
+	// memory stays bounded by entries × a small key.
+	classifyMemoMaxNameLen = 128
+)
+
+var (
+	classifyMemo      sync.Map // classifyKey → Classification
+	classifyMemoCount atomic.Int64
+)
+
+// classifyMemoLen reports the number of memoized classifications.
+func classifyMemoLen() int { return int(classifyMemoCount.Load()) }
+
+// classifyAlgorithm is the uncached classification.
+func classifyAlgorithm(name, primitive string, keySize int) Classification {
 	// Trim surrounding whitespace that AST/grep engines sometimes surface on
 	// tokenised names. Without this, " RSA " fell through to RiskUnknown.
 	name = strings.TrimSpace(name)
 	upperName := strings.ToUpper(name)
+
+	// Wire-format and library spellings that the family tables cannot reach
+	// by prefix are rewritten to their canonical name first: TLS group
+	// codepoints, SSH KEX / host-key names, JCA-style "<digest>with<scheme>"
+	// signature names and the PBKDF2With<prf> wrapper.
+	var brokenSigDigest string
+	if resolved, ok := resolveTLSGroupName(upperName, primitive); ok {
+		name = resolved
+		upperName = strings.ToUpper(name)
+	}
+	if kex, ok := resolveWeakSSHKex(upperName); ok {
+		return classifyWeakSSHKex(kex)
+	}
+	if upperName == strings.ToUpper(TLS12FallbackName) {
+		return classifyTLS12Fallback()
+	}
+	if sig, ok := goX509SignatureNames[upperName]; ok {
+		// Go's x509.SignatureAlgorithm.String() spelling ("SHA256-RSA",
+		// "ECDSA-SHA384"): always a certificate signature, whatever the
+		// engine tagged it as.
+		name = sig.family
+		upperName = strings.ToUpper(name)
+		primitive = "signature"
+		brokenSigDigest = sig.brokenDigest
+	} else if family, bits, ok := resolveSSHName(upperName); ok {
+		name = family
+		upperName = strings.ToUpper(name)
+		if keySize == 0 {
+			keySize = bits
+		}
+	} else if family, broken, ok := resolveCompoundSignature(name, upperName); ok {
+		name = family
+		upperName = strings.ToUpper(name)
+		// "<digest>with<scheme>" / "<scheme>-with-<digest>" is always a
+		// signature, whatever the engine tagged it as (several tag it "hash"
+		// because of the leading digest).
+		primitive = "signature"
+		brokenSigDigest = broken
+	} else if strings.HasPrefix(upperName, pbkdf2WithPrefix) && len(upperName) > len(pbkdf2WithPrefix) {
+		// "PBKDF2WithHmacSHA1" (JCA SecretKeyFactory): classify by the PRF.
+		name = name[len(pbkdf2WithPrefix):]
+		upperName = upperName[len(pbkdf2WithPrefix):]
+	}
 
 	// Bare curve identifiers ("secp256r1", "P-384", "Curve25519") resolve to
 	// their EC family with the curve's bit size backfilled, so tiered target
@@ -303,10 +544,58 @@ func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
 		upperName = strings.ToUpper(name)
 	}
 
-	baseName := extractBaseName(name)
+	baseName := extractBaseNameUpper(name, upperName)
 
-	// 1. Check deprecated first (classically broken)
-	if deprecatedAlgorithms[baseName] || deprecatedAlgorithms[name] {
+	// 0. HMAC over a collision-broken hash. HMAC's security does not rest on
+	// collision resistance, so HMAC-SHA-1 / HMAC-MD5 are not "broken" the way
+	// the bare hashes are; they are legacy constructions on a transition
+	// clock. extractBaseName has already unwrapped the HMAC prefix, so the
+	// base name is the inner hash.
+	if strings.HasPrefix(upperName, "HMAC") && len(upperName) > len("HMAC") {
+		switch baseName {
+		case "SHA-1", "SHA1":
+			return Classification{
+				Risk:            RiskWeakened,
+				Severity:        SeverityMedium,
+				Recommendation:  "HMAC-SHA-1 is not collision-dependent but is disallowed after 2030 (SP 800-131A r3 draft / NIST IR 8547). Migrate to HMAC-SHA-256 or HMAC-SHA-384.",
+				TargetAlgorithm: "HMAC-SHA-256",
+			}
+		case "MD5":
+			return Classification{
+				Risk:            RiskWeakened,
+				Severity:        SeverityMedium,
+				Recommendation:  "HMAC-MD5 is not collision-dependent, but MD5 is not an approved hash and gives at most 128-bit keys/tags. Migrate to HMAC-SHA-256 or HMAC-SHA-384.",
+				TargetAlgorithm: "HMAC-SHA-256",
+			}
+		}
+	}
+
+	// 0a. A bare digest name on a signature finding (Node's
+	// crypto.createSign('SHA256'), OpenSSL's EVP_DigestSign* with a digest):
+	// the digest only picks the hash, the signing key decides the scheme.
+	if normalizePrimitive(primitive) == "signature" {
+		if broken, ok := bareSignatureDigest(upperName, baseName); ok {
+			return classifyDigestSignature(name, broken)
+		}
+	}
+
+	// 1. Pre-standard PQC names and draft hybrids: superseded by a final
+	// standard, but neither classically broken nor HNDL-exposed.
+	if preStandardPQC[baseName] {
+		t := LookupTarget(baseName)
+		return Classification{
+			Risk:            RiskDeprecated,
+			Severity:        SeverityMedium,
+			Recommendation:  preStandardRecommendation(baseName),
+			TargetAlgorithm: t.Algorithm,
+			TargetStandard:  t.Standard,
+		}
+	}
+
+	// 1. Check deprecated (classically broken). baseName is already the
+	// canonical deprecatedAlgorithms key (extractBaseName resolves case and
+	// aliases through deprecatedUpper).
+	if deprecatedAlgorithms[baseName] {
 		t := LookupTargetForKeySize(baseName, keySize)
 		return Classification{
 			Risk:            RiskDeprecated,
@@ -349,7 +638,7 @@ func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
 		return Classification{
 			Risk:           RiskSafe,
 			Severity:       SeverityInfo,
-			Recommendation: "HQC is a NIST-selected PQC KEM (code-based). Provides non-lattice backup to ML-KEM. Standard expected 2027.",
+			Recommendation: "HQC is a NIST-selected PQC KEM (code-based), the non-lattice backup to ML-KEM. FIPS 207 (HQC-KEM) pending, final expected 2027 — not yet FIPS-approved.",
 		}
 	}
 	// Falcon: same "NIST-selected, FIPS not yet final" situation as HQC above
@@ -362,7 +651,31 @@ func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
 		return Classification{
 			Risk:           RiskSafe,
 			Severity:       SeverityInfo,
-			Recommendation: "Falcon is a NIST-selected PQC signature scheme (lattice-based). FN-DSA (FIPS 206) standard pending — plan migration to FN-DSA-512/1024 once final.",
+			Recommendation: "Falcon is a NIST-selected PQC signature scheme (lattice-based). FIPS 206 (FN-DSA) pending — not yet FIPS-approved; plan migration to FN-DSA-512/1024 once final.",
+		}
+	}
+	if baseName == "FN-DSA" {
+		return Classification{
+			Risk:           RiskSafe,
+			Severity:       SeverityInfo,
+			Recommendation: "FN-DSA is the standardized name for Falcon. FIPS 206 (FN-DSA) pending — not yet FIPS-approved; the final standard may differ from current implementations.",
+		}
+	}
+	if pqcCandidateFamilies[baseName] {
+		return Classification{
+			Risk:           RiskSafe,
+			Severity:       SeverityInfo,
+			Recommendation: baseName + " is a NIST round-3 candidate in the additional digital signature process, not standardized/FIPS-approved. Parameters may still change; use ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) where an approved algorithm is required.",
+		}
+	}
+	// Stateful hash-based signatures: quantum-safe, but only when the signer
+	// can guarantee a one-time key is never used twice.
+	switch baseName {
+	case "LMS", "HSS", "XMSS":
+		return Classification{
+			Risk:           RiskSafe,
+			Severity:       SeverityInfo,
+			Recommendation: "Stateful hash-based signature (NIST SP 800-208). Quantum-safe, but approved for firmware and code signing only: the signer must never reuse one-time key state (no key backup/cloning, no VM snapshots). Use ML-DSA or SLH-DSA for general-purpose signing.",
 		}
 	}
 	if pqcSafeFamilies[baseName] {
@@ -386,7 +699,17 @@ func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
 
 	// 3. Check quantum-vulnerable asymmetric algorithms (Shor's)
 	if quantumVulnerableFamilies[baseName] {
-		return classifyVulnerable(baseName, primitive, keySize)
+		c := classifyVulnerable(baseName, primitive, keySize)
+		if brokenSigDigest != "" {
+			// A signature over a collision-broken digest is forgeable today,
+			// before any quantum computer: classically broken, like the bare
+			// digest. The target stays the signature scheme's ML-DSA level —
+			// re-signing with SHA-256 fixes only the classical half.
+			c.Risk = RiskDeprecated
+			c.Severity = SeverityCritical
+			c.Recommendation = "The " + brokenSigDigest + " digest in this signature is classically broken (collisions): signatures over it can be forged today. Reissue with SHA-256 or stronger now. " + c.Recommendation
+		}
+		return c
 	}
 
 	// 4. Check by primitive type
@@ -447,6 +770,39 @@ func ClassifyAlgorithm(name, primitive string, keySize int) Classification {
 	}
 }
 
+// TLS12FallbackName is the algorithm name tls-probe puts on its
+// "<host:port>#tls12-fallback" finding: a server that negotiates a
+// post-quantum group in TLS 1.3 but still completes a classical TLS 1.2
+// handshake.
+const TLS12FallbackName = "TLS_1.2_Fallback"
+
+// TLS12FallbackTarget is the migration target of the TLS 1.2 fallback
+// finding: the hybrid group every client negotiates once TLS 1.2 is off.
+// Standard names the PQ component's FIPS, like the draft-hybrid entries in
+// migrationTargets.
+var TLS12FallbackTarget = MigrationTarget{Algorithm: "X25519MLKEM768", Standard: "FIPS 203"}
+
+// TLS12FallbackRemediation is the remediation sentence shared by the
+// classifier and tls-probe's suite-specific recommendation.
+const TLS12FallbackRemediation = "Disable TLS 1.2 on this endpoint (or, until legacy clients are gone, at least remove its static-RSA suites) so every client negotiates TLS 1.3 with a hybrid ML-KEM group (X25519MLKEM768)."
+
+// classifyTLS12Fallback classifies the TLS 1.2 fallback finding. It is not
+// an algorithm, so no family table can reach it; without this branch it was
+// an "unrecognized key exchange" with no migration target. The exposure is
+// limited to TLS-1.2-only clients (RFC 8446 downgrade protection covers the
+// rest), hence medium — the same rating as the TLSv1.2 protocol finding.
+func classifyTLS12Fallback() Classification {
+	return Classification{
+		Risk:     RiskVulnerable,
+		Severity: SeverityMedium,
+		HNDLRisk: HNDLImmediate,
+		Recommendation: "HNDL risk: IMMEDIATE — the server negotiates a post-quantum group in TLS 1.3 but still accepts TLS 1.2, which has no post-quantum key exchange: sessions of TLS-1.2-only clients can be recorded now and decrypted later. " +
+			TLS12FallbackRemediation,
+		TargetAlgorithm: TLS12FallbackTarget.Algorithm,
+		TargetStandard:  TLS12FallbackTarget.Standard,
+	}
+}
+
 // classifyVulnerable returns classification for known quantum-vulnerable algorithms.
 // kexOnlyFamilies / signatureOnlyFamilies let classifyVulnerable route
 // findings whose primitive tag is ambiguous ("asymmetric", empty, engine
@@ -466,21 +822,71 @@ var signatureOnlyFamilies = map[string]bool{
 	"GOST R 34.10": true, "GOST3410": true,
 }
 
+// EffectivePrimitive returns the primitive a finding should carry once the
+// algorithm family is taken into account. It only corrects a tag that
+// contradicts a single-purpose family — a signature-only algorithm tagged as
+// encryption / key establishment becomes "signature", a
+// key-establishment-only algorithm tagged "signature" becomes "key-agree" —
+// which is the same correction classifyVulnerable applies internally. Every
+// other combination, including the ambiguous "asymmetric" and empty tags and
+// every dual-use family (RSA, ECC, SM2), is returned unchanged.
+func EffectivePrimitive(name, primitive string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return primitive
+	}
+	switch normalizePrimitive(primitive) {
+	case "signature":
+		if kexOnlyFamilies[extractBaseName(name)] {
+			return "key-agree"
+		}
+	case "key-agree", "kem", "pke":
+		if signatureOnlyFamilies[extractBaseName(name)] {
+			return "signature"
+		}
+	}
+	return primitive
+}
+
 func classifyVulnerable(baseName, primitive string, keySize int) Classification {
 	p := normalizePrimitive(primitive)
-	// The "asymmetric" tag (configscanner/astgrep/gobinary) positively marks
-	// public-key crypto without saying signature vs key establishment, so it
-	// previously took the default branch even for algorithms whose usage is
-	// unambiguous from the name — ECDH findings lost their Critical severity
-	// and RSA-encryption configs got a signature migration target. Route by
-	// name category. Empty/other primitives keep the default branch and its
-	// richer per-name recommendation text.
-	if p == "asymmetric" {
+	// When the primitive does not say signature vs key establishment — the
+	// "asymmetric" tag (configscanner/astgrep/gobinary), an empty tag, or
+	// engine noise — route by what the algorithm can actually do. Otherwise
+	// ECDH/X25519 findings lose their Critical severity, and signature-only
+	// algorithms (Ed25519, ECDSA, DSA) are reported as HNDL-immediate even
+	// though recorded signatures give a future attacker nothing to decrypt.
+	// Dual-use names (RSA, ECC, SM2) keep the conservative default branch.
+	perName := false
+	switch p {
+	case "signature":
+		// A key-establishment-only algorithm cannot sign: the tag is engine
+		// noise, and following it would rate an HNDL-immediate finding as
+		// deferred.
+		if kexOnlyFamilies[baseName] {
+			p = "key-agree"
+		}
+	case "key-agree", "kem", "pke":
+		// A signature-only algorithm cannot encrypt or agree a key. Following
+		// a mistaken pke/kem tag here sent ECDSA to ML-KEM-768 and reported
+		// it HNDL-immediate. Dual-use names (RSA, ECC, SM2) are in neither
+		// table and stay primitive-driven.
+		if signatureOnlyFamilies[baseName] {
+			p = "signature"
+		}
+	default:
+		routed := ""
 		switch {
 		case kexOnlyFamilies[baseName]:
-			p = "key-agree"
+			routed = "key-agree"
 		case signatureOnlyFamilies[baseName]:
-			p = "signature"
+			routed = "signature"
+		}
+		if routed != "" {
+			// The "asymmetric" tag keeps the generic branch text; untagged
+			// findings keep the richer per-name recommendation they had.
+			perName = p != "asymmetric"
+			p = routed
 		}
 	}
 	t := LookupTargetForKeySize(baseName, keySize)
@@ -491,29 +897,42 @@ func classifyVulnerable(baseName, primitive string, keySize int) Classification 
 	}
 	switch p {
 	case "key-agree", "kem", "pke":
+		rec := "HNDL risk: IMMEDIATE — encrypted data can be harvested now and decrypted when quantum computers arrive. Migrate to ML-KEM (FIPS 203). Transition: use a classical+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
+		if perName {
+			if r, ok := perNameVulnerableRecommendation(baseName); ok {
+				rec = r
+			}
+		}
 		return Classification{
 			Risk:            RiskVulnerable,
 			Severity:        SeverityCritical,
 			HNDLRisk:        HNDLImmediate,
-			Recommendation:  "HNDL risk: IMMEDIATE — encrypted data can be harvested now and decrypted when quantum computers arrive. Migrate to ML-KEM (FIPS 203). Transition: use a classical+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). CNSA 2.0 deadline: 2030.",
+			Recommendation:  rec,
 			TargetAlgorithm: t.Algorithm,
 			TargetStandard:  t.Standard,
 		}
 	case "signature":
+		rec := "HNDL risk: DEFERRED — only future signatures are at risk (past signatures remain valid). Migrate to ML-DSA (FIPS 204) or SLH-DSA (FIPS 205). Transition: use a composite classical+ML-DSA-65 signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility. NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
+		if perName {
+			if r, ok := perNameVulnerableRecommendation(baseName); ok {
+				rec = r
+			}
+		}
 		return Classification{
 			Risk:            RiskVulnerable,
 			Severity:        SeverityHigh,
 			HNDLRisk:        HNDLDeferred,
-			Recommendation:  "HNDL risk: DEFERRED — only future signatures are at risk (past signatures remain valid). Migrate to ML-DSA (FIPS 204) or SLH-DSA (FIPS 205). Transition: use a composite classical+ML-DSA-65 signature (IETF draft) for backward compatibility. CNSA 2.0 general signing complete by 2033.",
+			Recommendation:  rec,
 			TargetAlgorithm: t.Algorithm,
 			TargetStandard:  t.Standard,
 		}
 	default:
-		// Unknown primitive for vulnerable algorithm — assume immediate (conservative).
-		// When the engine positively tagged the finding as asymmetric crypto
-		// (just without saying signature vs key establishment — RSA, ECC,
-		// SM2), the worst case is key establishment: treat it Critical like
-		// the key-agree branch instead of demoting to High.
+		// Dual-use algorithm with no usable primitive — assume immediate
+		// (conservative). When the engine positively tagged the finding as
+		// asymmetric crypto (just without saying signature vs key
+		// establishment — RSA, ECC, SM2), the worst case is key
+		// establishment: treat it Critical like the key-agree branch instead
+		// of demoting to High.
 		sev := SeverityHigh
 		if p == "asymmetric" {
 			sev = SeverityCritical
@@ -529,11 +948,27 @@ func classifyVulnerable(baseName, primitive string, keySize int) Classification 
 	}
 }
 
+// quantumResistantHash lists hash / KDF families (uppercase) that classify
+// as quantum-resistant when no sub-256-bit output size is evident.
+var quantumResistantHash = map[string]bool{
+	"SHA-3": true, "SHA3": true, "BLAKE2": true, "BLAKE2B": true,
+	"BLAKE2S": true, "BLAKE3": true, "ARGON2": true, "SCRYPT": true,
+	"HKDF": true, "PBKDF2": true,
+	"SHA-2": true, "SHA-256": true, "SHA-384": true, "SHA-512": true,
+	"SHA256": true, "SHA384": true, "SHA512": true,
+	"LSH": true, // Korean standard
+	"SM3": true, // Chinese national standard (GB/T 32905-2016), 256-bit output
+	// Russian Streebog (GOST R 34.11-2012), 256/512-bit output —
+	// Grover-class like SHA-2, NOT the Shor-breakable R 34.10 signature.
+	"GOST R 34.11": true, "GOST3411": true, "STREEBOG": true,
+}
+
 // classifySymmetric classifies symmetric/hash algorithms based on key/output size.
 func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Classification {
 	// SEED special handling: 128-bit only cipher (KCMVP approved)
 	// SEED-ECB without MAC is deprecated (insecure mode)
-	if strings.ToUpper(baseName) == "SEED" {
+	upperBase := strings.ToUpper(baseName)
+	if upperBase == "SEED" {
 		if strings.Contains(upperName, "ECB") {
 			return Classification{
 				Risk:           RiskDeprecated,
@@ -550,7 +985,6 @@ func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Cla
 	}
 
 	// LSH variant classification: LSH-256-* variants → quantum-weakened, LSH-512-* → quantum-resistant
-	upperBase := strings.ToUpper(baseName)
 	if strings.HasPrefix(upperBase, "LSH") {
 		size := hashOutputSize(baseName, upperName, keySize)
 		if size >= 512 {
@@ -575,22 +1009,18 @@ func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Cla
 		}
 	}
 
-	quantumResistantHash := map[string]bool{
-		"SHA-3": true, "SHA3": true, "BLAKE2": true, "BLAKE2B": true,
-		"BLAKE2S": true, "BLAKE3": true, "ARGON2": true, "SCRYPT": true,
-		"HKDF": true, "PBKDF2": true,
-		"SHA-2": true, "SHA-256": true, "SHA-384": true, "SHA-512": true,
-		"SHA256": true, "SHA384": true, "SHA512": true,
-		"LSH": true, // Korean standard
-		"SM3": true, // Chinese national standard (GB/T 32905-2016), 256-bit output
-		// Russian Streebog (GOST R 34.11-2012), 256/512-bit output —
-		// Grover-class like SHA-2, NOT the Shor-breakable R 34.10 signature.
-		"GOST R 34.11": true, "GOST3411": true, "STREEBOG": true,
-	}
-
 	if isHash {
 		// Hash functions: output size matters (Grover halves effective security)
 		effectiveSize := hashOutputSize(baseName, upperName, keySize)
+		if effectiveSize == 224 {
+			// SHA-224, SHA-512/224, SHA3-224.
+			return Classification{
+				Risk:            RiskWeakened,
+				Severity:        SeverityLow,
+				Recommendation:  "224-bit hash (112-bit collision strength). SP 800-131A r3 draft would disallow for applying protection after 2030; use SHA-256/384.",
+				TargetAlgorithm: "SHA-256",
+			}
+		}
 		if effectiveSize > 0 && effectiveSize < 256 {
 			return Classification{
 				Risk:            RiskWeakened,
@@ -599,7 +1029,7 @@ func classifySymmetric(baseName, upperName string, keySize int, isHash bool) Cla
 				TargetAlgorithm: "SHA-256",
 			}
 		}
-		if quantumResistantHash[strings.ToUpper(baseName)] {
+		if quantumResistantHash[upperBase] {
 			return Classification{
 				Risk:     RiskResistant,
 				Severity: SeverityInfo,
@@ -711,12 +1141,15 @@ var curveCatalog = map[string]curveInfo{
 	"SECP256R1": {256, "ECDH", false}, "PRIME256V1": {256, "ECDH", false},
 	"NISTP256": {256, "ECDH", false}, "P-256": {256, "ECDH", false},
 	"SECP384R1": {384, "ECDH", false}, "NISTP384": {384, "ECDH", false},
-	"P-384": {384, "ECDH", false},
+	"P-384":     {384, "ECDH", false},
 	"SECP521R1": {521, "ECDH", false}, "NISTP521": {521, "ECDH", false},
-	"P-521": {521, "ECDH", false},
+	"P-521":           {521, "ECDH", false},
 	"SECP256K1":       {256, "ECDH", false},
 	"BRAINPOOLP256R1": {256, "ECDH", false}, "BRAINPOOLP320R1": {320, "ECDH", false},
 	"BRAINPOOLP384R1": {384, "ECDH", false}, "BRAINPOOLP512R1": {512, "ECDH", false},
+	// TLS 1.3 brainpool group names (RFC 8734, codepoints 0x001F–0x0021).
+	"BRAINPOOLP256R1TLS13": {256, "ECDH", false}, "BRAINPOOLP384R1TLS13": {384, "ECDH", false},
+	"BRAINPOOLP512R1TLS13": {512, "ECDH", false},
 	// Montgomery curves are key-exchange only; libsodium's symbol table
 	// emits the literal "Curve25519".
 	"CURVE25519": {256, "X25519", true}, "CURVE448": {448, "X448", true},
@@ -769,16 +1202,17 @@ var protocolVersionNames = map[string]string{
 // Korean multi-part names: "SMAUG-T-128" → "SMAUG-T", "HAETAE-2" → "HAETAE",
 // "AIMer-128f" → "AIMer", "NTRU+-576" → "NTRU+", "EC-KCDSA" → "EC-KCDSA", "HAS-160" → "HAS-160"
 func extractBaseName(name string) string {
-	upper := strings.ToUpper(name)
+	return extractBaseNameUpper(name, strings.ToUpper(name))
+}
 
+// extractBaseNameUpper is extractBaseName for callers that already hold
+// strings.ToUpper(name).
+func extractBaseNameUpper(name, upper string) string {
 	// Korean multi-part names that must be matched as complete base names
-	koreanMultiPartNames := []string{
-		"SMAUG-T", "NTRU+", "EC-KCDSA", "HAS-160", "NCC-Sign",
-	}
-	for _, kn := range koreanMultiPartNames {
-		if strings.HasPrefix(upper, strings.ToUpper(kn)) {
+	for i := range koreanKeys {
+		if strings.HasPrefix(upper, koreanKeys[i].upper) {
 			// Preserve original casing from the list
-			return kn
+			return koreanKeys[i].key
 		}
 	}
 
@@ -795,9 +1229,11 @@ func extractBaseName(name string) string {
 	}
 
 	// Handle known multi-part names first (sorted by length desc for longest match)
-	for _, prefix := range pqcSafeFamiliesSorted {
-		if strings.HasPrefix(upper, strings.ToUpper(prefix)) {
-			return prefix
+	if upper != "" {
+		for _, k := range pqcSafeByUpper[upper[0]] {
+			if strings.HasPrefix(upper, k.upper) {
+				return k.key
+			}
 		}
 	}
 
@@ -815,36 +1251,70 @@ func extractBaseName(name string) string {
 	// so that bare classical names like "X25519" are never re-matched against their
 	// hybrid superset, and must run BEFORE the quantumVulnerableFamilies check.
 	strippedHyphens := strings.ReplaceAll(upper, "-", "")
-	if strippedHyphens != upper {
-		for _, prefix := range pqcSafeFamiliesSorted {
-			strippedKey := strings.ReplaceAll(strings.ToUpper(prefix), "-", "")
-			if strings.HasPrefix(strippedHyphens, strippedKey) {
-				return prefix
+	if strippedHyphens != upper && strippedHyphens != "" {
+		for _, k := range pqcSafeByStripped[strippedHyphens[0]] {
+			if strings.HasPrefix(strippedHyphens, k.stripped) {
+				return k.key
 			}
 		}
 	}
 
-	for _, alg := range deprecatedAlgorithmsSorted {
-		if strings.EqualFold(name, alg) {
-			return alg
+	// Classically broken algorithms, by exact name or alias, any case.
+	if canonical, ok := deprecatedUpper[upper]; ok {
+		return canonical
+	}
+	// Pre-standard PQC names. Exact draft-hybrid names first, then the
+	// "X25519Kyber..." family in any spelling (hyphens ignored, so the SSH
+	// "x25519-kyber-768-sha256@ietf.org" form resolves too), then the
+	// parameterized round-3 names (Kyber512, Dilithium3, ...) that carry a
+	// digit suffix with no separator, and finally any other name that embeds
+	// a round-3 family ("CRYSTALS-Kyber", "ecdh-nistp256-kyber-512r3-...").
+	// All of this runs before the vulnerable-family prefix scan so a Kyber
+	// hybrid is never reduced to its classical component.
+	if alg, ok := preStandardUpper[upper]; ok {
+		return alg
+	}
+	if strings.Contains(upper, "KYBER") {
+		// Underscores are ignored too: oqs-provider spells the groups
+		// "x25519_kyber768" / "p256_kyber768".
+		compact := strings.ReplaceAll(strippedHyphens, "_", "")
+		if strings.HasPrefix(compact, "X25519KYBER") {
+			switch {
+			case strings.Contains(compact, "KYBER512"):
+				return "X25519Kyber512Draft00"
+			case strings.Contains(compact, "KYBER1024"):
+				return "X25519Kyber1024Draft00"
+			}
+			return "X25519Kyber768Draft00"
+		}
+		if strings.HasPrefix(compact, "SECP256R1KYBER") || strings.HasPrefix(compact, "P256KYBER") {
+			return "SecP256r1Kyber768Draft00"
+		}
+		return "Kyber"
+	}
+	for i := range preStandardKeys {
+		if strings.HasPrefix(upper, preStandardKeys[i].upper) {
+			return preStandardKeys[i].key
 		}
 	}
-	// Pre-standard PQC parameterized forms (Kyber512, Dilithium3, ...) that the
-	// EqualFold check above can't reach because they carry a digit suffix with
-	// no separator. See preStandardPQCPrefixes doc comment.
-	for _, prefix := range preStandardPQCPrefixes {
-		if strings.HasPrefix(upper, strings.ToUpper(prefix)) {
-			return prefix
+	if strings.Contains(upper, "DILITHIUM") {
+		return "Dilithium"
+	}
+	if strings.Contains(upper, "SPHINCS") {
+		return "SPHINCS+"
+	}
+	if upper != "" {
+		for _, k := range vulnerableByUpper[upper[0]] {
+			if strings.HasPrefix(upper, k.upper) {
+				return k.key
+			}
 		}
 	}
-	for _, family := range quantumVulnerableFamiliesSorted {
-		if strings.HasPrefix(upper, strings.ToUpper(family)) {
-			return family
-		}
-	}
-	for _, candidate := range kpqcEliminatedCandidatesSorted {
-		if strings.EqualFold(name, candidate) || strings.HasPrefix(upper, strings.ToUpper(candidate)+"-") {
-			return candidate
+	for i := range kpqcEliminatedKeys {
+		// Exact name, or the name followed by a "-<parameter>" suffix.
+		ku := kpqcEliminatedKeys[i].upper
+		if strings.HasPrefix(upper, ku) && (len(upper) == len(ku) || upper[len(ku)] == '-') {
+			return kpqcEliminatedKeys[i].key
 		}
 	}
 
@@ -858,25 +1328,48 @@ func extractBaseName(name string) string {
 	const hmacHyphenPrefix = "HMAC-"
 	switch {
 	case strings.HasPrefix(upper, hmacHyphenPrefix) && len(name) > len(hmacHyphenPrefix):
-		return extractBaseName(name[len(hmacHyphenPrefix):])
+		return extractBaseNameUpper(name[len(hmacHyphenPrefix):], upper[len(hmacHyphenPrefix):])
 	case strings.HasPrefix(upper, "HMAC") && len(name) > len("HMAC"):
-		return extractBaseName(name[len("HMAC"):])
+		return extractBaseNameUpper(name[len("HMAC"):], upper[len("HMAC"):])
 	}
 
-	// Default: take first segment before '-' or '_'
-	parts := strings.FieldsFunc(name, func(r rune) bool {
-		return r == '-' || r == '_'
-	})
-	if len(parts) > 0 {
-		return parts[0]
+	// Default: take first segment before '-', '_' or '/' (the latter for JCA
+	// transformation strings such as "DESede/CBC/PKCS5Padding").
+	first := name
+	if i := strings.IndexAny(name, "-_/"); i >= 0 {
+		first = strings.TrimLeft(name, "-_/")
+		if j := strings.IndexAny(first, "-_/"); j >= 0 {
+			first = first[:j]
+		}
 	}
-	return name
+	if first == "" {
+		return name
+	}
+	// A deprecated family followed by a mode or padding suffix ("des-cbc",
+	// "3des-cbc", "blowfish-cbc", "DESede/CBC/PKCS5Padding").
+	if canonical, ok := deprecatedUpper[strings.ToUpper(first)]; ok {
+		return canonical
+	}
+	return first
 }
 
 // hashOutputSize infers the hash output size in bits.
 func hashOutputSize(baseName, upperName string, keySize int) int {
 	if keySize > 0 {
 		return keySize
+	}
+	// Truncated SHA-512 variants (FIPS 180-4 SHA-512/224 and SHA-512/256) take
+	// the truncated output size, not 512.
+	if i := strings.Index(upperName, "512"); i >= 0 {
+		rest := upperName[i+3:]
+		if len(rest) >= 4 && (rest[0] == '/' || rest[0] == '-' || rest[0] == '_') {
+			switch rest[1:4] {
+			case "224":
+				return 224
+			case "256":
+				return 256
+			}
+		}
 	}
 	// Infer from name
 	switch {
@@ -902,8 +1395,32 @@ func hashOutputSize(baseName, upperName string, keySize int) int {
 	return 0
 }
 
-// symmetricKeySize infers symmetric cipher key size from the algorithm name.
+// symKeySizeFamilies are the cipher families whose key size is written next
+// to the family name; symKeySizeModes are the mode tokens that may sit
+// between the family and the size ("AES-GCM-256", "AES_CBC_128").
+var (
+	symKeySizeFamilies = []string{"AES", "CAMELLIA", "ARIA", "SEED", "LEA", "ASCON", "TWOFISH", "SERPENT"}
+	symKeySizeModes    = []string{"GCM", "CBC", "CTR", "CCM", "ECB", "CFB", "OFB", "XTS", "KW", "WRAP", "SIV", "EAX", "OCB"}
+)
+
+// symmetricKeySize infers symmetric cipher key size from the (uppercase)
+// algorithm name.
 // "AES-256-GCM" → 256, "AES-128" → 128, "CHACHA20" → 256, "AES" → 0 (unknown).
+//
+// The size is read from the token attached to the cipher family, never from
+// an arbitrary "256" elsewhere in the name: "A128CBC-HS256",
+// "TLS_AES_128_GCM_SHA256" and "AES-128-CBC-HMAC-SHA256" are all 128-bit
+// ciphers whose MAC/PRF hash happens to be SHA-256. Scanning the whole name
+// for "256" first reported them as quantum-resistant.
+//
+// The scan is the hand-written equivalent of the pattern
+//
+//	(?:AES|CAMELLIA|ARIA|SEED|LEA|ASCON|TWOFISH|SERPENT)
+//	  (?:[-_/ ]?(?:GCM|CBC|...))*[-_/ ]?(128|192|256)
+//	| (?:^|[^A-Z0-9])A(128|192|256)
+//
+// with the leftmost match winning; it runs on every symmetric finding, and
+// the regexp engine cost more than the rest of the classification together.
 func symmetricKeySize(upperName string) int {
 	// ChaCha20 always uses 256-bit keys.
 	if strings.Contains(upperName, "CHACHA20") {
@@ -914,14 +1431,80 @@ func symmetricKeySize(upperName string) int {
 	if strings.Contains(upperName, "SM4") {
 		return 128
 	}
-	// Check for common key size markers in the name.
-	switch {
-	case strings.Contains(upperName, "256"):
-		return 256
-	case strings.Contains(upperName, "192"):
-		return 192
-	case strings.Contains(upperName, "128"):
+	for i := 0; i < len(upperName); i++ {
+		rest := upperName[i:]
+		for _, family := range symKeySizeFamilies {
+			if strings.HasPrefix(rest, family) {
+				if n := keySizeAfterFamily(rest[len(family):]); n != 0 {
+					return n
+				}
+				break
+			}
+		}
+		// JWA token ("A128GCM", "ECDH-ES+A256KW"): an 'A' that starts a
+		// token, directly followed by the size.
+		if rest[0] == 'A' && (i == 0 || !isUpperAlnum(upperName[i-1])) {
+			if n := leadingKeySize(rest[1:]); n != 0 {
+				return n
+			}
+		}
+	}
+	// Other families ("RC6-256", "THREEFISH-256"): accept a size only as the
+	// token directly after the family name.
+	if i := strings.IndexAny(upperName, "-_/ "); i > 0 {
+		rest := upperName[i+1:]
+		if j := strings.IndexAny(rest, "-_/ "); j >= 0 {
+			rest = rest[:j]
+		}
+		return keySizeToken(rest)
+	}
+	return 0
+}
+
+// keySizeAfterFamily reads a key size that follows a cipher family name,
+// skipping any mode tokens in between. rest is the text after the family.
+func keySizeAfterFamily(rest string) int {
+	for {
+		if rest != "" && isKeySizeSep(rest[0]) {
+			rest = rest[1:]
+		}
+		if n := leadingKeySize(rest); n != 0 {
+			return n
+		}
+		matched := false
+		for _, mode := range symKeySizeModes {
+			if strings.HasPrefix(rest, mode) {
+				rest = rest[len(mode):]
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return 0
+		}
+	}
+}
+
+// leadingKeySize returns the key size s starts with, or 0.
+func leadingKeySize(s string) int {
+	if len(s) < 3 {
+		return 0
+	}
+	return keySizeToken(s[:3])
+}
+
+func isKeySizeSep(c byte) bool { return c == '-' || c == '_' || c == '/' || c == ' ' }
+
+func isUpperAlnum(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') }
+
+func keySizeToken(tok string) int {
+	switch tok {
+	case "128":
 		return 128
+	case "192":
+		return 192
+	case "256":
+		return 256
 	}
 	return 0
 }
@@ -935,7 +1518,9 @@ func normalizePrimitive(p string) string {
 		return "pke"
 	case "kem", "key-encapsulation":
 		return "kem"
-	case "key-agree", "key-exchange", "key_exchange", "keyexchange", "dh":
+	case "key-agree", "key-exchange", "key_exchange", "keyexchange", "dh",
+		"kex", "key-establishment", "key_establishment",
+		"key-agreement", "key_agreement", "keyagreement":
 		return "key-agree"
 	case "signature", "sign", "digital-signature":
 		return "signature"
@@ -957,9 +1542,12 @@ func normalizePrimitive(p string) string {
 	return strings.ToLower(p)
 }
 
+var likelySymmetricPrefixes = []string{"AES", "CHACHA", "CAMELLIA", "ARIA", "SEED", "LEA", "ASCON", "TWOFISH", "SERPENT", "SM4", "DES", "GOST 28147", "GOST28147", "GOST R 34.12", "KUZNYECHIK", "MAGMA"}
+
+var likelyHashPrefixes = []string{"SHA", "BLAKE", "MD5", "MD4", "RIPEMD", "WHIRLPOOL", "LSH", "HMAC", "HKDF", "PBKDF", "ARGON", "SCRYPT", "BCRYPT", "SM3", "GOST R 34.11", "GOST3411", "STREEBOG"}
+
 func isLikelySymmetric(upper string) bool {
-	prefixes := []string{"AES", "CHACHA", "CAMELLIA", "ARIA", "SEED", "LEA", "ASCON", "TWOFISH", "SERPENT", "SM4", "GOST 28147", "GOST28147", "GOST R 34.12", "KUZNYECHIK", "MAGMA"}
-	for _, p := range prefixes {
+	for _, p := range likelySymmetricPrefixes {
 		if strings.HasPrefix(upper, p) {
 			return true
 		}
@@ -968,8 +1556,7 @@ func isLikelySymmetric(upper string) bool {
 }
 
 func isLikelyHash(upper string) bool {
-	prefixes := []string{"SHA", "BLAKE", "MD5", "MD4", "RIPEMD", "WHIRLPOOL", "LSH", "HMAC", "HKDF", "PBKDF", "ARGON", "SCRYPT", "BCRYPT", "SM3", "GOST R 34.11", "GOST3411", "STREEBOG"}
-	for _, p := range prefixes {
+	for _, p := range likelyHashPrefixes {
 		if strings.HasPrefix(upper, p) {
 			return true
 		}
@@ -989,6 +1576,10 @@ func deprecatedRecommendation(name string) string {
 		return "SHA-1 is deprecated (collision attacks). Migrate to SHA-256 or SHA-3."
 	case "DES", "3DES", "DES-EDE3", "TRIPLE-DES", "TDEA":
 		return "DES/3DES is deprecated. Migrate to AES-256-GCM."
+	case "CAST5":
+		return "CAST5 (CAST-128) has a 64-bit block size (birthday attacks). Migrate to AES-256-GCM."
+	case "HAWK":
+		return "HAWK was withdrawn from NIST's additional signature process (2026-07-29) after a vulnerability was found. Do not deploy it. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205)."
 	case "RC2", "RC4", "RC5":
 		return "RC ciphers are broken. Migrate to AES-256-GCM or ChaCha20-Poly1305."
 	case "BLOWFISH":
@@ -1001,14 +1592,25 @@ func deprecatedRecommendation(name string) string {
 		return "SSLv3 is broken (POODLE attack) regardless of quantum computing. Disable SSLv3 and migrate to TLS 1.3, negotiating a hybrid PQC group (e.g. X25519MLKEM768)."
 	case "SSLV2":
 		return "SSLv2 is severely broken (DROWN attack) regardless of quantum computing. Disable SSLv2 and migrate to TLS 1.3, negotiating a hybrid PQC group (e.g. X25519MLKEM768)."
+	}
+	return "This algorithm is deprecated. Migrate to a modern alternative."
+}
+
+// preStandardRecommendation returns the migration text for a preStandardPQC
+// base name.
+func preStandardRecommendation(name string) string {
+	switch strings.ToUpper(name) {
 	case "KYBER":
-		return "Kyber is the pre-standardization NIST Round 3 name for this lattice KEM — quantum-safe cryptography, not classically broken — now finalized as ML-KEM (FIPS 203). Migrate references/library calls to ML-KEM-768."
+		return "Kyber is the pre-standardization NIST Round 3 name for this lattice KEM — quantum-safe cryptography, not classically broken — now finalized as ML-KEM (FIPS 203). Round-3 Kyber and ML-KEM do not interoperate. Migrate references/library calls to ML-KEM-768."
 	case "DILITHIUM":
-		return "Dilithium is the pre-standardization NIST Round 3 name for this lattice signature scheme — quantum-safe cryptography, not classically broken — now finalized as ML-DSA (FIPS 204). Migrate references/library calls to ML-DSA-65."
+		return "Dilithium is the pre-standardization NIST Round 3 name for this lattice signature scheme — quantum-safe cryptography, not classically broken — now finalized as ML-DSA (FIPS 204). Round-3 Dilithium and ML-DSA do not interoperate. Migrate references/library calls to ML-DSA-65."
 	case "SPHINCS+", "SPHINCS":
 		return "SPHINCS+ is the pre-standardization name for this hash-based signature scheme — quantum-safe cryptography, not classically broken — now finalized as SLH-DSA (FIPS 205). Migrate references/library calls to SLH-DSA."
 	}
-	return "This algorithm is deprecated. Migrate to a modern alternative."
+	if strings.EqualFold(name, "SecP256r1Kyber768Draft00") {
+		return "Pre-standard draft hybrid key exchange (P-256 ECDH + round-3 Kyber). The Kyber share still protects recorded traffic against a quantum attacker, but the draft codepoint (0x639A) is obsoleted by RFC 10024 and is being removed from TLS stacks. Migrate to SecP256r1MLKEM768 (FIPS 203 ML-KEM, TLS codepoint 0x11EB)."
+	}
+	return "Pre-standard draft hybrid key exchange (classical ECDH + round-3 Kyber). The Kyber share still protects recorded traffic against a quantum attacker, but the draft codepoint is obsoleted by RFC 10024 and is being removed from TLS stacks. Migrate to X25519MLKEM768 (FIPS 203 ML-KEM, TLS codepoint 0x11EC)."
 }
 
 // ClassifyEffort returns the base migration effort for a classification result.
@@ -1076,32 +1678,43 @@ func UpgradeEffort(effort string) string {
 	return effort
 }
 
+// defaultVulnerableRecommendation is the fallback text of
+// vulnerableRecommendation for families without a dedicated entry.
+const defaultVulnerableRecommendation = "This algorithm is quantum-vulnerable. Migrate to NIST PQC standards (FIPS 203/204/205)."
+
+// perNameVulnerableRecommendation returns the dedicated recommendation for a
+// vulnerable family, or ok=false when only the generic fallback exists.
+func perNameVulnerableRecommendation(name string) (string, bool) {
+	r := vulnerableRecommendation(name)
+	return r, r != defaultVulnerableRecommendation
+}
+
 func vulnerableRecommendation(name string) string {
 	switch strings.ToUpper(name) {
 	case "RSA", "RSASSA-PKCS1", "RSASSA-PSS":
-		return "RSA is quantum-vulnerable (Shor's algorithm). Migrate to ML-DSA-65 (FIPS 204) for signatures. Transition: use RSA-3072+ML-DSA-65 composite signature (IETF draft) for backward compatibility."
+		return "RSA is quantum-vulnerable (Shor's algorithm). Migrate to ML-DSA-65 (FIPS 204) for signatures. Transition: use RSA-3072+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "RSAES-PKCS1", "RSAES-OAEP":
-		return "RSA encryption is quantum-vulnerable (Shor's algorithm). Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). CNSA 2.0 deadline: 2030."
+		return "RSA encryption is quantum-vulnerable (Shor's algorithm). Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "ECDSA":
-		return "ECDSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Transition: use ECDSA-P256+ML-DSA-65 composite signature (IETF draft) for backward compatibility."
+		return "ECDSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Transition: use ECDSA-P256+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "KCDSA", "EC-KCDSA":
 		return "Migrate to HAETAE or ML-DSA-65 (FIPS 204). Korean PQC transition deadline: 2028 (KS X 3262)."
 	case "ECDH", "ECDHE":
-		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use ECDH-P256+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). CNSA 2.0 deadline: 2030."
+		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use ECDH-P256+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "X25519":
-		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid (deployed in Chrome, Firefox, BoringSSL). CNSA 2.0 deadline: 2030."
+		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid (deployed in Chrome, Firefox, BoringSSL). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "X448", "DH", "FFDH", "DIFFIE-HELLMAN":
-		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). CNSA 2.0 deadline: 2030."
+		return "HNDL risk: IMMEDIATE. Key exchange is quantum-vulnerable. Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "EDDSA":
-		return "EdDSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Transition: use Ed25519+ML-DSA-65 composite signature (IETF draft) for backward compatibility."
+		return "EdDSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Transition: use Ed25519+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "ED25519":
-		return "Ed25519 (EdDSA) is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204). Transition: use Ed25519+ML-DSA-65 composite signature (IETF draft) for backward compatibility."
+		return "Ed25519 (EdDSA) is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204). Transition: use Ed25519+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "ED448":
-		return "Ed448 (EdDSA) is quantum-vulnerable. Migrate to ML-DSA-87 (FIPS 204). Transition: use Ed448+ML-DSA-87 composite signature (IETF draft) for backward compatibility."
+		return "Ed448 (EdDSA) is quantum-vulnerable. Migrate to ML-DSA-87 (FIPS 204). Transition: use Ed448+ML-DSA-87 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "DSA":
 		return "DSA is quantum-vulnerable. Migrate to ML-DSA-65 (FIPS 204). DSA has no hybrid path — replace directly. See NIST PQC standards (FIPS 203/204/205)."
 	case "ECC":
-		return "Elliptic-curve cryptography is quantum-vulnerable (Shor's algorithm). For key exchange (HNDL risk: IMMEDIATE), migrate to ML-KEM-768 (FIPS 203) via an X25519+ML-KEM-768 hybrid. For signatures, migrate to ML-DSA-65 (FIPS 204). CNSA 2.0 deadline: 2030."
+		return "Elliptic-curve cryptography is quantum-vulnerable (Shor's algorithm). For key exchange (HNDL risk: IMMEDIATE), migrate to ML-KEM-768 (FIPS 203) via an X25519+ML-KEM-768 hybrid. For signatures, migrate to ML-DSA-65 (FIPS 204). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "SRP":
 		return "SRP is Diffie-Hellman-based and quantum-vulnerable (Shor's algorithm). Migrate password authentication to a PQC-safe mechanism (e.g. OPAQUE over an ML-KEM-hybrid channel, or TLS 1.3 with X25519MLKEM768)."
 	case "HPKE":
@@ -1111,5 +1724,367 @@ func vulnerableRecommendation(name string) string {
 	case "GOST R 34.10", "GOST3410":
 		return "GOST R 34.10 (Russian ECC-based signature standard) is quantum-vulnerable (Shor's algorithm). Migrate to ML-DSA-65 (FIPS 204)."
 	}
-	return "This algorithm is quantum-vulnerable. Migrate to NIST PQC standards (FIPS 203/204/205)."
+	return defaultVulnerableRecommendation
+}
+
+// pbkdf2WithPrefix is the JCA SecretKeyFactory spelling "PBKDF2With<PRF>",
+// uppercased. The PRF decides the classification.
+const pbkdf2WithPrefix = "PBKDF2WITH"
+
+// resolveTLSGroupName maps a TLS SupportedGroup codepoint written as a
+// string to its registry name, so network-log findings whose group was not
+// named by the producer still classify: "0x11ec" (hex), "unknown-4588"
+// (Zeek's rendering of a codepoint it has no name for) and a bare decimal
+// "4588". Without this, a negotiated X25519MLKEM768 logged by an older Zeek
+// came out as an unrecognized, quantum-vulnerable key exchange.
+//
+// A bare decimal is only read as a codepoint when the finding is positively
+// tagged as key establishment; otherwise "512" would resolve to MLKEM512.
+// The hex and "unknown-" forms are skipped only when the primitive says the
+// finding is something else entirely (a cipher, hash or signature).
+func resolveTLSGroupName(upper, primitive string) (string, bool) {
+	if upper == "" {
+		return "", false
+	}
+	var digits string
+	base := 10
+	switch {
+	case strings.HasPrefix(upper, "0X"):
+		digits, base = upper[2:], 16
+	case strings.HasPrefix(upper, "UNKNOWN-"):
+		digits = upper[len("UNKNOWN-"):]
+	case upper[0] >= '0' && upper[0] <= '9':
+		switch normalizePrimitive(primitive) {
+		case "key-agree", "kem":
+			digits = upper
+		default:
+			return "", false
+		}
+	default:
+		return "", false
+	}
+	if digits == "" || len(digits) > 5 {
+		return "", false
+	}
+	switch normalizePrimitive(primitive) {
+	case "signature", "hash", "mac", "kdf", "symmetric", "ae", "xof", "rng":
+		return "", false
+	}
+	id, err := strconv.ParseUint(digits, base, 16)
+	if err != nil {
+		return "", false
+	}
+	info, ok := ClassifyTLSGroup(uint16(id))
+	if !ok {
+		return "", false
+	}
+	return info.Name, true
+}
+
+// resolveSSHName maps SSH wire names (RFC 4253 / RFC 8709 / RFC 8731 /
+// OpenSSH extensions) to the vulnerable family they use, plus the curve size
+// when the name carries one. KEX names: "curve25519-sha256[@libssh.org]",
+// "curve448-sha512". Host-key / public-key names: "ssh-rsa",
+// "rsa-sha2-256/512", "ssh-ed25519", "ssh-dss", "ecdsa-sha2-nistp*", the
+// FIDO "sk-" variants and the "-cert-v01@openssh.com" certificate forms.
+// "ecdh-sha2-*" and "diffie-hellman-*" already resolve by family prefix, and
+// the PQ hybrids (sntrup761x25519, mlkem768x25519) by their own entries.
+// Input must be uppercase.
+func resolveSSHName(upper string) (family string, bits int, ok bool) {
+	u := strings.TrimPrefix(upper, "SK-")
+	switch {
+	case strings.HasPrefix(u, "SSH-RSA"), strings.HasPrefix(u, "RSA-SHA2-"):
+		return "RSASSA-PKCS1", 0, true
+	case strings.HasPrefix(u, "SSH-ED25519"):
+		return "Ed25519", 0, true
+	case strings.HasPrefix(u, "SSH-ED448"):
+		return "Ed448", 0, true
+	case strings.HasPrefix(u, "SSH-DSS"):
+		return "DSA", 0, true
+	case strings.HasPrefix(u, "ECDSA-SHA2-"):
+		switch {
+		case strings.Contains(u, "NISTP521"):
+			return "ECDSA", 521, true
+		case strings.Contains(u, "NISTP384"):
+			return "ECDSA", 384, true
+		case strings.Contains(u, "NISTP256"):
+			return "ECDSA", 256, true
+		}
+		return "ECDSA", 0, true
+	case strings.HasPrefix(u, "CURVE25519-SHA256"):
+		return "X25519", 256, true
+	case strings.HasPrefix(u, "CURVE448-SHA512"):
+		return "X448", 448, true
+	}
+	return "", 0, false
+}
+
+// compoundSignatureRe matches the "<digest>with<scheme>" signature names used
+// by JCA ("SHA256withRSA", "SHA256withRSAandMGF1", "SHA256withECDSA") and by
+// X.509 / OpenSSL ("sha256WithRSAEncryption"). Longer alternatives first:
+// Go regexps prefer the leftmost alternative.
+var compoundSignatureRe = regexp.MustCompile(`(?i)with(RSAandMGF1|RSAEncryption|RSA|ECDSA|DSA|EdDSA|SM2)`)
+
+// schemeFirstSignatureRe matches the "<scheme>-with-<digest>" signature names
+// of the X.509 / OpenSSL object registry: "ecdsa-with-SHA1", "dsaWithSHA1",
+// "dsa-with-sha1", "dsa_with_SHA256", "id-dsa-with-sha1",
+// "ecdsa-with-Recommended". Input must be uppercase.
+var schemeFirstSignatureRe = regexp.MustCompile(`^(?:ID[-_])?(ECDSA|DSA)[-_]?WITH[-_]?([A-Z0-9][A-Z0-9/_-]*)$`)
+
+// resolveCompoundSignature maps a "<digest>with<scheme>" or
+// "<scheme>-with-<digest>" name to the signature scheme's family. The first
+// form starts with a hash, so without this the hash heuristic classified
+// "SHA256withRSA" as a quantum-resistant SHA-256. brokenDigest is the display
+// name of the digest when it is classically broken (MD2, MD4, MD5, SHA-0,
+// SHA-1) and "" otherwise.
+func resolveCompoundSignature(name, upper string) (family, brokenDigest string, ok bool) {
+	if !strings.Contains(upper, "WITH") {
+		return "", "", false
+	}
+	if m := schemeFirstSignatureRe.FindStringSubmatch(upper); m != nil {
+		// OpenSSL's "dsaWithSHA1-old" is the same algorithm under its
+		// pre-standard OIW OID.
+		digest := strings.TrimSuffix(m[2], "-OLD")
+		if digest == "SHA" {
+			// "dsaWithSHA" (OIW 1.3.14.3.2.13) is DSA over the original SHA.
+			return m[1], "SHA-0", true
+		}
+		return m[1], brokenSignatureDigest(digest), true
+	}
+	m := compoundSignatureRe.FindStringSubmatchIndex(name)
+	if m == nil {
+		return "", "", false
+	}
+	switch strings.ToUpper(name[m[2]:m[3]]) {
+	case "RSAANDMGF1":
+		family = "RSASSA-PSS"
+	case "RSAENCRYPTION", "RSA":
+		family = "RSASSA-PKCS1"
+		if strings.Contains(upper[m[3]:], "PSS") {
+			family = "RSASSA-PSS" // BouncyCastle "SHA256withRSA/PSS"
+		}
+	case "ECDSA":
+		family = "ECDSA"
+	case "DSA":
+		family = "DSA"
+	case "EDDSA":
+		family = "EdDSA"
+	case "SM2":
+		family = "SM2"
+	}
+	return family, brokenSignatureDigest(upper[:m[0]]), true
+}
+
+// bareDigestPrefixes are the hash-family prefixes (uppercase) that mark a
+// name as a plain message digest. MAC and KDF constructions (HMAC, HKDF,
+// PBKDF2, ...) are deliberately absent: a MAC tagged "signature" (JWT HS256)
+// is symmetric, not a key-determined public-key signature.
+var bareDigestPrefixes = []string{"MD2", "MD4", "MD5", "RIPEMD", "WHIRLPOOL", "BLAKE", "SM3", "LSH", "HAS-160", "GOST R 34.11", "GOST3411", "STREEBOG"}
+
+// signatureSchemeTokens are the scheme names whose presence means a name is
+// more than a bare digest; such names are left to the family tables.
+var signatureSchemeTokens = []string{"RSA", "DSA", "ECC", "ED25519", "ED448", "SM2", "MAC", "WITH"}
+
+// bareSignatureDigest reports whether upper names nothing but a message
+// digest ("SHA256", "SHA-512/256", "SHA3-384", "MD5"). broken is the display
+// name of the digest when it is classically broken and "" otherwise. base is
+// the extractBaseName result for the same name. Inputs must be uppercase /
+// canonical as in classifyAlgorithm.
+func bareSignatureDigest(upper, base string) (broken string, ok bool) {
+	if pqcSafeFamilies[base] || preStandardPQC[base] || quantumVulnerableFamilies[base] {
+		return "", false
+	}
+	for _, tok := range signatureSchemeTokens {
+		if strings.Contains(upper, tok) {
+			return "", false
+		}
+	}
+	isDigest := false
+	if rest, found := strings.CutPrefix(upper, "SHA"); found {
+		// "SHA", "SHA1", "SHA-256", "SHA_384", "SHA3-256", "SHAKE128" — but
+		// not an unrelated word that merely starts with the letters.
+		isDigest = rest == "" || rest[0] == '-' || rest[0] == '_' ||
+			(rest[0] >= '0' && rest[0] <= '9') || strings.HasPrefix(rest, "KE")
+	} else {
+		for _, p := range bareDigestPrefixes {
+			if strings.HasPrefix(upper, p) {
+				isDigest = true
+				break
+			}
+		}
+	}
+	if !isDigest {
+		return "", false
+	}
+	if b := brokenSignatureDigest(upper); b != "" {
+		return b, true
+	}
+	if deprecatedAlgorithms[base] {
+		return base, true
+	}
+	return "", true
+}
+
+// IsKeyDeterminedSignature reports whether a finding names only the message
+// digest of a signature operation (name "SHA-256", primitive "signature"),
+// so the signature scheme is decided by the signing key and is not known.
+// Such a finding is a different asset from the hash of the same name.
+func IsKeyDeterminedSignature(name, primitive string) bool {
+	if normalizePrimitive(primitive) != "signature" {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	upper := strings.ToUpper(name)
+	if _, ok := goX509SignatureNames[upper]; ok {
+		return false
+	}
+	_, ok := bareSignatureDigest(upper, extractBaseNameUpper(name, upper))
+	return ok
+}
+
+// classifyDigestSignature classifies a signature finding that names only its
+// digest. Every scheme the key can select (RSA, ECDSA, DSA, EdDSA) is
+// classical, so the finding is quantum-vulnerable whichever it is; the
+// target is the ML-DSA-65 floor used for signatures of unknown strength. A
+// classically broken digest makes the signature forgeable today, like the
+// compound "<digest>with<scheme>" names.
+func classifyDigestSignature(digest, broken string) Classification {
+	c := Classification{
+		Risk:     RiskVulnerable,
+		Severity: SeverityHigh,
+		HNDLRisk: HNDLDeferred,
+		Recommendation: "HNDL risk: DEFERRED — " + digest + " only selects the message digest of this signature; the signing key's type decides the scheme (RSA, ECDSA, DSA or EdDSA), and every one of them is classical and broken by Shor's algorithm. " +
+			"Identify the key type, then migrate the signature to ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205). Only future signatures are at risk (past signatures remain valid).",
+		TargetAlgorithm: "ML-DSA-65",
+		TargetStandard:  "FIPS 204",
+	}
+	if broken != "" {
+		c.Risk = RiskDeprecated
+		c.Severity = SeverityCritical
+		c.Recommendation = "The " + broken + " digest in this signature is classically broken (collisions): signatures over it can be forged today. Re-sign with SHA-256 or stronger now. " + c.Recommendation
+	}
+	return c
+}
+
+// brokenSignatureDigest returns the display name of the digest part of a
+// compound signature name when collisions for it are practical or known —
+// "MD2", "MD4", "MD5", "SHA-1" — and "" for every other digest. A bare "SHA"
+// is SHA-1 (the JCA "SHAwithDSA" alias). Input must be uppercase.
+func brokenSignatureDigest(digest string) string {
+	switch strings.Trim(digest, "-_ ") {
+	case "MD2":
+		return "MD2"
+	case "MD4":
+		return "MD4"
+	case "MD5":
+		return "MD5"
+	case "SHA1", "SHA-1", "SHA_1", "SHA":
+		return "SHA-1"
+	}
+	return ""
+}
+
+// goX509Signature is the resolution of one exact-match signature name.
+type goX509Signature struct {
+	family       string // key of quantumVulnerableFamilies / migrationTargets
+	brokenDigest string // display name of a classically broken digest, or ""
+}
+
+// goX509SignatureNames maps the names Go's x509.SignatureAlgorithm.String()
+// produces (uppercased) to their signature family. tls-probe and keyfile put
+// these on certificate-signature findings. They lead with the digest
+// ("SHA256-RSA"), so the family prefix scan cannot reach them: the SHA-2
+// names fell through to "unrecognized signature algorithm" with no migration
+// target, and the MD5 / SHA-1 names were reported as a bare hash to be
+// replaced with SHA-256. "ED25519" needs no entry — it is the family name.
+var goX509SignatureNames = map[string]goX509Signature{
+	"MD2-RSA":       {"RSASSA-PKCS1", "MD2"},
+	"MD5-RSA":       {"RSASSA-PKCS1", "MD5"},
+	"SHA1-RSA":      {"RSASSA-PKCS1", "SHA-1"},
+	"SHA256-RSA":    {"RSASSA-PKCS1", ""},
+	"SHA384-RSA":    {"RSASSA-PKCS1", ""},
+	"SHA512-RSA":    {"RSASSA-PKCS1", ""},
+	"SHA256-RSAPSS": {"RSASSA-PSS", ""},
+	"SHA384-RSAPSS": {"RSASSA-PSS", ""},
+	"SHA512-RSAPSS": {"RSASSA-PSS", ""},
+	"DSA-SHA1":      {"DSA", "SHA-1"},
+	"DSA-SHA256":    {"DSA", ""},
+	"ECDSA-SHA1":    {"ECDSA", "SHA-1"},
+	"ECDSA-SHA256":  {"ECDSA", ""},
+	"ECDSA-SHA384":  {"ECDSA", ""},
+	"ECDSA-SHA512":  {"ECDSA", ""},
+
+	// OpenSSL short names (and Node's crypto.createSign spellings) for the
+	// same RSA signatures, scheme first. "DSA-SHA1" above is also OpenSSL's
+	// spelling. As a bare prefix match these resolved to RSA with whatever
+	// primitive the engine tagged, and the broken digest went unreported.
+	"RSA-MD2":    {"RSASSA-PKCS1", "MD2"},
+	"RSA-MD4":    {"RSASSA-PKCS1", "MD4"},
+	"RSA-MD5":    {"RSASSA-PKCS1", "MD5"},
+	"RSA-SHA1":   {"RSASSA-PKCS1", "SHA-1"},
+	"RSA-SHA1-2": {"RSASSA-PKCS1", "SHA-1"}, // sha1WithRSA, OIW 1.3.14.3.2.29
+	"RSA-SHA224": {"RSASSA-PKCS1", ""},
+	"RSA-SHA256": {"RSASSA-PKCS1", ""},
+	"RSA-SHA384": {"RSASSA-PKCS1", ""},
+	"RSA-SHA512": {"RSASSA-PKCS1", ""},
+}
+
+// weakSSHKex describes an SSH key-exchange method that is broken or
+// disallowed today, independent of any quantum computer.
+type weakSSHKex struct {
+	family   string   // underlying key-establishment family
+	bits     int      // group / modulus size, 0 when negotiated
+	severity Severity // critical when the group itself is breakable
+	why      string
+}
+
+var (
+	sshKexGroup1 = weakSSHKex{"DH", 1024, SeverityCritical,
+		"uses the 1024-bit Oakley group 2 with a SHA-1 exchange hash: a 1024-bit group is within reach of a precomputation attack (Logjam), and it is SHOULD NOT in RFC 9142 and removed from OpenSSH defaults"}
+	sshKexRSA1024 = weakSSHKex{"RSAES-PKCS1", 1024, SeverityCritical,
+		"transports the session secret under a 1024-bit RSA key with a SHA-1 exchange hash (RFC 4432): 1024-bit RSA is classically breakable, and it is MUST NOT in RFC 9142"}
+	sshKexGexSHA1 = weakSSHKex{"DH", 0, SeverityHigh,
+		"uses a SHA-1 exchange hash, which is collision-broken (handshake transcript collisions), and may negotiate a group below 2048 bits: it is SHOULD NOT in RFC 9142"}
+	sshKexGroup14SHA1 = weakSSHKex{"DH", 2048, SeverityHigh,
+		"uses a SHA-1 exchange hash, which is collision-broken (handshake transcript collisions): RFC 9142 keeps it only as a MAY for legacy interoperability, and OpenSSH has removed it from its defaults"}
+)
+
+// resolveWeakSSHKex recognises the SSH key-exchange methods whose group size
+// or SHA-1 exchange hash makes them weak today (RFC 9142): the group1,
+// group14-sha1 and group-exchange-sha1 Diffie-Hellman methods, their GSS-API
+// forms (RFC 8732, "gss-<method>-<base64 mechanism OID>") and the RFC 4432
+// "rsa1024-sha1". The SHA-2 methods (group14-sha256, group16/18-sha512,
+// group-exchange-sha256, rsa2048-sha256) are not matched. Input must be
+// uppercase.
+func resolveWeakSSHKex(upper string) (weakSSHKex, bool) {
+	switch upper {
+	case "DIFFIE-HELLMAN-GROUP1-SHA1":
+		return sshKexGroup1, true
+	case "DIFFIE-HELLMAN-GROUP14-SHA1":
+		return sshKexGroup14SHA1, true
+	case "DIFFIE-HELLMAN-GROUP-EXCHANGE-SHA1":
+		return sshKexGexSHA1, true
+	case "RSA1024-SHA1":
+		return sshKexRSA1024, true
+	}
+	switch {
+	case strings.HasPrefix(upper, "GSS-GROUP1-SHA1-"):
+		return sshKexGroup1, true
+	case strings.HasPrefix(upper, "GSS-GROUP14-SHA1-"):
+		return sshKexGroup14SHA1, true
+	case strings.HasPrefix(upper, "GSS-GEX-SHA1-"):
+		return sshKexGexSHA1, true
+	}
+	return weakSSHKex{}, false
+}
+
+// classifyWeakSSHKex rates a weak SSH key exchange as deprecated (classically
+// broken). It is still a classical key exchange, so it keeps the
+// HNDL-immediate tag and the ML-KEM target of its family.
+func classifyWeakSSHKex(k weakSSHKex) Classification {
+	c := classifyVulnerable(k.family, "key-agree", k.bits)
+	c.Risk = RiskDeprecated
+	c.Severity = k.severity
+	c.Recommendation = "This SSH key exchange " + k.why + ". Disable it now. Like every classical key exchange it is also HNDL-exposed: migrate to a hybrid ML-KEM method (mlkem768x25519-sha256; FIPS 203)."
+	return c
 }

@@ -1,0 +1,12 @@
+Language: config
+
+--- Before ---
+# TLS curve preference (classical only)
+ssl_ecdh_curve secp384r1:prime256v1;
+
+--- After ---
+# TLS curve preference — add X25519MLKEM768 for PQC hybrid key exchange
+ssl_ecdh_curve X25519MLKEM768:secp384r1:prime256v1;
+
+--- Explanation ---
+Add X25519MLKEM768 to TLS curve list to enable PQC hybrid key exchange (FIPS 203).

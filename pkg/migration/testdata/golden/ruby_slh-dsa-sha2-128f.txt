@@ -1,0 +1,15 @@
+Language: ruby
+
+--- Before ---
+# Existing SPHINCS+ signing code (key generation and its sign/verify or key-agreement calls).
+
+--- After ---
+# Requires Ruby's openssl gem linked against OpenSSL 3.5+.
+require "openssl"
+
+key = OpenSSL::PKey.generate_key("SLH-DSA-SHA2-128f")
+signature = key.sign(nil, message)
+valid = key.verify(nil, signature, message)
+
+--- Explanation ---
+Replace SPHINCS+ signing with SLH-DSA-SHA2-128f (FIPS 205) via Ruby's openssl gem on OpenSSL 3.5+.

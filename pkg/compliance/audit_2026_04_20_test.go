@@ -288,16 +288,18 @@ func TestAudit_AllFrameworks_ClassicalVulnerableRejected(t *testing.T) {
 			}
 		})
 	}
-	// PCI DSS 4.0 is the inventory-only framework — it PASSES QRVulnerable
-	// findings (they ARE inventory evidence). Documented per pci_dss_4_0.go.
-	t.Run("pci-dss-4.0-inventory-only", func(t *testing.T) {
+	// PCI DSS does not block quantum-vulnerable algorithms that are strong
+	// cryptography today: they are inventory evidence and are reported as
+	// warn-level Req 12.3.3 strategy advisories, never as errors. (This
+	// subtest used to assert zero violations.)
+	t.Run("pci-dss-4.0-advisory-only", func(t *testing.T) {
 		fw, ok := Get("pci-dss-4.0")
 		if !ok {
 			t.Fatal("pci-dss-4.0 not registered")
 		}
 		v := fw.Evaluate(classicalFindings)
-		if len(v) != 0 {
-			t.Errorf("PCI DSS 4.0 expects PASS on classified findings (inventory evidence); got %v", v)
+		if errs := xfErrors(v); len(errs) != 0 {
+			t.Errorf("PCI DSS expects no blocking violation on strong classical findings; got %v", errs)
 		}
 	})
 }
@@ -348,8 +350,10 @@ func TestAudit_AllFrameworks_ML_KEM_1024_And_ML_DSA_87_Pass(t *testing.T) {
 				}
 				return
 			}
-			if len(v) != 0 {
-				t.Errorf("%s: ML-DSA-87 should PASS, got %+v", fw.ID(), v)
+			// Blocking violations only: ANSSI adds a warn-level
+			// hybrid-signature advisory for standalone ML-DSA.
+			if errs := xfErrors(v); len(errs) != 0 {
+				t.Errorf("%s: ML-DSA-87 should PASS, got %+v", fw.ID(), errs)
 			}
 		})
 	}
@@ -597,12 +601,12 @@ func TestAudit_Registry_DoubleRegisterOverwrites(t *testing.T) {
 
 type stubFramework struct{ id string }
 
-func (s stubFramework) ID() string                                      { return s.id }
-func (s stubFramework) Name() string                                    { return "stub" }
-func (s stubFramework) Description() string                             { return "stub" }
-func (s stubFramework) Evaluate([]findings.UnifiedFinding) []Violation  { return nil }
-func (s stubFramework) ApprovedAlgos() []ApprovedAlgoRef                { return nil }
-func (s stubFramework) Deadlines() []DeadlineRef                        { return nil }
+func (s stubFramework) ID() string                                     { return s.id }
+func (s stubFramework) Name() string                                   { return "stub" }
+func (s stubFramework) Description() string                            { return "stub" }
+func (s stubFramework) Evaluate([]findings.UnifiedFinding) []Violation { return nil }
+func (s stubFramework) ApprovedAlgos() []ApprovedAlgoRef               { return nil }
+func (s stubFramework) Deadlines() []DeadlineRef                       { return nil }
 
 // ---------------------------------------------------------------------------
 // F-C19 (Adversarial): EvaluateByID unknown framework returns error

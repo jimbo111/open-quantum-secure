@@ -36,8 +36,9 @@ func TestAuditF1_DraftKyberHybridsReturnDeprecated(t *testing.T) {
 					"(must not be RiskVulnerable via X25519 prefix match)",
 					d, got.Risk, RiskDeprecated)
 			}
-			if got.Severity != SeverityCritical {
-				t.Errorf("%q severity = %q, want %q", d, got.Severity, SeverityCritical)
+			// Pre-standard hybrids are superseded, not broken: medium.
+			if got.Severity != SeverityMedium {
+				t.Errorf("%q severity = %q, want %q", d, got.Severity, SeverityMedium)
 			}
 		})
 	}
@@ -336,17 +337,21 @@ func TestAuditHNDL_SurplusIsNotClampedToARange(t *testing.T) {
 	}
 }
 
-// TestAuditHNDL_ReferenceYearDefault verifies the documented "post-CRQC clamp"
-// at moscaReferenceYear + moscaCRQCWindow = 2031. Stubbing nowFn to 2035
-// makes defaultTimeToCRQC return 0 (not negative).
+// TestAuditHNDL_PostCRQCClampsToZero verifies the documented post-horizon
+// behaviour. The horizon used to clamp to 0 after 2031; it is now held at
+// MinCRQCHorizonYears once the assumed CRQC year (DefaultCRQCYear) has
+// passed, and the condition is reported. The test name is kept for history.
 func TestAuditHNDL_PostCRQCClampsToZero(t *testing.T) {
 	orig := nowFn
 	t.Cleanup(func() { nowFn = orig })
 	nowFn = func() time.Time { return time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 	got := defaultTimeToCRQC()
-	if got != 0 {
-		t.Errorf("defaultTimeToCRQC() in 2035 = %d, want 0 (post-CRQC clamp)", got)
+	if got != MinCRQCHorizonYears {
+		t.Errorf("defaultTimeToCRQC() in 2035 = %d, want %d (post-horizon minimum)", got, MinCRQCHorizonYears)
+	}
+	if CRQCHorizonMessage() == "" {
+		t.Error("CRQCHorizonMessage() in 2035 is empty, want a past-horizon note")
 	}
 }
 
@@ -499,15 +504,16 @@ func TestAuditProperty_RiskIsBounded(t *testing.T) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Property: TLS registry is internally consistent — PQCPresent↔Maturity.
-// Every PQC-present codepoint must have Maturity in {"final","draft"}; every
+// Every PQC-present codepoint must have Maturity in
+// {"final","standardizing","draft"}; every
 // classical codepoint must have Maturity == "".
 // ─────────────────────────────────────────────────────────────────────────────
 
 func TestAuditProperty_TLSRegistryConsistency(t *testing.T) {
 	for id, info := range tlsGroupRegistry {
 		if info.PQCPresent {
-			if info.Maturity != "final" && info.Maturity != "draft" {
-				t.Errorf("0x%04x %q: PQCPresent=true but Maturity=%q (want final|draft)",
+			if info.Maturity != MaturityFinal && info.Maturity != MaturityStandardizing && info.Maturity != MaturityDraft {
+				t.Errorf("0x%04x %q: PQCPresent=true but Maturity=%q (want final|standardizing|draft)",
 					id, info.Name, info.Maturity)
 			}
 		} else {

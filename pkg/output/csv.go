@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
@@ -20,13 +21,18 @@ func WriteCSV(w io.Writer, result ScanResult) error {
 		"pqcPresent", "pqcMaturity", "negotiatedGroupName", "handshakeVolumeClass",
 		"handshakeBytes", "file", "line", "sourceEngine", "reachable",
 		"partialInventory", "partialInventoryReason", "dedupeKey",
+		// Migration-planning columns. Appended at the end so existing
+		// column positions stay stable for downstream spreadsheets.
+		"library", "version", "mode", "curve", "hndlRisk", "migrationEffort",
+		"recommendation", "targetAlgorithm", "targetStandard", "corroboratedBy",
+		"relativeFile",
 	}
 	if err := cw.Write(header); err != nil {
 		return err
 	}
 
 	for _, f := range result.Findings {
-		if err := cw.Write(findingToCSVRecord(f)); err != nil {
+		if err := cw.Write(findingToCSVRecord(f, result.Target)); err != nil {
 			return err
 		}
 	}
@@ -35,16 +41,34 @@ func WriteCSV(w io.Writer, result ScanResult) error {
 	return cw.Error()
 }
 
-func findingToCSVRecord(f findings.UnifiedFinding) []string {
+func findingToCSVRecord(f findings.UnifiedFinding, target string) []string {
 	algName := ""
 	primitive := ""
 	keySize := ""
+	mode := ""
+	curve := ""
 	if f.Algorithm != nil {
 		algName = f.Algorithm.Name
 		primitive = f.Algorithm.Primitive
+		mode = f.Algorithm.Mode
+		curve = f.Algorithm.Curve
 		if f.Algorithm.KeySize > 0 {
 			keySize = strconv.Itoa(f.Algorithm.KeySize)
 		}
+	}
+	library, version := "", ""
+	if f.Dependency != nil {
+		library = f.Dependency.Library
+		version = f.Dependency.Version
+	}
+	relFile := f.Location.File
+	if endpoint, frag, ok := splitSyntheticPath(relFile); ok {
+		relFile = endpoint
+		if frag != "" {
+			relFile += "#" + frag
+		}
+	} else if target != "" {
+		relFile = relativePath(relFile, target)
 	}
 
 	handshakeBytes := ""
@@ -72,6 +96,17 @@ func findingToCSVRecord(f findings.UnifiedFinding) []string {
 		strconv.FormatBool(f.PartialInventory),
 		nf(f.PartialInventoryReason),
 		nf(f.DedupeKey()),
+		nf(library),
+		nf(version),
+		nf(mode),
+		nf(curve),
+		nf(f.HNDLRisk),
+		nf(f.MigrationEffort),
+		nf(f.Recommendation),
+		nf(f.TargetAlgorithm),
+		nf(f.TargetStandard),
+		nf(strings.Join(f.CorroboratedBy, ";")),
+		nf(relFile),
 	}
 }
 

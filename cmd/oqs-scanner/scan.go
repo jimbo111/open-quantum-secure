@@ -35,6 +35,8 @@ func scanCmd() *cobra.Command {
 		outputFile        string
 		excludePatterns   []string
 		noConfig          bool
+		quick             bool
+		requireSourceEng  bool
 		uploadFlag        bool
 		apiKeyFlag        string
 		impactGraph       bool
@@ -68,27 +70,49 @@ func scanCmd() *cobra.Command {
 		sshTargets        []string
 		sshStrict         bool
 		skipTLS12Fallback bool
+		skipDualCertProbe bool
 		zeekSSLPath       string
 		zeekX509Path      string
 		suricataEvePath   string
 	)
 
 	cmd := &cobra.Command{
-		Use:   "scan",
+		Use:   "scan [path]",
 		Short: "Scan a directory for cryptographic usage",
 		Long: `Scan a directory for cryptographic usage and assess quantum readiness.
 
-Example with data lifetime adjustment for healthcare:
-  oqs-scanner scan --path . --data-lifetime-years 30`,
+The directory defaults to the current one; give it as an argument or --path.
+
+Examples:
+  oqs-scanner scan                        # scan the current directory
+  oqs-scanner scan ./services/api         # scan a specific directory
+  oqs-scanner scan --quick                # fast pass: pattern/AST engines only
+  oqs-scanner scan --require-source-engine --fail-on high   # CI gate
+  oqs-scanner scan --path . --data-lifetime-years 30        # healthcare data
+
+--quick runs only the Tier 1 pattern/AST engines (ast-grep, cipherscope,
+cryptoscan, config and key-file scanners) and skips taint analysis, SBOM
+engines, binary scanning and the impact graph. Use it for a first look or a
+pre-commit hook; run a full scan before relying on the result.
+
+Source code is only analyzed when a source engine (ast-grep, semgrep,
+cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
+--require-source-engine turns that warning into exit code 2.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if targetPath == "" {
-				return fmt.Errorf("--path is required")
+			var pathErr error
+			targetPath, pathErr = resolveTargetPath(cmd, targetPath, args)
+			if pathErr != nil {
+				return pathErr
 			}
 			if err := validateLifetimeAndProbeFlags(cmd, dataLifetimeYears, tlsDetectPref, tlsEnumGroups, tlsDeepProbe); err != nil {
 				return err
 			}
 			if err := validateImpactMaxHops(impactMaxHops); err != nil {
 				return err
+			}
+			if quick && cmd.Flags().Changed("scan-type") && scanType != "source" {
+				return fmt.Errorf("--quick runs only the Tier 1 source/config engines and cannot be combined with --scan-type %s", scanType)
 			}
 
 			absPath, err := filepath.Abs(targetPath)
@@ -149,7 +173,7 @@ Example with data lifetime adjustment for healthcare:
 
 			// Cache platform availability and project info once for the entire command.
 			platformAvailable := isPlatformAvailable(cfg)
-			projInfo, _ := gitutil.InferProject(context.Background(), absPath)
+			projInfo, _ := gitutil.InferProject(cmdContext(cmd), absPath)
 
 			// --remote-cache requires --incremental. Auto-enable with a warning.
 			if remoteCache && !incremental {
@@ -203,7 +227,10 @@ Example with data lifetime adjustment for healthcare:
 				return err
 			}
 
-			orch := buildOrchestrator()
+			orch, err := buildOrchestratorWithProgress(absPath, os.Stderr)
+			if err != nil {
+				return err
+			}
 
 			// Reject typos in --engine BEFORE the orchestrator filter
 			// silently reduces the engine set to 0 (which would then
@@ -213,7 +240,7 @@ Example with data lifetime adjustment for healthcare:
 				return err
 			}
 
-			ctx := context.Background()
+			ctx := cmdContext(cmd)
 			if timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
@@ -225,9 +252,14 @@ Example with data lifetime adjustment for healthcare:
 				tlsTimeout = 10
 			}
 
+			// --quick: Tier 1 engines only, no impact graph. The orchestrator
+			// has always supported ModeQuick; it just was not reachable.
+			var scanMode engines.ScanMode
+			scanMode, impactGraph = scanModeFor(quick, impactGraph)
+
 			opts := engines.ScanOptions{
 				TargetPath:             absPath,
-				Mode:                   engines.ModeFull,
+				Mode:                   scanMode,
 				Timeout:                timeout,
 				MaxFileMB:              maxFileMB,
 				EngineNames:            engineNames,
@@ -251,6 +283,7 @@ Example with data lifetime adjustment for healthcare:
 				DetectServerPreference: tlsDetectPref,
 				MaxProbesPerTarget:     tlsMaxProbes,
 				SkipTLS12Fallback:      skipTLS12Fallback,
+				SkipDualCertProbe:      skipDualCertProbe,
 				Verbose:                verbose,
 				NoNetwork:              noNetwork,
 				CTLookupTargets:        ctLookupTargets,
@@ -261,6 +294,9 @@ Example with data lifetime adjustment for healthcare:
 				ZeekX509Path:           zeekX509Path,
 				SuricataEvePath:        suricataEvePath,
 			}
+			// --no-config means "do not trust repo-supplied scanner settings";
+			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
+			applyNoConfigSuppressionPolicy(&opts, noConfig)
 
 			if incremental && noCache {
 				fmt.Fprintf(os.Stderr, "WARNING: --no-cache overrides --incremental, performing full scan.\n")
@@ -273,9 +309,21 @@ Example with data lifetime adjustment for healthcare:
 			if len(selected) == 0 {
 				return fmt.Errorf("no scanner engines found — run 'oqs-scanner engines install --all' or ensure binaries are in PATH")
 			}
-			warnIfNoSourceEngine(selected)
+			// An explicit --engine list or a binary-only scan is a deliberate
+			// choice not to read source; everything else must say so loudly.
+			sourceNotAnalyzed := false
+			if len(engineNames) == 0 && scanType != "binary" {
+				sourceNotAnalyzed = warnIfNoSourceEngine(os.Stderr, selected, absPath, nil)
+			}
+			if sourceNotAnalyzed && requireSourceEng {
+				return errNoSourceEngine
+			}
 
-			fmt.Fprintf(os.Stderr, "Scanning %s with %d engine(s)...\n", absPath, len(selected))
+			modeLabel := ""
+			if quick {
+				modeLabel = " (quick mode: Tier 1 engines only, no impact graph)"
+			}
+			fmt.Fprintf(os.Stderr, "Scanning %s with %d engine(s)%s...\n", absPath, len(selected), modeLabel)
 			for _, e := range selected {
 				fmt.Fprintf(os.Stderr, "  • %s (tier %s, %s)\n", e.Name(), e.Tier(), strings.Join(e.SupportedLanguages(), ", "))
 			}
@@ -319,6 +367,9 @@ Example with data lifetime adjustment for healthcare:
 			}
 
 			fmt.Fprintf(os.Stderr, "Scan completed in %s — %d findings\n", scanDuration.Round(time.Millisecond), len(results))
+			if sourceNotAnalyzed {
+				fmt.Fprintf(os.Stderr, "NOTE: source code was NOT analyzed — no source engine available (install ast-grep/semgrep; see 'oqs-scanner engines doctor').\n")
+			}
 
 			// Data lifetime: log and compute multiplier before building the result.
 			lifetimeMult := quantum.DataLifetimeMultiplier(dataLifetimeYears)
@@ -332,7 +383,12 @@ Example with data lifetime adjustment for healthcare:
 				output.WithLifetimeMultiplier(lifetimeMult),
 			)
 
-			if err := writeOutput(cmd, format, outputFile, scanResult, signCBOM); err != nil {
+			if sourceNotAnalyzed && len(results) == 0 && format == "table" {
+				// "No findings detected" would be a false all-clear here.
+				if err := writeNoSourceEngineSummary(outputFile, absPath, usedEngineNames); err != nil {
+					return err
+				}
+			} else if err := writeOutput(cmd, format, outputFile, scanResult, signCBOM); err != nil {
 				return err
 			}
 
@@ -405,7 +461,9 @@ Example with data lifetime adjustment for healthcare:
 		},
 	}
 
-	cmd.Flags().StringVar(&targetPath, "path", "", "Directory to scan")
+	cmd.Flags().StringVar(&targetPath, "path", ".", "Directory to scan (default: current directory; may also be given as the [path] argument)")
+	cmd.Flags().BoolVar(&quick, "quick", false, "Quick mode: run only Tier 1 pattern/AST engines and skip taint, SBOM, binary engines and the impact graph")
+	cmd.Flags().BoolVar(&requireSourceEng, "require-source-engine", false, "Exit 2 when source files are present but no source-code engine (ast-grep, semgrep, cipherscope, cryptoscan) is available")
 	cmd.Flags().StringVar(&format, "format", "table", "Output format: json, table, sarif, cbom, html, csv")
 	cmd.Flags().IntVar(&timeout, "timeout", 300, "Scan timeout in seconds (0 = no timeout)")
 	cmd.Flags().IntVar(&maxFileMB, "max-file-mb", 50, "Skip files larger than this (MB)")
@@ -428,7 +486,7 @@ Example with data lifetime adjustment for healthcare:
 	cmd.Flags().StringSliceVar(&complianceFlags, "compliance", nil, "Compliance framework(s) to enforce (comma-separated or repeated flag; e.g. cnsa-2.0,bsi-tr-02102). Supported: "+strings.Join(compliance.SupportedIDs(), ", ")+".")
 	cmd.Flags().StringVar(&ciMode, "ci-mode", "blocking", "CI behavior: blocking (exit 1 on violations), advisory (warn only, exit 0), silent (no policy/compliance output, exit 0)")
 	cmd.Flags().StringVar(&webhookURL, "webhook-url", "", "POST scan results to this HTTPS URL on completion (JSON payload)")
-	cmd.Flags().BoolVar(&signCBOM, "sign-cbom", false, "Sign the CBOM output with an ephemeral Ed25519 key pair (only applies when --format cbom)")
+	cmd.Flags().BoolVar(&signCBOM, "sign-cbom", false, "Wrap the CBOM in an envelope signed with an ephemeral Ed25519 key: integrity checksum only (no provenance); only applies when --format cbom")
 	cmd.Flags().IntVar(&dataLifetimeYears, "data-lifetime-years", 0,
 		`Expected data retention period in years. Used for both QRS penalty adjustment and
 the Mosca HNDL inequality calculation (surplus = shelf_life + migration_lag - time_to_CRQC).
@@ -450,6 +508,7 @@ Overrides --sector when both are provided.`)
 		TLSDetectPref:     &tlsDetectPref,
 		TLSMaxProbes:      &tlsMaxProbes,
 		SkipTLS12Fallback: &skipTLS12Fallback,
+		SkipDualCertProbe: &skipDualCertProbe,
 		Verbose:           &verbose,
 		CTLookupTargets:   &ctLookupTargets,
 		CTLookupFromECH:   &ctLookupFromECH,
@@ -464,7 +523,7 @@ Overrides --sector when both are provided.`)
 	// HNDL Mosca sector preset flag
 	cmd.Flags().StringVar(&sector, "sector", "",
 		`Industry sector preset for Mosca HNDL shelf-life (case-insensitive).
-Presets: medical=30y, finance=7y, state=50y, infra=20y, code=5y, generic=10y.
+Presets: medical=30y, finance=7y, state=50y, gov=25y, infra=20y, telecom=10y, code=5y, generic=10y.
 --data-lifetime-years takes precedence when both are set.`)
 
 	return cmd

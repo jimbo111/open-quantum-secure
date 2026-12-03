@@ -399,27 +399,29 @@ func TestSnippetContentSanity(t *testing.T) {
 // TestRuntimeHints checks that language-specific runtime version annotations
 // appear when appropriate.
 func TestRuntimeHints(t *testing.T) {
-	t.Run("go ECDH->KEM mentions Go 1.24 only for TLS alg", func(t *testing.T) {
-		// X25519 is a TLS KEM alg — the Go snippet should mention Go 1.24.
+	t.Run("go ECDH->KEM mentions crypto/tls default only for TLS alg", func(t *testing.T) {
+		// X25519 is a TLS KEM alg — the Go snippet should carry the crypto/tls note.
 		s := GenerateSnippet("tls.go", "X25519", "key-exchange", "ML-KEM-768")
 		if s == nil {
 			t.Fatal("want snippet, got nil")
 		}
-		if !strings.Contains(s.After, "1.24") {
-			t.Errorf("expected Go 1.24 runtime hint in After for X25519, got:\n%s", s.After)
+		if !strings.Contains(s.After, "crypto/tls") || !strings.Contains(s.After, "CurvePreferences is nil") {
+			t.Errorf("expected crypto/tls default-hybrid note in After for X25519, got:\n%s", s.After)
 		}
 	})
 
-	t.Run("go plain ECDH without TLS primitive omits Go 1.24 hint", func(t *testing.T) {
+	t.Run("go plain ECDH without TLS primitive omits crypto/tls note", func(t *testing.T) {
 		// ECDH with generic "key-agree" primitive — isTLS is false.
 		s := GenerateSnippet("exchange.go", "ECDH", "key-agree", "ML-KEM-768")
 		if s == nil {
 			t.Fatal("want snippet, got nil")
 		}
 		// isTLS check: algUpper != "ECDHE" && algUpper != "X25519",
-		// primitive "key-agree" does not contain "tls" → no Go 1.24 hint.
-		if strings.Contains(s.After, "1.24") {
-			t.Errorf("did not expect Go 1.24 hint for plain ECDH key-agree, got:\n%s", s.After)
+		// primitive "key-agree" does not contain "tls" → no crypto/tls note.
+		// (The crypto/mlkem import itself carries a "Go 1.24+" version hint
+		// now that the snippet uses the standard library.)
+		if strings.Contains(s.After, "crypto/tls") {
+			t.Errorf("did not expect crypto/tls note for plain ECDH key-agree, got:\n%s", s.After)
 		}
 	})
 
@@ -864,8 +866,8 @@ func TestPQCStandard(t *testing.T) {
 // returns nil without panicking.
 func TestUnrecognisedExtensions(t *testing.T) {
 	extensions := []string{
-		".kt", ".rb", ".php", ".sh", ".bash", ".zsh", ".fish",
-		".lock", ".sum", ".mod", ".bazel", ".gradle", ".tf",
+		".sh", ".bash", ".zsh", ".fish",
+		".lock", ".sum", ".mod", ".bazel", ".gradle",
 		".lua", ".ex", ".exs", ".elm", ".clj", ".hs", ".ml",
 	}
 

@@ -4,6 +4,8 @@ package suppress
 
 import (
 	"bufio"
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,18 +56,34 @@ var directivePattern = regexp.MustCompile(
 		`\s*$`,
 )
 
+// Options selects which suppression sources a Scanner honours.
+type Options struct {
+	// SkipIgnoreFile disables <root>/.oqs-ignore. The file ships with the
+	// scanned repository, so a caller that does not trust the repository's
+	// own configuration can refuse to let it hide findings.
+	SkipIgnoreFile bool
+}
+
 // NewScanner creates a suppression scanner. It loads .oqs-ignore from rootPath
 // if the file exists.
 func NewScanner(rootPath string) (*Scanner, error) {
+	return NewScannerWithOptions(rootPath, Options{})
+}
+
+// NewScannerWithOptions is NewScanner with control over the suppression
+// sources.
+func NewScannerWithOptions(rootPath string, opts Options) (*Scanner, error) {
 	s := &Scanner{
 		rootPath:    rootPath,
 		suppressMap: make(map[string][]Suppression),
 	}
 
 	// Load .oqs-ignore if present.
-	ignorePath := filepath.Join(rootPath, ".oqs-ignore")
-	if data, err := os.ReadFile(ignorePath); err == nil {
-		s.ignorePatterns = parseIgnoreFile(string(data))
+	if !opts.SkipIgnoreFile {
+		ignorePath := filepath.Join(rootPath, ".oqs-ignore")
+		if data, err := os.ReadFile(ignorePath); err == nil {
+			s.ignorePatterns = parseIgnoreFile(string(data))
+		}
 	}
 
 	return s, nil
@@ -85,21 +103,63 @@ func parseIgnoreFile(content string) []string {
 	return patterns
 }
 
-// ScanFile reads a source file and extracts suppression directives.
+const (
+	// maxInlineScanBytes bounds the files searched for inline directives.
+	// Directives live in source and config text; a finding in a multi-megabyte
+	// artifact (a binary, a minified bundle, a log) cannot carry one, and
+	// reading such files once per scan is pure cost.
+	maxInlineScanBytes = 2 << 20
+	// binarySniffBytes is how much of a file is checked for NUL bytes.
+	binarySniffBytes = 8 << 10
+)
+
+// ScanFile reads a source file and extracts suppression directives. Files
+// that cannot hold a directive — larger than 2 MB, or binary (a NUL byte in
+// the first 8 KB) — yield no suppressions without being read in full.
 func (s *Scanner) ScanFile(filePath string) ([]Suppression, error) {
-	data, err := os.ReadFile(filePath)
+	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, err
 	}
-	return s.scanContent(filePath, string(data)), nil
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxInlineScanBytes {
+		return nil, nil
+	}
+
+	br := bufio.NewReaderSize(f, binarySniffBytes)
+	head, err := br.Peek(binarySniffBytes)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	if bytes.IndexByte(head, 0) >= 0 {
+		return nil, nil
+	}
+	return s.scanLines(filePath, br), nil
 }
 
 // scanContent extracts suppression directives from file content.
 func (s *Scanner) scanContent(filePath, content string) []Suppression {
+	return s.scanLines(filePath, strings.NewReader(content))
+}
+
+// scanLines extracts suppression directives from a stream, one line at a time.
+func (s *Scanner) scanLines(filePath string, r io.Reader) []Suppression {
 	var suppressions []Suppression
-	lines := strings.Split(content, "\n")
-	for i, line := range lines {
-		lineNum := i + 1
+	sc := bufio.NewScanner(r)
+	// A single line may be as long as the largest file ScanFile accepts.
+	sc.Buffer(make([]byte, 0, 64<<10), maxInlineScanBytes+1)
+	lineNum := 0
+	for sc.Scan() {
+		lineNum++
+		line := sc.Text()
+		if !strings.Contains(line, "oqs:ignore") {
+			continue
+		}
 		trimmed := strings.TrimSpace(line)
 		// Strip string-literal contents before matching so that a directive
 		// appearing INSIDE "..." / `...` / '...' is not mistaken for a real
@@ -136,16 +196,36 @@ func (s *Scanner) scanContent(filePath, content string) []Suppression {
 	return suppressions
 }
 
-// IsSuppressed checks if a finding at (filePath, line, algorithm) is suppressed.
-// It checks both .oqs-ignore patterns and inline directives.
-// The directive suppresses the same line AND the next line (like // nolint in Go).
-func (s *Scanner) IsSuppressed(filePath string, line int, algorithm string) bool {
-	// Check .oqs-ignore patterns first
+// IsIgnoredPath reports whether filePath matches .oqs-ignore, counting the hit
+// in Stats. It never opens filePath, so it is the right check for findings
+// that have no line-addressable source: network endpoints and members of
+// archives.
+func (s *Scanner) IsIgnoredPath(filePath string) bool {
 	if s.MatchesIgnorePattern(filePath) {
 		s.mu.Lock()
 		s.stats.SuppressedByIgnore++
 		s.mu.Unlock()
 		return true
+	}
+	return false
+}
+
+// isSyntheticPath reports whether a finding location is an engine-made label
+// such as "(tls-probe)/host:443#kex" rather than a file on disk.
+func isSyntheticPath(filePath string) bool {
+	return strings.HasPrefix(filePath, "(")
+}
+
+// IsSuppressed checks if a finding at (filePath, line, algorithm) is suppressed.
+// It checks both .oqs-ignore patterns and inline directives.
+// The directive suppresses the same line AND the next line (like // nolint in Go).
+func (s *Scanner) IsSuppressed(filePath string, line int, algorithm string) bool {
+	// Check .oqs-ignore patterns first
+	if s.IsIgnoredPath(filePath) {
+		return true
+	}
+	if isSyntheticPath(filePath) {
+		return false
 	}
 
 	// Check inline directives with double-check pattern to prevent TOCTOU race.
@@ -155,10 +235,9 @@ func (s *Scanner) IsSuppressed(filePath string, line int, algorithm string) bool
 
 	if !loaded {
 		// Lazy-load suppressions for this file (outside lock for I/O).
-		sups, err := s.ScanFile(filePath)
-		if err != nil {
-			return false
-		}
+		// A read error is remembered as "no directives" so an unreadable
+		// file is not reopened for every finding located in it.
+		sups, _ := s.ScanFile(filePath)
 		// Double-check: another goroutine may have loaded this file while we
 		// were reading it. Only store if still absent.
 		s.mu.Lock()

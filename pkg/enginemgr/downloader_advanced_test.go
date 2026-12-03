@@ -620,6 +620,11 @@ func TestAdvanced_ReadOnlyInstallDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("read-only directory semantics differ on Windows")
 	}
+	// Permission bits do not bind root (CAP_DAC_OVERRIDE): the write
+	// succeeds and there is nothing to assert. CI runs unprivileged.
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: read-only directory permissions are not enforced")
+	}
 
 	body, hash := makeBody("binary-content")
 	ts, client := newTLSTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

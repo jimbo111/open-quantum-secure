@@ -13,11 +13,14 @@ func versionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "Print version and detected engines",
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			v := strings.TrimPrefix(version, "v")
 			fmt.Printf("oqs-scanner v%s\n\n", v)
 
-			orch := buildOrchestrator()
+			orch, err := buildOrchestrator("")
+			if err != nil {
+				return err
+			}
 			fmt.Println("Engines:")
 			for _, e := range orch.Engines() {
 				status := "unavailable"
@@ -31,6 +34,7 @@ func versionCmd() *cobra.Command {
 					strings.Join(e.SupportedLanguages(), ","),
 				)
 			}
+			return nil
 		},
 	}
 }

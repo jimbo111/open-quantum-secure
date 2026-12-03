@@ -476,10 +476,10 @@ func TestClassifyAlgorithm_X25519KyberDraft_IsDeprecated(t *testing.T) {
 				t.Errorf("ClassifyAlgorithm(%q, %q, 0).Risk = %q, want %q (deprecated-check must fire before vulnerable-prefix-match)",
 					tt.algName, tt.primitive, got.Risk, RiskDeprecated)
 			}
-			// Severity for deprecated algorithms is Critical.
-			if got.Severity != SeverityCritical {
+			// Pre-standard PQC is superseded, not classically broken: Medium.
+			if got.Severity != SeverityMedium {
 				t.Errorf("ClassifyAlgorithm(%q, %q, 0).Severity = %q, want %q",
-					tt.algName, tt.primitive, got.Severity, SeverityCritical)
+					tt.algName, tt.primitive, got.Severity, SeverityMedium)
 			}
 			// HNDLRisk must be empty (deprecated, not a quantum harvest risk).
 			if got.HNDLRisk != "" {

@@ -199,6 +199,10 @@ func TestWriteCSV_ThreeFindings(t *testing.T) {
 		"pqcPresent", "pqcMaturity", "negotiatedGroupName", "handshakeVolumeClass",
 		"handshakeBytes", "file", "line", "sourceEngine", "reachable",
 		"partialInventory", "partialInventoryReason", "dedupeKey",
+		// Migration-planning columns, appended so existing positions hold.
+		"library", "version", "mode", "curve", "hndlRisk", "migrationEffort",
+		"recommendation", "targetAlgorithm", "targetStandard", "corroboratedBy",
+		"relativeFile",
 	}
 	if len(header) != len(wantCols) {
 		t.Fatalf("header has %d columns, want %d", len(header), len(wantCols))

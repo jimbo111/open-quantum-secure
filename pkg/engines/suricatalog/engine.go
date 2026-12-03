@@ -39,7 +39,15 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 
 	recs, err := readEveJSON(ctx, opts.SuricataEvePath)
 	if err != nil {
-		return nil, fmt.Errorf("suricata-log: eve.json: %w", err)
+		// A log that could not be read to the end (decompression cap,
+		// truncated gzip from a live rotation, I/O error) still yielded real
+		// observations up to that point. Keep them and warn that the
+		// inventory is partial; only cancellation, or a failure before the
+		// first record, is an error.
+		if ctx.Err() != nil || len(recs) == 0 {
+			return nil, fmt.Errorf("suricata-log: eve.json: %w", err)
+		}
+		warnf("eve.json: stopped early (%v); keeping %d TLS record(s) read so far — inventory is partial", err, len(recs))
 	}
 
 	var all []findings.UnifiedFinding
@@ -51,8 +59,8 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 }
 
 // openLogFile opens path for reading with symlink/non-regular-file rejection and
-// transparent gzip decompression. The returned ReadCloser is always size-capped
-// at maxDecompressedBytes. Caller must call Close() on the returned value.
+// transparent gzip decompression (size-capped for .gz only — see
+// openMaybeGzip). Caller must call Close() on the returned value.
 func openLogFile(path string) (io.ReadCloser, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {

@@ -1,0 +1,41 @@
+Language: java
+
+--- Before ---
+import javax.crypto.KeyAgreement;
+
+KeyAgreement ka = KeyAgreement.getInstance("ECDH");
+ka.init(privateKey);
+ka.doPhase(peerPublicKey, true);
+byte[] sharedSecret = ka.generateSecret();
+
+--- After ---
+// JDK 24+ (JEP 496): ML-KEM is in the standard library, no provider needed.
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.spec.NamedParameterSpec;
+import javax.crypto.KEM;
+import javax.crypto.SecretKey;
+
+KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-KEM");
+kpg.initialize(NamedParameterSpec.ML_KEM_768);
+KeyPair kp = kpg.generateKeyPair();
+
+// Sender: encapsulate to the recipient's public key.
+KEM kem = KEM.getInstance("ML-KEM");
+KEM.Encapsulated enc = kem.newEncapsulator(kp.getPublic()).encapsulate();
+SecretKey senderKey = enc.key();
+byte[] ciphertext = enc.encapsulation();
+
+// Recipient: recover the same shared secret.
+SecretKey recipientKey = kem.newDecapsulator(kp.getPrivate()).decapsulate(ciphertext);
+
+// JDK 21 and earlier: add Bouncy Castle 1.79+ (bcprov-jdk18on) and use its "BC" provider:
+//   import org.bouncycastle.jce.provider.BouncyCastleProvider;
+//   import org.bouncycastle.jcajce.spec.MLKEMParameterSpec;
+//   Security.addProvider(new BouncyCastleProvider());
+//   KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-KEM", "BC");
+//   kpg.initialize(MLKEMParameterSpec.ml_kem_768);
+//   KEM kem = KEM.getInstance("ML-KEM", "BC");  // javax.crypto.KEM exists since JDK 21
+
+--- Explanation ---
+Replace ECDH key agreement with ML-KEM-768 (FIPS 203) via the JDK 24+ built-in ML-KEM provider (Bouncy Castle "BC" provider on older JDKs). For TLS and other protocol use prefer the hybrid X25519MLKEM768 group; for HPKE-style encryption prefer X-Wing.

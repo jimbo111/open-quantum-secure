@@ -134,7 +134,7 @@ func TestProbeSigAlg_AlertBeforeSH(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 4096)
 		c.SetReadDeadline(time.Now().Add(200 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		sendAlertRecord(c)
 	})
 
@@ -153,7 +153,7 @@ func TestProbeSigAlg_ZeroTimeout(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 4096)
 		c.SetReadDeadline(time.Now().Add(200 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		sendAlertRecord(c)
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -174,8 +174,8 @@ func TestProbeSigAlg_AcceptedProvisionally(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 8192)
 		c.SetReadDeadline(time.Now().Add(500 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
-		sendMinimalServerHello(c, 0x001d) // SH; connection closes when handler returns
+		c.Read(buf)                                               //nolint:errcheck
+		sendMinimalServerHello(c, 0x001d)                         // SH; connection closes when handler returns
 	})
 	accepted, err := probeSigAlg(context.Background(), addr, "", 5*time.Second, 0x0804)
 	if err != nil {
@@ -186,22 +186,24 @@ func TestProbeSigAlg_AcceptedProvisionally(t *testing.T) {
 	}
 }
 
-// TestProbeSigAlg_PostSHAlert covers the post-ServerHello Alert path: server
-// sends SH followed immediately by an Alert → provisionally rejected, no error.
-func TestProbeSigAlg_PostSHAlert(t *testing.T) {
+// TestProbeSigAlg_ServerHelloDecides: the verdict is "ServerHello versus
+// alert". Whatever follows the ServerHello is encrypted in TLS 1.3 (a
+// plaintext alert cannot legitimately appear there), so trailing bytes must
+// not flip an accepted scheme to rejected.
+func TestProbeSigAlg_ServerHelloDecides(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 8192)
 		c.SetReadDeadline(time.Now().Add(500 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		sendMinimalServerHello(c, 0x001d)
-		sendAlertRecord(c) // Alert immediately after SH
+		sendAlertRecord(c)
 	})
 	accepted, err := probeSigAlg(context.Background(), addr, "", 5*time.Second, 0x0804)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if accepted {
-		t.Error("expected accepted=false when server sends Alert immediately after ServerHello")
+	if !accepted {
+		t.Error("expected accepted=true once the server has sent a ServerHello")
 	}
 }
 
@@ -210,7 +212,7 @@ func TestEnumerateSigAlgs_ZeroTimeout(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 4096)
 		c.SetReadDeadline(time.Now().Add(200 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		sendAlertRecord(c)
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -229,7 +231,7 @@ func TestEnumerateSigAlgs_AcceptedScheme(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 8192)
 		c.SetReadDeadline(time.Now().Add(500 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		var first bool
 		once.Do(func() { first = true })
 		if first {
@@ -272,7 +274,7 @@ func TestProbeSigAlg_NoResponse(t *testing.T) {
 	addr := newGroupEnumLocalServer(t, func(c net.Conn) {
 		buf := make([]byte, 4096)
 		c.SetReadDeadline(time.Now().Add(200 * time.Millisecond)) //nolint:errcheck
-		c.Read(buf)                                                //nolint:errcheck
+		c.Read(buf)                                               //nolint:errcheck
 		// handler returns → defer c.Close() → EOF for the client
 	})
 	accepted, err := probeSigAlg(context.Background(), addr, "", 5*time.Second, 0x0804)
