@@ -112,6 +112,27 @@ jobs:
           "$RUNNER_TEMP/sshvenv/bin/pip" install --quiet asyncssh==2.24.2
           go test -count=1 -v -run 'TestE2E_' ./pkg/engines/sshprobe/
 
+      # TLS servers authenticated with real ML-DSA-44/65/87 certificates,
+      # alone and next to a classical certificate. The runner's system
+      # OpenSSL is 3.0, so the server runs on uv's standalone CPython, which
+      # bundles OpenSSL 3.5. A skip here would hide a regression, so the
+      # step checks the OpenSSL version first and fails on any skip.
+      - name: tls-probe against live OpenSSL 3.5 ML-DSA servers
+        env:
+          OQS_TLS_MLDSA_E2E: "1"
+          OQS_TLS_MLDSA_E2E_PYTHON: ${{ runner.temp }}/mldsavenv/bin/python
+        run: |
+          set -euo pipefail
+          pipx install uv==0.13.12
+          uv venv -q -p 3.13 --managed-python "$RUNNER_TEMP/mldsavenv"
+          uv pip install -q -p "$RUNNER_TEMP/mldsavenv/bin/python" cryptography==51.0.0
+          "$OQS_TLS_MLDSA_E2E_PYTHON" -c 'import ssl, sys; print(ssl.OPENSSL_VERSION); sys.exit(ssl.OPENSSL_VERSION_INFO < (3, 5))'
+          go test -count=1 -v -run 'TestE2E_' ./pkg/engines/tlsprobe/ | tee "$RUNNER_TEMP/mldsa.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/mldsa.log"; then
+            echo "ML-DSA e2e test skipped; it must run in CI" >&2
+            exit 1
+          fi
+
   bench:
     name: Benchmark Regression
     runs-on: ubuntu-latest
