@@ -274,3 +274,25 @@ func TestScan_NotAvailable(t *testing.T) {
 		t.Error("expected error when binary not available")
 	}
 }
+
+// cbomkit-theia gives openssl.cnf components no line, so two AES suites in
+// one file share file:line. Both key sizes must survive the adapter (found
+// against the real v1.1.2 binary: AES256 GCM was dropped behind AES128 GCM).
+func TestNormalize_SameLineDifferentKeySizesKept(t *testing.T) {
+	occ := &rawEvidence{Occurrences: []rawOccurrence{{Location: "/r/etc/ssl/openssl.cnf"}}}
+	alg := &rawCryptoProp{AssetType: "algorithm"}
+	bom := rawBOM{Components: []rawComponent{
+		{Type: "cryptographic-asset", Name: "AES128 GCM", CryptoProperties: alg, Evidence: occ},
+		{Type: "cryptographic-asset", Name: "AES256 GCM", CryptoProperties: alg, Evidence: occ},
+		{Type: "cryptographic-asset", Name: "AES256 GCM", CryptoProperties: alg, Evidence: occ},
+	}}
+	sizes := map[int]int{}
+	for _, f := range normalize(bom, "/r") {
+		if f.Algorithm != nil && f.Algorithm.Name == "AES" && f.Algorithm.Mode == "GCM" {
+			sizes[f.Algorithm.KeySize]++
+		}
+	}
+	if sizes[128] != 1 || sizes[256] != 1 || len(sizes) != 2 {
+		t.Errorf("AES-GCM key sizes = %v, want one each of 128 and 256", sizes)
+	}
+}

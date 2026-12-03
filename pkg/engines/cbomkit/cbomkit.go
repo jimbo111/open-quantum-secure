@@ -201,8 +201,17 @@ func normalize(bom rawBOM, targetPath string) []findings.UnifiedFinding {
 
 	var result []findings.UnifiedFinding
 	seen := map[string]bool{}
+	// cbomkit-theia gives config-file components no line, so every
+	// algorithm in an openssl.cnf lands on the same file:line. DedupeKey
+	// ignores key size and mode on purpose (cross-engine corroboration), so
+	// "AES128 GCM" and "AES256 GCM" would collapse here and the larger key
+	// would be lost before the orchestrator's conservative merge sees it.
 	add := func(f findings.UnifiedFinding) {
-		if key := f.DedupeKey(); !seen[key] {
+		key := f.DedupeKey()
+		if f.Algorithm != nil {
+			key += "|" + strconv.Itoa(f.Algorithm.KeySize) + "|" + f.Algorithm.Mode
+		}
+		if !seen[key] {
 			seen[key] = true
 			result = append(result, f)
 		}
