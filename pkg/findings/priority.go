@@ -114,41 +114,88 @@ func SortByPriority(ff []UnifiedFinding) {
 	})
 }
 
-// IsTestFile returns true if the file path matches common test file patterns.
+// IsTestFile returns true if the file path matches common test, fixture or
+// example-code patterns: code that is not shipped to production.
+//
+// File names (the stem is the base name without its extension):
+//
+//	*_test.go *_test.py *_test.rb *_test.rs *_test.c *_test.cc *_test.cpp
+//	test_*.py  conftest.py
+//	*.test.{js,jsx,ts,tsx,mjs,cjs}  *.spec.{js,jsx,ts,tsx,mjs,cjs}
+//	*Test.java *Tests.java *IT.java *Test.kt *Tests.kt *Test.scala
+//	*Tests.cs *Test.cs  *Test.php  *_spec.rb
+//
+// Directories, anywhere in the path: test, tests, __tests__, testdata,
+// test_fixtures, testutil, spec, specs, fixtures, __fixtures__, __mocks__,
+// examples, example, e2e.
 func IsTestFile(path string) bool {
 	base := filepath.Base(path)
 	lower := strings.ToLower(base)
 	normalized := strings.ToLower(filepath.ToSlash(path))
 
-	// Suffix patterns
-	if strings.HasSuffix(lower, "_test.go") ||
-		strings.HasSuffix(lower, "_test.py") ||
-		strings.HasSuffix(lower, ".test.js") ||
-		strings.HasSuffix(lower, ".test.ts") ||
-		strings.HasSuffix(lower, ".test.tsx") ||
-		strings.HasSuffix(lower, ".test.jsx") ||
-		strings.HasSuffix(lower, ".spec.js") ||
-		strings.HasSuffix(lower, ".spec.ts") ||
-		strings.HasSuffix(lower, ".spec.tsx") {
+	// Case-insensitive suffix patterns.
+	for _, suffix := range testFileSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	// Python: test_*.py and conftest.py.
+	if strings.HasSuffix(lower, ".py") && (strings.HasPrefix(lower, "test_") || lower == "conftest.py") {
 		return true
 	}
-
-	// Directory patterns
-	testDirs := []string{"/test/", "/tests/", "/__tests__/", "/testdata/", "/test_fixtures/", "/testutil/"}
-	for _, d := range testDirs {
-		if strings.Contains(normalized, d) {
-			return true
+	// JVM / .NET / PHP class-name conventions. Matched case-sensitively on
+	// the stem so "Contest.java" or "latest.cs" are not test files.
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	if suffixes, ok := testClassSuffixes[strings.ToLower(ext)]; ok {
+		for _, suffix := range suffixes {
+			if len(stem) > len(suffix) && strings.HasSuffix(stem, suffix) {
+				return true
+			}
 		}
 	}
 
-	// Check if path starts with test directory
-	for _, d := range testDirs {
-		if strings.HasPrefix(normalized, strings.TrimPrefix(d, "/")) {
+	// Directory patterns: a path component, at any depth.
+	dir := normalized
+	if i := strings.LastIndex(dir, "/"); i >= 0 {
+		dir = dir[:i]
+	} else {
+		dir = ""
+	}
+	for _, seg := range strings.Split(dir, "/") {
+		if testDirNames[seg] {
 			return true
 		}
 	}
-
 	return false
+}
+
+// testFileSuffixes are lower-case base-name suffixes that mark a test file.
+var testFileSuffixes = []string{
+	"_test.go", "_test.py", "_test.rb", "_test.rs", "_test.c", "_test.cc", "_test.cpp",
+	"_spec.rb",
+	".test.js", ".test.jsx", ".test.ts", ".test.tsx", ".test.mjs", ".test.cjs",
+	".spec.js", ".spec.jsx", ".spec.ts", ".spec.tsx", ".spec.mjs", ".spec.cjs",
+}
+
+// testClassSuffixes maps an extension to the class-name suffixes its test
+// frameworks use (JUnit/Surefire/Failsafe, NUnit/xUnit, PHPUnit).
+var testClassSuffixes = map[string][]string{
+	".java":  {"Test", "Tests", "TestCase", "IT"},
+	".kt":    {"Test", "Tests"},
+	".scala": {"Test", "Tests", "Spec"},
+	".cs":    {"Test", "Tests"},
+	".php":   {"Test"},
+}
+
+// testDirNames are lower-case directory names whose content is test,
+// fixture or example code.
+var testDirNames = map[string]bool{
+	"test": true, "tests": true, "__tests__": true, "testdata": true,
+	"test_fixtures": true, "testutil": true,
+	"spec": true, "specs": true,
+	"fixtures": true, "__fixtures__": true, "__mocks__": true,
+	"examples": true, "example": true, "e2e": true,
 }
 
 // IsGeneratedFile returns true if the file path matches common generated file patterns.
@@ -225,4 +272,38 @@ func scanRelative(path, targetPath string) string {
 		rel = filepath.Base(path)
 	}
 	return "/" + filepath.ToSlash(rel)
+}
+
+// IsNonProduction reports whether a finding sits in code that does not ship:
+// a test, fixture or example file, or generated code. Such findings stay in
+// every report (marked testFile / generatedFile) but by default do not count
+// toward the readiness score, the agility actions, or the --fail-on and
+// max-quantum-vulnerable policy gates.
+//
+// A scan run with --include-tests sets CountNonProduction on its findings,
+// which makes this predicate false for them: they are then scored and gated
+// like production code while keeping their markers.
+func IsNonProduction(f *UnifiedFinding) bool {
+	return (f.TestFile || f.GeneratedFile) && !f.CountNonProduction
+}
+
+// ProductionOnly returns the findings for which IsNonProduction is false. The
+// input slice is not modified.
+func ProductionOnly(ff []UnifiedFinding) []UnifiedFinding {
+	n := 0
+	for i := range ff {
+		if IsNonProduction(&ff[i]) {
+			n++
+		}
+	}
+	if n == 0 {
+		return ff
+	}
+	out := make([]UnifiedFinding, 0, len(ff)-n)
+	for i := range ff {
+		if !IsNonProduction(&ff[i]) {
+			out = append(out, ff[i])
+		}
+	}
+	return out
 }

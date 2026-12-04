@@ -283,13 +283,13 @@ func TestCppRulesMirrorOpenSSLRules(t *testing.T) {
 func TestScanArgs_ExcludePatternsBecomeGlobs(t *testing.T) {
 	got := scanArgs("/src", "/tmp/rules.yml", []string{"vendor/**", "", "  ", "!keep/**", "**/*_test.go", "*.min.js"})
 	want := []string{
-		"scan", "/src", "--json", "--rule", "/tmp/rules.yml",
+		"scan", "/src", "--json=compact", "--rule", "/tmp/rules.yml",
 		"--globs", "!**/vendor/**", "--globs", "!**/*_test.go", "--globs", "!**/*.min.js",
 	}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("scanArgs = %q\nwant      %q", got, want)
 	}
-	if got := scanArgs("/src", "", nil); strings.Join(got, " ") != "scan /src --json" {
+	if got := scanArgs("/src", "", nil); strings.Join(got, " ") != "scan /src --json=compact" {
 		t.Errorf("scanArgs without rules/excludes = %q", got)
 	}
 }

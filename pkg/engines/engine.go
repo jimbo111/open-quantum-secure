@@ -76,11 +76,27 @@ type ScanOptions struct {
 	EngineNames     []string // empty = all available engines
 	ExcludePatterns []string // glob patterns to exclude from scan
 	Mode            ScanMode // full, quick, or diff
-	ChangedFiles    []string // for diff mode: only scan these files (relative to TargetPath)
+	ChangedFiles    []string // the files that changed (relative to TargetPath): the diff of a diff scan, the stale files of an incremental scan. See OnlyChangedFiles.
 	ImpactGraph     bool     // enable Tier 2.5 forward impact analysis
 	MaxImpactHops   int      // maximum forward hops for impact analysis (0 = default 10)
 	ScanType        string   // "source" (default), "binary", or "all"
 	BinaryPaths     []string // explicit binary artifact paths to scan
+
+	// OnlyChangedFiles tells engines that ChangedFiles is the complete list
+	// of files to scan: everything else is either out of scope (diff mode,
+	// which implies it) or served from the incremental cache. Engines that
+	// analyze files independently then scan just those files (see
+	// ChangedTargets); the others scan the tree and the orchestrator
+	// filters their output.
+	OnlyChangedFiles bool
+	// IncludeVendored turns off the default exclusions (dependency and
+	// build-output directories, minified bundles — see
+	// DefaultExcludePatterns). ExcludePatterns still apply.
+	IncludeVendored bool
+	// IncludeTests makes findings in test, fixture, example and generated
+	// files count toward the readiness score and the policy gates. They are
+	// reported (marked testFile / generatedFile) either way.
+	IncludeTests bool
 
 	// Incremental scan options (Phase 9).
 	Incremental bool   // enable incremental mode: skip unchanged files using cache
@@ -94,6 +110,12 @@ type ScanOptions struct {
 	// that does not trust repository-supplied configuration sets this. Inline
 	// oqs:ignore directives still apply unless NoSuppress is also set.
 	IgnoreRepoSuppressions bool
+
+	// SkipFiles are absolute paths of files this run writes its reports to
+	// (--output and friends). Findings located in them, or in any file
+	// recognised as one of this scanner's own reports, are dropped — see
+	// FilterOwnReports.
+	SkipFiles []string
 
 	// TLS probe options (Phase: TLS Network Scan).
 	TLSTargets     []string // host:port targets to probe (empty = skip tls-probe engine)

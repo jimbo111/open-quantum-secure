@@ -212,6 +212,39 @@ func printComplianceResult(prefix string, fw compliance.Framework, results []fin
 	return pass
 }
 
+// policyInputs returns what the policy gates are evaluated on: the findings
+// in production code, and the per-risk counts over those findings.
+//
+// Findings in test, fixture, example and generated files are reported and
+// marked, but a private key in x_test.go is not a reason to fail a build:
+// --fail-on, blocked/allowed algorithms, maxQuantumVulnerable and requirePQC
+// ignore them. A scan run with --include-tests counts them like any other
+// finding (findings.IsNonProduction is then false for all of them).
+func policyInputs(results []findings.UnifiedFinding, scanResult output.ScanResult) ([]findings.UnifiedFinding, policy.ScanSummary) {
+	summary := policy.ScanSummary{
+		QuantumVulnerable: scanResult.Summary.QuantumVulnerable,
+		QuantumSafe:       scanResult.Summary.QuantumSafe,
+		QuantumResistant:  scanResult.Summary.QuantumResistant,
+	}
+	for i := range results {
+		if !findings.IsNonProduction(&results[i]) {
+			continue
+		}
+		switch results[i].QuantumRisk {
+		case findings.QRVulnerable:
+			summary.QuantumVulnerable--
+		case findings.QRSafe:
+			summary.QuantumSafe--
+		case findings.QRResistant:
+			summary.QuantumResistant--
+		}
+	}
+	summary.QuantumVulnerable = max(summary.QuantumVulnerable, 0)
+	summary.QuantumSafe = max(summary.QuantumSafe, 0)
+	summary.QuantumResistant = max(summary.QuantumResistant, 0)
+	return findings.ProductionOnly(results), summary
+}
+
 // evaluatePolicy runs policy evaluation and returns errFailOn if violations are found.
 func evaluatePolicy(cfg config.Config, failOn string, results []findings.UnifiedFinding, scanResult output.ScanResult) error {
 	// Normalise the threshold so messages show the canonical value and an
@@ -236,17 +269,11 @@ func evaluatePolicy(cfg config.Config, failOn string, results []findings.Unified
 	if err := pol.Validate(); err != nil {
 		return err
 	}
-	summary := policy.ScanSummary{
-		QuantumVulnerable: scanResult.Summary.QuantumVulnerable,
-		QuantumSafe:       scanResult.Summary.QuantumSafe,
-		QuantumResistant:  scanResult.Summary.QuantumResistant,
-	}
+	results, summary := policyInputs(results, scanResult)
 	setAgilitySummary(&summary, scanResult)
 	policyResult := policy.Evaluate(pol, results, scanResult.QRS, summary)
 	if !policyResult.Pass {
-		for _, v := range policyResult.Violations {
-			fmt.Fprintf(os.Stderr, "Policy violation [%s]: %s\n", v.Rule, v.Message)
-		}
+		printPolicyViolations(os.Stderr, "", policyResult.Violations, failOn, scanResult.Target)
 		return errFailOn
 	}
 	return nil
@@ -364,17 +391,11 @@ func evaluatePolicyAdvisory(cfg config.Config, failOn string, results []findings
 	if err := pol.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "WARNING: [ADVISORY] policy validation: %s\n", err)
 	}
-	summary := policy.ScanSummary{
-		QuantumVulnerable: scanResult.Summary.QuantumVulnerable,
-		QuantumSafe:       scanResult.Summary.QuantumSafe,
-		QuantumResistant:  scanResult.Summary.QuantumResistant,
-	}
+	results, summary := policyInputs(results, scanResult)
 	setAgilitySummary(&summary, scanResult)
 	policyResult := policy.Evaluate(pol, results, scanResult.QRS, summary)
 	if !policyResult.Pass {
-		for _, v := range policyResult.Violations {
-			fmt.Fprintf(os.Stderr, "[ADVISORY] Policy violation [%s]: %s\n", v.Rule, v.Message)
-		}
+		printPolicyViolations(os.Stderr, "[ADVISORY] ", policyResult.Violations, failOn, scanResult.Target)
 	}
 }
 

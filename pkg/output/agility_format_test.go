@@ -207,9 +207,11 @@ func TestCSV_AgilityColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := rows[0]
-	n := len(h)
+	// The identity columns (ruleId, fingerprint, baselineState) follow the
+	// agility columns; everything before them keeps its position.
+	n := len(h) - 3
 	if h[n-3] != "algorithmSource" || h[n-2] != "pqcReady" || h[n-1] != "pqcMinVersion" {
-		t.Fatalf("agility columns must be appended last, header tail = %v", h[n-3:])
+		t.Fatalf("agility columns must follow relativeFile, header tail = %v", h[n-3:])
 	}
 	if h[0] != "severity" || h[n-4] != "relativeFile" {
 		t.Errorf("existing column positions changed: %v", h)

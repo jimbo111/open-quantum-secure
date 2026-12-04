@@ -75,6 +75,7 @@ func scanCmd() *cobra.Command {
 		zeekSSLPath       string
 		zeekX509Path      string
 		suricataEvePath   string
+		ci                ciFlagVars
 	)
 
 	cmd := &cobra.Command{
@@ -90,6 +91,9 @@ Examples:
   oqs-scanner scan --quick                # fast pass: pattern/AST engines only
   oqs-scanner scan --require-source-engine --fail-on high   # CI gate
   oqs-scanner scan --path . --data-lifetime-years 30        # healthcare data
+  oqs-scanner scan --format sarif --output oqs.sarif --output-format json=oqs.json
+                                          # one scan, several reports
+  oqs-scanner scan --baseline main.json --fail-on high      # fail on new findings only
 
 --quick runs only the Tier 1 pattern/AST engines (ast-grep, cipherscope,
 cryptoscan, config and key-file scanners) and skips taint analysis, SBOM
@@ -99,8 +103,10 @@ pre-commit hook; run a full scan before relying on the result.
 Source code is only analyzed when a source engine (ast-grep, semgrep,
 cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 --require-source-engine turns that warning into exit code 2.`,
-		Args: cobra.MaximumNArgs(1),
+		Args:    cobra.MaximumNArgs(1),
+		PreRunE: preflightScanFlags,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			progress := progressWriter(cmd)
 			var pathErr error
 			targetPath, pathErr = resolveTargetPath(cmd, targetPath, args)
 			if pathErr != nil {
@@ -149,11 +155,29 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			if err := validateFailOn(failOn); err != nil {
 				return err
 			}
+			if err := validateTimeout(timeout); err != nil {
+				return err
+			}
+			warnDisplayFlagsIgnored(cmd, os.Stderr, format)
 			complianceFlags = expandComplianceAll(complianceFlags)
 			if err := validateComplianceFlags(complianceFlags); err != nil {
 				return err
 			}
 			if err := validateCIMode(ciMode); err != nil {
+				return err
+			}
+			if _, ok := output.LookupWriter(format); !ok {
+				return fmt.Errorf("unknown format: %s (supported: %v)", format, output.SupportedFormats())
+			}
+			extraOutputs, err := parseExtraOutputs(ci.extraOutputs)
+			if err != nil {
+				return err
+			}
+			if err := checkOutputCollision(outputFile, extraOutputs); err != nil {
+				return err
+			}
+			scanBaseline, err := loadBaseline(ci.baselinePath)
+			if err != nil {
 				return err
 			}
 
@@ -226,7 +250,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			if cmd.Flags().Changed("data-lifetime-years") || sector != "" {
 				surplus := quantum.ComputeHNDLSurplus(hndlShelfLife, 0, 0)
 				level := quantum.HNDLLevelFromSurplus(surplus)
-				fmt.Fprintf(os.Stderr, "HNDL sensitivity: %d years (Mosca surplus: %+d, level: %s)\n",
+				fmt.Fprintf(progress, "HNDL sensitivity: %d years (Mosca surplus: %+d, level: %s)\n",
 					hndlShelfLife, surplus, level)
 			}
 
@@ -234,7 +258,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 				return err
 			}
 
-			orch, err := buildOrchestratorWithProgress(absPath, os.Stderr)
+			orch, err := buildOrchestratorWithProgress(absPath, progress)
 			if err != nil {
 				return err
 			}
@@ -300,6 +324,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 				ZeekSSLPath:            zeekSSLPath,
 				ZeekX509Path:           zeekX509Path,
 				SuricataEvePath:        suricataEvePath,
+				SkipFiles:              reportSkipFiles(outputFile, extraOutputs, ci.baselinePath),
 			}
 			// --no-config means "do not trust repo-supplied scanner settings";
 			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
@@ -308,8 +333,10 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			if incremental && noCache {
 				fmt.Fprintf(os.Stderr, "WARNING: --no-cache overrides --incremental, performing full scan.\n")
 			} else if incremental {
-				fmt.Fprintf(os.Stderr, "Incremental mode enabled — unchanged files reuse cached findings.\n")
+				fmt.Fprintf(progress, "Incremental mode enabled — unchanged files reuse cached findings.\n")
 			}
+
+			applyScopeFlags(&opts)
 
 			// Show which engines will actually be used (mirrors Scan's filtering)
 			selected := orch.EffectiveEngines(opts)
@@ -330,11 +357,11 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			if quick {
 				modeLabel = " (quick mode: Tier 1 engines only, no impact graph)"
 			}
-			fmt.Fprintf(os.Stderr, "Scanning %s with %d engine(s)%s...\n", absPath, len(selected), modeLabel)
+			fmt.Fprintf(progress, "Scanning %s with %d engine(s)%s...\n", absPath, len(selected), modeLabel)
 			for _, e := range selected {
-				fmt.Fprintf(os.Stderr, "  • %s (tier %s, %s)\n", e.Name(), e.Tier(), strings.Join(e.SupportedLanguages(), ", "))
+				fmt.Fprintf(progress, "  • %s (tier %s, %s)\n", e.Name(), tierLabel(e.Tier()), strings.Join(e.SupportedLanguages(), ", "))
 			}
-			printUnavailableEnginesNote(os.Stderr, orch.Engines())
+			printUnavailableEnginesNote(progress, orch.Engines())
 
 			// Remote cache pre-scan: download cache if authenticated and enabled.
 			var (
@@ -363,17 +390,20 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			}
 
 			scanStart := time.Now()
-			results, impactResult, err := orch.ScanWithImpact(ctx, opts)
+			results, impactResult, scanMetrics, err := orch.ScanWithMetrics(ctx, opts)
 			scanDuration := time.Since(scanStart)
 			if err != nil {
-				return fmt.Errorf("scan failed: %w", err)
+				return scanFailure(err, timeout)
 			}
 			var usedEngineNames []string
 			for _, e := range selected {
 				usedEngineNames = append(usedEngineNames, e.Name())
 			}
 
-			fmt.Fprintf(os.Stderr, "Scan completed in %s — %d findings\n", scanDuration.Round(time.Millisecond), len(results))
+			fmt.Fprintf(progress, "Scan completed in %s — %d findings\n", scanDuration.Round(time.Millisecond), len(results))
+			if verbose {
+				printVerboseMetrics(os.Stderr, scanMetrics, results)
+			}
 			if sourceNotAnalyzed {
 				fmt.Fprintf(os.Stderr, "NOTE: source code was NOT analyzed — no source engine available (install ast-grep/semgrep; see 'oqs-scanner engines doctor').\n")
 			}
@@ -381,14 +411,19 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			// Data lifetime: log and compute multiplier before building the result.
 			lifetimeMult := quantum.DataLifetimeMultiplier(dataLifetimeYears)
 			if dataLifetimeYears > 0 {
-				fmt.Fprintf(os.Stderr, "Data lifetime: %d years (QRS multiplier: %.2f)\n", dataLifetimeYears, lifetimeMult)
+				fmt.Fprintf(progress, "Data lifetime: %d years (QRS multiplier: %.2f)\n", dataLifetimeYears, lifetimeMult)
 			}
 
 			scanResult := output.BuildResult(version, absPath, usedEngineNames, results,
-				output.WithDuration(scanDuration),
-				output.WithImpactResult(impactResult),
-				output.WithLifetimeMultiplier(lifetimeMult),
+				append(identityOptions(cmd, absPath, scanBaseline, failOn),
+					output.WithDuration(scanDuration),
+					output.WithImpactResult(impactResult),
+					output.WithLifetimeMultiplier(lifetimeMult),
+				)...,
 			)
+
+			markPartialQRS(&scanResult, sourceNotAnalyzed)
+			configureTableWriter(cmd, absPath, len(complianceFlags) > 0, scanMetrics)
 
 			if sourceNotAnalyzed && len(results) == 0 && format == "table" {
 				// "No findings detected" would be a false all-clear here.
@@ -398,6 +433,11 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			} else if err := writeOutput(cmd, format, outputFile, scanResult, signCBOM); err != nil {
 				return err
 			}
+			if err := writeExtraOutputs(cmd, extraOutputs, scanResult, signCBOM); err != nil {
+				return err
+			}
+			printBaselineSummary(os.Stderr, scanResult)
+			emitGitHubAnnotations(os.Stderr, scanResult, ciMode, format, outputFile)
 
 			// Remote cache post-scan: upload updated cache (non-fatal).
 			if remoteCache && !noCache && rcClient != nil {
@@ -408,6 +448,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			scanStore := newScanStore(cfg, apiKeyFlag)
 			projectName := resolveProjectFromInfo(cfg.Upload.Project, projInfo, absPath)
 			record := buildScanRecordFromInfo(scanResult, projInfo, scanDuration, dataLifetimeYears)
+			record.ScanMode = historyScanMode(quick, incremental && !noCache)
 			if saveErr := scanStore.SaveScan(ctx, projectName, record); saveErr != nil {
 				fmt.Fprintf(os.Stderr, "WARNING: failed to save scan history: %s\n", saveErr)
 			}
@@ -426,7 +467,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 					scanResult,
 					projectName,
 					resolveRemoteBranchFromInfo("", cfg.Cache.RemoteBranch, projInfo),
-					"full",
+					historyScanMode(quick, incremental && !noCache),
 					complianceViolationCount,
 					strings.Join(complianceFlags, ","),
 				)
@@ -449,16 +490,18 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			}
 
 			// Run both evaluations — compliance violations are always printed
-			// even if policy also fails (both produce exit code 1).
+			// even if policy also fails (both produce exit code 1). With
+			// --baseline only the new findings are evaluated.
+			gated, gatedResult := gatedView(results, scanResult)
 			switch ciMode {
 			case "silent":
 				// Skip policy and compliance output; findings saved to history only.
 			case "advisory":
-				evaluatePolicyAdvisory(cfg, failOn, results, scanResult)
-				evaluateComplianceAdvisory(complianceFlags, results)
+				evaluatePolicyAdvisory(cfg, failOn, gated, gatedResult)
+				evaluateComplianceAdvisory(complianceFlags, gated)
 			default: // "blocking"
-				policyErr := evaluatePolicy(cfg, failOn, results, scanResult)
-				complianceErr := evaluateCompliance(complianceFlags, results)
+				policyErr := evaluatePolicy(cfg, failOn, gated, gatedResult)
+				complianceErr := evaluateCompliance(complianceFlags, gated)
 				if policyErr != nil {
 					return policyErr
 				}
@@ -468,16 +511,19 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 		},
 	}
 
-	cmd.Flags().StringVar(&targetPath, "path", ".", "Directory to scan (default: current directory; may also be given as the [path] argument)")
+	cmd.Flags().StringVar(&targetPath, "path", ".", "Directory to scan; may also be given as the [path] argument")
 	cmd.Flags().BoolVar(&quick, "quick", false, "Quick mode: run only Tier 1 pattern/AST engines and skip taint, SBOM, binary engines and the impact graph")
 	cmd.Flags().BoolVar(&requireSourceEng, "require-source-engine", false, "Exit 2 when source files are present but no source-code engine (ast-grep, semgrep, cipherscope, cryptoscan) is available")
-	cmd.Flags().StringVar(&format, "format", "table", "Output format: json, table, sarif, cbom, html, csv")
+	cmd.Flags().StringVar(&format, "format", "table", "Output format: "+output.FormatHelp())
+	addCIFlags(cmd, &ci)
+	addScopeFlags(cmd)
+	addDisplayFlags(cmd)
 	cmd.Flags().IntVar(&timeout, "timeout", 300, "Scan timeout in seconds (0 = no timeout)")
 	cmd.Flags().IntVar(&maxFileMB, "max-file-mb", 50, "Skip files larger than this (MB)")
-	cmd.Flags().StringSliceVar(&engineNames, "engine", nil, "Engines to use (default: all available). Example: --engine cipherscope,cryptoscan")
+	cmd.Flags().StringSliceVar(&engineNames, "engine", nil, "Engines to use (default: all available; semgrep only when named). Example: --engine cipherscope,cryptoscan")
 	cmd.Flags().IntVar(&minAgility, "min-agility", 0, "Exit with code 1 if the crypto-agility score (0-100, see the agility section of the report) is below this value; 0 disables the check")
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit with code 1 if any finding is at or above this severity (critical, high, medium, low)")
-	cmd.Flags().StringVar(&outputFile, "output", "", "Write output to file instead of stdout")
+	cmd.Flags().StringVar(&outputFile, "output", "", "Write output to file instead of stdout (see --output-format for additional reports from the same scan)")
 	cmd.Flags().StringSliceVar(&excludePatterns, "exclude", nil, "Glob patterns to exclude from scan (comma-separated)")
 	cmd.Flags().BoolVar(&noConfig, "no-config", false, "Skip loading .oqs-scanner.yaml config (use in CI to prevent policy bypass)")
 	cmd.Flags().BoolVar(&uploadFlag, "upload", false, "Upload CBOM to OQS platform after scan")
@@ -487,7 +533,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 	cmd.Flags().StringVar(&scanType, "scan-type", "source", "Scan type: source (default), binary, or all")
 	cmd.Flags().StringSliceVar(&binaryPaths, "binary-path", nil, "Binary artifact paths to scan (repeatable)")
 	cmd.Flags().BoolVar(&incremental, "incremental", false, "Enable incremental mode: only re-scan changed files using a local cache")
-	cmd.Flags().StringVar(&cachePath, "cache-path", "", "Override the cache file path (default: <path>/.oqs-scanner-cache.json)")
+	cmd.Flags().StringVar(&cachePath, "cache-path", "", cachePathFlagHelp)
 	cmd.Flags().BoolVar(&noCache, "no-cache", false, "Force full scan, ignore and do not update the incremental cache")
 	cmd.Flags().BoolVar(&remoteCache, "remote-cache", false, "Enable remote cache: download before scan and upload after (requires authentication)")
 	cmd.Flags().StringVar(&remoteCacheBranch, "remote-cache-branch", "", "Branch for remote cache key (default: auto-detect from git)")

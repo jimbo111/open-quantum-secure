@@ -120,6 +120,11 @@ type UnifiedFinding struct {
 	TargetStandard   string            `json:"targetStandard,omitempty"`   // NIST standard reference
 	MigrationSnippet *MigrationSnippet `json:"migrationSnippet,omitempty"` // language-specific PQC migration example
 
+	// CountNonProduction is set on every finding of a scan run with
+	// --include-tests: test/generated findings are then scored and gated
+	// like production code (see IsNonProduction). Never serialized.
+	CountNonProduction bool `json:"-"`
+
 	// AlgorithmSource says where the algorithm choice at this location comes
 	// from, which decides how hard it is to swap (crypto-agility): one of the
 	// AlgSource* constants. Not part of DedupeKey.

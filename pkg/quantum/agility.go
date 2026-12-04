@@ -144,12 +144,29 @@ func ComputeAgility(ff []findings.UnifiedFinding, impactResult *impact.Result, e
 	rel := func(file string) string { return agilityRelPath(file, target) }
 	var cands []agilityActionCand
 
+	// Test, fixture, example and generated code is not what gets migrated:
+	// it feeds neither the dimensions nor the actions (unless the scan ran
+	// with --include-tests). Coverage is about which engines ran, so it
+	// still sees everything.
+	prod := findings.ProductionOnly(ff)
+
 	dims := []AgilityDimension{
-		agilityIndirection(ff, rel, &cands),
-		agilityNegotiation(ff, rel, &cands),
-		agilityLibraries(ff, &cands),
+		agilityIndirection(prod, rel, &cands),
+		agilityNegotiation(prod, rel, &cands),
+		agilityLibraries(prod, &cands),
 		agilitySize(impactResult, rel, &cands),
 		agilityCoverage(ff, engineNames, &cands),
+	}
+
+	// Call sites in source code are only visible to a source engine. When
+	// none ran, the sites counted above are configuration settings alone,
+	// which always read their algorithm from configuration: scoring that
+	// 100 would make a scan that never read the code look fully agile.
+	if d := &dims[0]; d.Assessed && !agilityCodeEngineRan(engineNames) && d.Counts["hardcoded"]+d.Counts["variable"] == 0 {
+		d.Assessed = false
+		d.Score = nil
+		d.Summary = ""
+		d.Reason = "no source-code engine ran, so crypto call sites in source files were not inspected"
 	}
 
 	r := &AgilityReport{Dimensions: dims, Method: AgilityMethod}
@@ -193,6 +210,17 @@ func ComputeAgility(ff []findings.UnifiedFinding, impactResult *impact.Result, e
 		r.Actions = append(r.Actions, c.AgilityAction)
 	}
 	return r
+}
+
+// agilityCodeEngineRan reports whether any engine that reads source code is
+// among engineNames.
+func agilityCodeEngineRan(engineNames []string) bool {
+	for _, n := range engineNames {
+		if agilityEngineClass[n] == "code" {
+			return true
+		}
+	}
+	return false
 }
 
 func agilityGrade(score int) string {
@@ -289,7 +317,7 @@ func agilityIndirection(ff []findings.UnifiedFinding, rel func(string) string, c
 	var order []string
 	for i := range ff {
 		f := &ff[i]
-		if f.TestFile || f.GeneratedFile || f.IsAgilityNote() {
+		if findings.IsNonProduction(f) || f.IsAgilityNote() {
 			continue
 		}
 		if f.Location.ArtifactType != "" || f.Location.InnerPath != "" {

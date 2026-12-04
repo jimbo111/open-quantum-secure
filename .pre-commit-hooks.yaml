@@ -1,0 +1,35 @@
+# pre-commit hooks for OQS Scanner (https://pre-commit.com).
+#
+# Usage in your .pre-commit-config.yaml:
+#
+#   repos:
+#     - repo: https://github.com/jimbo111/open-quantum-secure
+#       rev: <tag or commit>
+#       hooks:
+#         - id: oqs-scanner
+#           # Optional: change the gate. The default fails the commit on
+#           # high/critical findings on the lines being committed.
+#           # args: [--fail-on, medium]
+#
+# Both hooks scan only the staged files with the fast Tier 1 engines
+# (`diff --staged --quick`) and exit 1 when a staged line introduces a
+# finding at or above --fail-on. Drop --changed-lines-only from args to gate
+# on every finding in the staged files instead.
+
+- id: oqs-scanner
+  name: OQS Scanner (quantum-vulnerable cryptography)
+  description: Fail the commit when staged changes introduce quantum-vulnerable or deprecated cryptography. Builds oqs-scanner from source (needs Go).
+  entry: oqs-scanner diff --staged --quick
+  args: [--fail-on, high, --changed-lines-only]
+  language: golang
+  pass_filenames: false
+  require_serial: true
+
+- id: oqs-scanner-system
+  name: OQS Scanner (quantum-vulnerable cryptography, installed binary)
+  description: Same check using the oqs-scanner binary already on PATH.
+  entry: oqs-scanner diff --staged --quick
+  args: [--fail-on, high, --changed-lines-only]
+  language: system
+  pass_filenames: false
+  require_serial: true

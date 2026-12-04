@@ -74,6 +74,54 @@ func runEngine(ctx context.Context, eng engines.Engine, opts engines.ScanOptions
 	return run
 }
 
+// runScopedEngine is runEngine for a file engine. It adds the default
+// exclusions the engine is subject to (dependency and build-output
+// directories; see engines.WithDefaultExcludes) to its options, and drops
+// any finding the engine still returned from those places — not every
+// engine applies exclude patterns itself.
+func runScopedEngine(ctx context.Context, eng engines.Engine, opts engines.ScanOptions) engineRun {
+	engOpts := engines.WithDefaultExcludes(eng, opts)
+	run := runEngine(ctx, eng, engOpts)
+	if len(engOpts.ExcludePatterns) == len(opts.ExcludePatterns) || len(run.results) == 0 {
+		return run
+	}
+	defaults := engines.NewExcludeMatcher(opts.TargetPath, engOpts.ExcludePatterns[len(opts.ExcludePatterns):])
+	kept := run.results[:0:0]
+	for i := range run.results {
+		file := run.results[i].Location.File
+		if isSyntheticPath(file) || !defaults.Match(file) {
+			kept = append(kept, run.results[i])
+		}
+	}
+	run.results = kept
+	return run
+}
+
+// optInEngines are engines that run only when named with --engine (or in
+// the config file's engine list), never as part of the default set.
+//
+// semgrep: its embedded rule pack is eight plain pattern rules (none uses
+// taint mode, so it produces no data-flow paths), each of which duplicates
+// an ast-grep rule. On every corpus measured it contributed no finding
+// ast-grep did not already report, while costing about two seconds of
+// start-up per scan and competing with ast-grep for CPU on large trees.
+var optInEngines = map[string]bool{"semgrep": true}
+
+// defaultEngineSet returns the engines a scan uses: those named in
+// opts.EngineNames, or every available engine except the opt-in ones.
+func defaultEngineSet(available []engines.Engine, opts engines.ScanOptions) []engines.Engine {
+	if len(opts.EngineNames) > 0 {
+		return filterEngines(available, opts.EngineNames)
+	}
+	out := make([]engines.Engine, 0, len(available))
+	for _, e := range available {
+		if !optInEngines[e.Name()] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // scanNetworkEngineWithRecover runs a Tier-5 network engine, converting a
 // panic into a returned error (with nil results) instead of crashing the
 // scanner.
@@ -105,7 +153,7 @@ func runFileEnginesParallel(ctx context.Context, fileEngines []engines.Engine, o
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runs[i] = runEngine(ctx, eng, opts)
+			runs[i] = runScopedEngine(ctx, eng, opts)
 		}()
 	}
 	wg.Wait()
@@ -247,10 +295,7 @@ func runNetworkEnginesTwoPass(ctx context.Context, networkEngines []engines.Engi
 // Returns an error when neither slice has any engines — the caller should
 // abort rather than running an empty pipeline.
 func (o *Orchestrator) selectFileAndNetworkEngines(opts engines.ScanOptions) (fileEngines []engines.Engine, networkEngines []engines.Engine, err error) {
-	available := o.AvailableEngines()
-	if len(opts.EngineNames) > 0 {
-		available = filterEngines(available, opts.EngineNames)
-	}
+	available := defaultEngineSet(o.AvailableEngines(), opts)
 
 	if opts.Mode == engines.ModeDiff || opts.Mode == engines.ModeQuick {
 		available = filterByTier(available, engines.Tier1Pattern)

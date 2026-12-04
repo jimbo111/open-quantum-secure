@@ -22,8 +22,10 @@ RUN pip install --no-cache-dir semgrep==1.113.0 && \
 #   curl — PR comments, webhooks (entrypoint.sh)
 #   jq   — JSON parsing for PR comment idempotency
 #   ca-certificates — HTTPS for curl and oqs-scanner API calls
+#   git  — diff mode (changed files/lines, base-ref fetch), repo-root-relative
+#          SARIF paths and project inference
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ca-certificates jq unzip && \
+    curl ca-certificates jq unzip git && \
     rm -rf /var/lib/apt/lists/*
 
 # Install ast-grep from prebuilt binary (pinned version, not latest)

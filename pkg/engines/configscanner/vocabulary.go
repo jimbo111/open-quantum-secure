@@ -1,6 +1,7 @@
 package configscanner
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -607,6 +608,7 @@ func keyMatchesPattern(key, pattern string) bool {
 // pair — the latter made matching O(vocabulary) allocations per key and
 // dominated scan time on large configs.
 type keyProbe struct {
+	key       string   // the key as written
 	segmented string   // lowercased key with camelCase boundaries as '.'
 	glued     string   // segmented with every separator removed
 	segs      []string // segmented split on separators (lazy)
@@ -619,7 +621,7 @@ func isKeySeparator(r rune) bool {
 
 func newKeyProbe(key string) *keyProbe {
 	segmented := strings.ToLower(insertCamelCaseBoundaries(key))
-	return &keyProbe{segmented: segmented, glued: glueKey(segmented)}
+	return &keyProbe{key: key, segmented: segmented, glued: glueKey(segmented)}
 }
 
 // glueKey removes every key separator from s.
@@ -690,6 +692,64 @@ func (p *keyProbe) matches(pattern string) bool {
 		for j := i + 1; j < len(segs) && j-i < 4; j++ {
 			join += segs[j]
 			if join == pattern || join == pattern+"s" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesSetting reports whether pattern matches the key AND the match involves
+// the key's final path component — the name of the value being set — rather
+// than only a container above it. "tls.groups" and "tls.cipher_suites[2]"
+// set a list; "curves[0].curves[1].name" is a field of an object that
+// happens to sit under something called "curves" (a registry or schema
+// file, not a TLS setting).
+func (p *keyProbe) namesSetting(pattern string) bool {
+	if !p.matches(pattern) {
+		return false
+	}
+	i := strings.LastIndexByte(p.key, '.')
+	if i < 0 {
+		return true
+	}
+	return !newKeyProbe(p.key[:i]).matches(pattern)
+}
+
+// genericKeyPatterns are key patterns that say "an algorithm is named here"
+// without saying what kind of thing is being configured. Data files use the
+// same words for anything (rule metadata, registries, API schemas), so on
+// their own they are only believed in a file that is a configuration file
+// by its path; elsewhere the key path must show a cryptographic context
+// (see hasCryptoContext).
+var genericKeyPatterns = map[string]bool{"algorithm": true, "alg": true}
+
+// cryptoContextStems are fragments of key-path segments that place a
+// generic "algorithm" key in a cryptographic setting: tls.algorithm,
+// jwt.signing.alg, kms.key.algorithm, spring.security.crypto.algorithm.
+var cryptoContextStems = []string{
+	"tls", "ssl", "kms", "hsm", "jwt", "jws", "jwe", "jwk", "jose", "oidc", "oauth", "saml",
+	"key", "cipher", "crypt", "sign", "cert", "x509", "pki", "ssh", "kex", "curve",
+	"hash", "digest", "hmac", "mac", "secur", "auth", "token", "secret", "password",
+	"kerberos", "krb", "ipsec", "ike", "vpn", "vault", "seal", "kdf", "pbkdf",
+}
+
+// contextNeutralSegments are key segments that carry no context of their
+// own: the generic patterns themselves and structural words.
+var contextNeutralSegments = map[string]bool{
+	"algorithm": true, "algorithms": true, "alg": true, "algs": true,
+	"name": true, "type": true, "id": true, "value": true, "metadata": true,
+}
+
+// hasCryptoContext reports whether the key path, apart from the generic
+// word itself, mentions something cryptographic.
+func (p *keyProbe) hasCryptoContext() bool {
+	for _, seg := range p.segments() {
+		if contextNeutralSegments[seg] {
+			continue
+		}
+		for _, stem := range cryptoContextStems {
+			if strings.Contains(seg, stem) {
 				return true
 			}
 		}
@@ -816,6 +876,12 @@ func newConfigFinding(filePath string, kv KeyValue, alg findings.Algorithm) find
 func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFinding {
 	var result []findings.UnifiedFinding
 	patternHit := make([]bool, len(distinctPatterns))
+	// A generic "algorithm" key is taken at its word only in a file that is
+	// a configuration file by its path. YAML/JSON that got here because its
+	// content looked interesting (see needsContentSniff) is as often data
+	// as configuration; there the file name ("jwt.json") or the key path
+	// has to supply the context.
+	trustGenericKeys := isConfigFile(filePath) || newKeyProbe(filepath.Base(filePath)).hasCryptoContext()
 	for idx, kv := range kvPairs {
 		probe := newKeyProbe(kv.Key)
 		if !probe.mayMatchAny() {
@@ -862,8 +928,9 @@ func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFi
 		// wins), then the context-dependent key-size / curve keys.
 		// Each distinct key pattern is evaluated once for this key.
 		anyHit := false
+		needContext := !trustGenericKeys && !probe.hasCryptoContext()
 		for id, pattern := range distinctPatterns {
-			patternHit[id] = probe.matches(pattern)
+			patternHit[id] = probe.matches(pattern) && !(needContext && genericKeyPatterns[pattern])
 			anyHit = anyHit || patternHit[id]
 		}
 		kmsKey := probe.matchesAny(kmsEnumKeyPatterns)

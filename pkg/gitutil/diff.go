@@ -16,7 +16,9 @@ import (
 // modified) are included — deleted files are excluded.
 //
 // diffBase can be a branch name ("main"), a commit SHA, or any valid git ref.
-// The returned paths are relative to repoDir.
+// The returned paths are relative to repoDir, and only files under repoDir
+// are returned (git diff --relative), so repoDir may be a subdirectory of
+// the repository.
 func ChangedFiles(ctx context.Context, repoDir, diffBase string) ([]string, error) {
 	// Validate that we're in a git repo
 	if err := validateGitRepo(ctx, repoDir); err != nil {
@@ -30,7 +32,7 @@ func ChangedFiles(ctx context.Context, repoDir, diffBase string) ([]string, erro
 
 	// Get files that were added, modified, or renamed (exclude deleted)
 	// --diff-filter=ACMR: Added, Copied, Modified, Renamed
-	cmd := exec.CommandContext(ctx, "git", "diff", "--name-only", "--diff-filter=ACMR", diffBase+"...HEAD")
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "diff", "--relative", "--name-only", "--diff-filter=ACMR", diffBase+"...HEAD")
 	cmd.Dir = repoDir
 
 	var stdout, stderr bytes.Buffer
@@ -39,7 +41,7 @@ func ChangedFiles(ctx context.Context, repoDir, diffBase string) ([]string, erro
 
 	if err := cmd.Run(); err != nil {
 		// Try without three-dot notation (for cases where merge-base can't be found)
-		cmd2 := exec.CommandContext(ctx, "git", "diff", "--name-only", "--diff-filter=ACMR", diffBase, "HEAD")
+		cmd2 := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "diff", "--relative", "--name-only", "--diff-filter=ACMR", diffBase, "HEAD")
 		cmd2.Dir = repoDir
 		stdout.Reset()
 		stderr.Reset()

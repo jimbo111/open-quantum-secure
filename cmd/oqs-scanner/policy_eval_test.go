@@ -180,7 +180,7 @@ func TestEvaluatePolicy_FailOnUppercase(t *testing.T) {
 	if !errors.Is(err, errFailOn) {
 		t.Errorf("failOn=HIGH with a high finding must return errFailOn, got %v", err)
 	}
-	if !strings.Contains(out, `threshold "high"`) {
+	if !strings.Contains(out, "at or above high") {
 		t.Errorf("message should show the normalised threshold, got:\n%s", out)
 	}
 }

@@ -25,27 +25,36 @@ type ruleMeta struct {
 // and no static name must ever be invented for it.
 var builtinRuleMeta = map[string]ruleMeta{
 	// Go
-	"crypto-go-aes-new-cipher":        {"AES", "symmetric"},
-	"crypto-go-rsa-generate-key":      {"RSA", "pke"},
-	"crypto-go-rsa-encrypt-oaep":      {"RSA", "pke"},
-	"crypto-go-rsa-encrypt-pkcs1v15":  {"RSA", "pke"},
-	"crypto-go-rsa-sign-pkcs1v15":     {"RSA", "signature"},
-	"crypto-go-rsa-sign-pss":          {"RSA", "signature"},
-	"crypto-go-ecdsa-generate-key":    {"ECDSA", "signature"},
-	"crypto-go-ecdsa-sign":            {"ECDSA", "signature"},
-	"crypto-go-ecdsa-sign-asn1":       {"ECDSA", "signature"},
-	"crypto-go-ed25519-generate-key":  {"Ed25519", "signature"},
-	"crypto-go-sha256-new":            {"SHA-256", "hash"},
-	"crypto-go-sha512-new":            {"SHA-512", "hash"},
-	"crypto-go-sha1-new":              {"SHA-1", "hash"},
-	"crypto-go-md5-new":               {"MD5", "hash"},
-	"crypto-go-hmac-new":              {"HMAC", "mac"},
-	"crypto-go-tls-config":            {"TLS", "protocol"},
-	"crypto-go-tls-curve-preferences": {"", "key-agree"},
-	"crypto-go-tls-max-version":       {"", "protocol"},
-	"crypto-go-ecdh-generate-key":     {"ECDH", "key-agree"},
-	"crypto-go-mlkem-768":             {"ML-KEM-768", "kem"},
-	"crypto-go-mlkem-1024":            {"ML-KEM-1024", "kem"},
+	"crypto-go-aes-new-cipher":            {"AES", "symmetric"},
+	"crypto-go-rsa-generate-key":          {"RSA", "pke"},
+	"crypto-go-rsa-encrypt-oaep":          {"RSA", "pke"},
+	"crypto-go-rsa-encrypt-pkcs1v15":      {"RSA", "pke"},
+	"crypto-go-rsa-sign-pkcs1v15":         {"RSA", "signature"},
+	"crypto-go-rsa-sign-pss":              {"RSA", "signature"},
+	"crypto-go-ecdsa-generate-key":        {"ECDSA", "signature"},
+	"crypto-go-ecdsa-sign":                {"ECDSA", "signature"},
+	"crypto-go-ecdsa-sign-asn1":           {"ECDSA", "signature"},
+	"crypto-go-ed25519-generate-key":      {"Ed25519", "signature"},
+	"crypto-go-des-new-cipher":            {"DES", "symmetric"},
+	"crypto-go-des-new-triple-des-cipher": {"3DES", "symmetric"},
+	"crypto-go-rc4-new-cipher":            {"RC4", "symmetric"},
+	"crypto-go-chacha20poly1305-new":      {"ChaCha20-Poly1305", "ae"},
+	"crypto-go-dsa-generate-parameters":   {"DSA", "signature"},
+	"crypto-go-dsa-generate-key":          {"DSA", "signature"},
+	"crypto-go-dsa-sign":                  {"DSA", "signature"},
+	// Signature algorithm from the template or the signing key (captures).
+	"crypto-go-x509-create-certificate": {"", "signature"},
+	"crypto-go-sha256-new":              {"SHA-256", "hash"},
+	"crypto-go-sha512-new":              {"SHA-512", "hash"},
+	"crypto-go-sha1-new":                {"SHA-1", "hash"},
+	"crypto-go-md5-new":                 {"MD5", "hash"},
+	"crypto-go-hmac-new":                {"HMAC", "mac"},
+	"crypto-go-tls-min-version":         {"", "protocol"},
+	"crypto-go-tls-curve-preferences":   {"", "key-agree"},
+	"crypto-go-tls-max-version":         {"", "protocol"},
+	"crypto-go-ecdh-generate-key":       {"ECDH", "key-agree"},
+	"crypto-go-mlkem-768":               {"ML-KEM-768", "kem"},
+	"crypto-go-mlkem-1024":              {"ML-KEM-1024", "kem"},
 	// Java (all value-generic: $ALGO carries the algorithm string)
 	"crypto-java-cipher":             {"", "symmetric"},
 	"crypto-java-message-digest":     {"", "hash"},
@@ -65,7 +74,15 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-python-hashlib-other":                           {"", "hash"},
 	"crypto-python-pycryptodome-aes":                        {"AES", "symmetric"},
 	"crypto-python-pycryptodome-rsa-generate":               {"RSA", "pke"},
+	"crypto-python-pycryptodome-legacy-cipher":              {"", "symmetric"},
+	"crypto-python-pycryptodome-rsa-signature":              {"RSA", "signature"},
+	"crypto-python-pycryptodome-rsa-cipher":                 {"RSA", "pke"},
+	"crypto-python-cryptography-hazmat-rsa-sign":            {"RSA", "signature"},
+	"crypto-python-cryptography-hazmat-ecdsa-sign":          {"ECDSA", "signature"},
+	"crypto-python-cryptography-hazmat-rsa-encrypt":         {"RSA", "pke"},
+	"crypto-python-pyjwt-encode":                            {"", "signature"},
 	"crypto-python-cryptography-hazmat-aes":                 {"AES", "symmetric"},
+	"crypto-python-cryptography-hazmat-legacy-cipher":       {"", "symmetric"},
 	"crypto-python-cryptography-hazmat-rsa":                 {"RSA", "pke"},
 	"crypto-python-cryptography-hazmat-ec":                  {"ECDSA", "signature"},
 	"crypto-python-cryptography-hazmat-dsa":                 {"DSA", "signature"},
@@ -85,7 +102,7 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-openssl-evp-digest-init-ex":         {"", "hash"},
 	"crypto-openssl-ssl-ctx-new":                {"TLS", "protocol"},
 	"crypto-openssl-rsa-generate-key-ex":        {"RSA", "pke"},
-	"crypto-openssl-evp-pkey-keygen":            {"", "pke"},
+	"crypto-openssl-evp-pkey-ctx-new-id":        {"", "pke"},
 	"crypto-openssl-evp-cipher-fetch":           {"", "symmetric"},
 	"crypto-openssl-evp-md-fetch":               {"", "hash"},
 	"crypto-openssl-hmac-init-ex":               {"HMAC", "mac"},
@@ -117,6 +134,8 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-node-create-sign":                    {"", "signature"},
 	"crypto-node-create-verify":                  {"", "signature"},
 	"crypto-node-jwt-sign":                       {"", "signature"},
+	"crypto-node-create-cipheriv":                {"", "symmetric"},
+	"crypto-node-forge-rsa-generate-key-pair":    {"RSA", "pke"},
 	// One rule for every algorithm generateKey accepts (ECDSA, ECDH, RSA-PSS,
 	// RSA-OAEP, AES-GCM, HMAC, ...): no static primitive — refinePrimitive
 	// derives it from the captured algorithm name.
@@ -166,6 +185,11 @@ var algoTokenNames = map[string]string{
 	"aes": "AES", "des": "DES", "3des": "3DES",
 	"des-ede3": "3DES", "desede": "3DES", "tripledes": "3DES",
 	"rc2": "RC2", "rc4": "RC4", "blowfish": "Blowfish",
+	// PyCryptodome cipher module names (DES3.new, ARC4.new, ...) and the
+	// OpenSSL short name for Blowfish.
+	"des3": "3DES", "arc4": "RC4", "arc2": "RC2", "cast": "CAST5", "cast5": "CAST5",
+	"bf":       "Blowfish",
+	"rsa-pss":  "RSA-PSS",
 	"chacha20": "ChaCha20",
 	"hmac":     "HMAC",
 	"tls":      "TLS",
@@ -486,6 +510,15 @@ func parseCryptoIdentifier(s string) (string, int, string) {
 	if len(parts) == 0 {
 		return "", 0, ""
 	}
+	// Node / OpenSSL aliases with the key size fused to the family:
+	// "aes128", "aes192", "aes256" (CBC).
+	if rest, ok := strings.CutPrefix(parts[0], "aes"); ok && len(parts) == 1 {
+		switch rest {
+		case "128", "192", "256":
+			n, _ := strconv.Atoi(rest)
+			return "AES", n, ""
+		}
+	}
 	family, ok := evpFamilyNames[parts[0]]
 	if !ok {
 		return "", 0, ""
@@ -608,6 +641,13 @@ func resolveCapture(raw string) (string, int, string) {
 		return name, bits, mode
 	}
 	if !isQuotedLiteral(rawTrim) {
+		// OpenSSL key-type constants: EVP_PKEY_RSA, EVP_PKEY_ED25519,
+		// NID_X25519, EVP_PKEY_ML_KEM_768.
+		for _, prefix := range []string{"EVP_PKEY_", "NID_"} {
+			if rest, ok := strings.CutPrefix(lit, prefix); ok {
+				return canonicalAlgoName(rest), 0, ""
+			}
+		}
 		// Qualified or suffixed identifier: x25519.X25519PrivateKey,
 		// MLKemAlgorithm.MLKem768.
 		return resolveIdentifier(lit), 0, ""
@@ -623,17 +663,116 @@ func resolveCapture(raw string) (string, int, string) {
 // capturedKeySize reads a numeric key-size metavariable ($BITS in the RSA
 // keygen rules, $KS in hazmat rsa.generate_private_key, modulusLength in the
 // Node keygen rules).
+//
+// $BITS is the size argument as written at the call site; when that is an
+// identifier, the rules that follow it to its declaration bind the integer
+// literal found there as $KEYSIZE. $SIZES is a Go dsa.ParameterSizes constant
+// (dsa.L2048N256), and $KEYSRC the keygen call a signing key was assigned
+// from (rsa.GenerateKey(rand.Reader, 2048)).
 func capturedKeySize(m rawMatch) int {
 	for _, key := range []string{"BITS", "KS", "MODULUSLENGTH", "KEYSIZE"} {
 		mv, ok := m.MetaVars[key]
 		if !ok {
 			continue
 		}
-		if n, err := strconv.Atoi(strings.TrimSpace(mv.Text)); err == nil && n > 0 && n <= 1<<20 {
+		if n := parseKeySizeLiteral(mv.Text); n > 0 {
 			return n
 		}
 	}
+	if mv, ok := m.MetaVars["SIZES"]; ok {
+		// dsa.L2048N256 -> 2048
+		t := mv.Text
+		if i := strings.LastIndex(t, "."); i >= 0 {
+			t = t[i+1:]
+		}
+		if rest, ok := strings.CutPrefix(t, "L"); ok {
+			if i := strings.Index(rest, "N"); i > 0 {
+				if n := parseKeySizeLiteral(rest[:i]); n > 0 {
+					return n
+				}
+			}
+		}
+	}
+	if mv, ok := m.MetaVars["KEYSRC"]; ok {
+		t := strings.TrimSpace(mv.Text)
+		if strings.HasPrefix(t, "rsa.GenerateKey(") && strings.HasSuffix(t, ")") {
+			if i := strings.LastIndex(t, ","); i >= 0 {
+				if n := parseKeySizeLiteral(t[i+1 : len(t)-1]); n > 0 {
+					return n
+				}
+			}
+		}
+	}
 	return 0
+}
+
+// parseKeySizeLiteral reads a decimal integer literal as a key size in bits.
+// Digit separators (2_048) are accepted; anything else, including an
+// identifier or an expression, yields 0.
+func parseKeySizeLiteral(s string) int {
+	s = strings.ReplaceAll(strings.TrimSpace(s), "_", "")
+	if n, err := strconv.Atoi(s); err == nil && n > 0 && n <= 1<<20 {
+		return n
+	}
+	return 0
+}
+
+// goTLSVersionNames maps Go crypto/tls version constants to the protocol
+// names the classifier rates.
+var goTLSVersionNames = map[string]string{
+	"VersionSSL30": "SSLv3",
+	"VersionTLS10": "TLSv1.0",
+	"VersionTLS11": "TLSv1.1",
+	"VersionTLS12": "TLSv1.2",
+	"VersionTLS13": "TLSv1.3",
+}
+
+// goX509SignatureAlgorithms maps Go x509.SignatureAlgorithm constants to the
+// spelling of their String() method, which the classifier resolves to the
+// signature scheme and, for MD5/SHA-1, flags as a broken digest.
+var goX509SignatureAlgorithms = map[string]string{
+	"MD2WithRSA":       "MD2-RSA",
+	"MD5WithRSA":       "MD5-RSA",
+	"SHA1WithRSA":      "SHA1-RSA",
+	"SHA256WithRSA":    "SHA256-RSA",
+	"SHA384WithRSA":    "SHA384-RSA",
+	"SHA512WithRSA":    "SHA512-RSA",
+	"SHA256WithRSAPSS": "SHA256-RSAPSS",
+	"SHA384WithRSAPSS": "SHA384-RSAPSS",
+	"SHA512WithRSAPSS": "SHA512-RSAPSS",
+	"DSAWithSHA1":      "DSA-SHA1",
+	"DSAWithSHA256":    "DSA-SHA256",
+	"ECDSAWithSHA1":    "ECDSA-SHA1",
+	"ECDSAWithSHA256":  "ECDSA-SHA256",
+	"ECDSAWithSHA384":  "ECDSA-SHA384",
+	"ECDSAWithSHA512":  "ECDSA-SHA512",
+	"PureEd25519":      "Ed25519",
+}
+
+// lastSelector returns the text after the final "." of a qualified
+// identifier (tls.VersionTLS12 -> VersionTLS12).
+func lastSelector(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, "."); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+// keySourceAlgorithm names the signature algorithm of a Go signing key from
+// where the key comes from: the keygen call it was assigned from
+// (rsa.GenerateKey(...)) or its declared type (*ecdsa.PrivateKey).
+func keySourceAlgorithm(src string) string {
+	t := strings.TrimLeft(strings.TrimSpace(src), "*&")
+	switch {
+	case strings.HasPrefix(t, "rsa."):
+		return "RSA"
+	case strings.HasPrefix(t, "ecdsa."):
+		return "ECDSA"
+	case strings.HasPrefix(t, "ed25519."):
+		return "Ed25519"
+	}
+	return ""
 }
 
 // capturedMode reads a cipher-mode metavariable (e.g. PyCryptodome's
@@ -658,7 +797,11 @@ func capturedMode(m rawMatch) string {
 func extractCurve(m rawMatch) string {
 	mv, ok := m.MetaVars["CURVE"]
 	if !ok {
-		return ""
+		// The keygen call a signing key was assigned from:
+		// ecdsa.GenerateKey(elliptic.P384(), rand.Reader).
+		if mv, ok = m.MetaVars["KEYSRC"]; !ok || !strings.HasPrefix(strings.TrimSpace(mv.Text), "ecdsa.GenerateKey(") {
+			return ""
+		}
 	}
 	t := strings.ToLower(mv.Text)
 	switch {
@@ -701,6 +844,23 @@ func extractAlgorithmDetails(m rawMatch, meta map[string]ruleMeta) (string, int,
 	if mv, ok := m.MetaVars["GROUPS"]; ok {
 		name, _ := resolveGroupList(mv.Text)
 		return name, keySize, mode
+	}
+
+	// Go tls.Config MinVersion: the version constant names the protocol.
+	if mv, ok := m.MetaVars["MINVERSION"]; ok {
+		return goTLSVersionNames[lastSelector(mv.Text)], 0, ""
+	}
+	// Go x509.CreateCertificate: a literal SignatureAlgorithm on the
+	// template decides; otherwise the signing key does.
+	if mv, ok := m.MetaVars["SIGALG"]; ok {
+		if name := goX509SignatureAlgorithms[lastSelector(mv.Text)]; name != "" {
+			return name, 0, ""
+		}
+	}
+	if mv, ok := m.MetaVars["KEYSRC"]; ok {
+		if name := keySourceAlgorithm(mv.Text); name != "" {
+			return name, keySize, mode
+		}
 	}
 
 	// 1. Captured metavariables, most-specific key first. ALGO/TYPE carry

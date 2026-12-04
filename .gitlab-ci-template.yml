@@ -41,8 +41,10 @@
     # a before_script that runs: git fetch origin $CI_DEFAULT_BRANCH
     OQS_MODE: "full"
 
-    # Output format for the primary artifact: json | table | sarif | cbom | html
-    # "sarif" is recommended — it integrates with GitLab Security Dashboard.
+    # Output format for the primary artifact:
+    #   json | table | sarif | cbom | html | csv | junit
+    # JSON, SARIF and the GitLab SAST / Code Quality reports are always
+    # produced as well (from the same scan), whatever this is set to.
     OQS_FORMAT: "sarif"
 
     # Fail the job when findings at or above this severity are present.
@@ -69,6 +71,15 @@
     # NOTE: Branch names containing spaces are not supported.
     OQS_DIFF_BASE: "origin/${CI_DEFAULT_BRANCH:-main}"
 
+    # Comma-separated glob patterns to exclude (e.g. "vendor/**,*.min.js").
+    OQS_EXCLUDE: ""
+
+    # Path to an earlier oqs-scanner JSON or SARIF report (for example the
+    # default branch's oqs-results.json, fetched as an artifact). Findings
+    # already in it are not evaluated by OQS_FAIL_ON / OQS_COMPLIANCE: only
+    # new findings fail the job. A missing file is ignored with a warning.
+    OQS_BASELINE: ""
+
     # Webhook URL for posting scan results on completion (HTTPS only).
     OQS_WEBHOOK_URL: ""
 
@@ -81,6 +92,7 @@
     _OQS_WORK_DIR: "oqs-results"
     _OQS_SARIF_PATH: "oqs-results.sarif"
     _OQS_GL_REPORT_PATH: "gl-oqs-report.json"
+    _OQS_GL_CODEQUALITY_PATH: "gl-oqs-codequality.json"
 
   # ---------------------------------------------------------------------------
   # Script
@@ -114,22 +126,73 @@
     - DATA_LIFETIME_FLAG=""
     - if [ -n "${OQS_DATA_LIFETIME_YEARS:-}" ] && [ "${OQS_DATA_LIFETIME_YEARS:-0}" != "0" ]; then DATA_LIFETIME_FLAG="--data-lifetime-years ${OQS_DATA_LIFETIME_YEARS}"; fi
 
-    # ---- 2. Primary scan — JSON output for metric extraction ----------------
+    - EXCLUDE_FLAG=""
+    - if [ -n "${OQS_EXCLUDE:-}" ]; then EXCLUDE_FLAG="--exclude ${OQS_EXCLUDE}"; fi
+
+    - BASELINE_FLAG=""
+    - if [ -n "${OQS_BASELINE:-}" ]; then
+        if [ -f "${OQS_BASELINE}" ]; then
+          BASELINE_FLAG="--baseline ${OQS_BASELINE}";
+        else
+          echo "WARNING - baseline '${OQS_BASELINE}' not found, all findings are treated as new";
+        fi;
+      fi
+
+    # ---- 2. One scan, every report ------------------------------------------
+    # A single run writes the primary format, the JSON used for metrics, SARIF,
+    # and the native GitLab SAST and Code Quality reports. They are written to
+    # a scratch directory outside the project while the scan runs and copied
+    # into $CI_PROJECT_DIR afterwards (artifacts must live there), so the scan
+    # never reads a report of its own.
     # Scan exit code is captured; the job may still succeed in advisory mode.
+    - |
+      case "${OQS_FORMAT:-sarif}" in
+        sarif) _OQS_PRIMARY_OUT="${_OQS_SARIF_PATH}" ;;
+        html)  _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.html" ;;
+        cbom)  _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.cbom.json" ;;
+        csv)   _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.csv" ;;
+        table) _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.txt" ;;
+        junit) _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.junit.xml" ;;
+        *)     _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.json" ;;
+      esac
+    - _OQS_TMP=$(mktemp -d "${TMPDIR:-/tmp}/oqs-scan.XXXXXX")
+    - PRIMARY_FLAGS=""
+    - |
+      case "${OQS_FORMAT:-sarif}" in
+        json|sarif|gitlab-sast|gitlab-codequality|github) ;;
+        *) PRIMARY_FLAGS="--output-format ${OQS_FORMAT}=${_OQS_TMP}/primary" ;;
+      esac
     - SCAN_EXIT=0
     - |
       # shellcheck disable=SC2086
       oqs-scanner ${SCAN_SUBCMD} \
         --path "${OQS_SCAN_PATH:-.}" \
         --format json \
-        --output "${_OQS_WORK_DIR}.json" \
+        --output "${_OQS_TMP}/results.json" \
+        --output-format "sarif=${_OQS_TMP}/results.sarif" \
+        --output-format "gitlab-sast=${_OQS_TMP}/gl-sast.json" \
+        --output-format "gitlab-codequality=${_OQS_TMP}/gl-codequality.json" \
+        ${PRIMARY_FLAGS} \
         ${NO_CONFIG_FLAG} \
         ${FAIL_ON_FLAG} \
         ${DIFF_BASE_FLAG} \
         ${COMPLIANCE_FLAG} \
         ${WEBHOOK_FLAG} \
         ${DATA_LIFETIME_FLAG} \
+        ${EXCLUDE_FLAG} \
+        ${BASELINE_FLAG} \
         || SCAN_EXIT=$?
+    - |
+      if [ -f "${_OQS_TMP}/results.json" ]; then cp "${_OQS_TMP}/results.json" "${_OQS_WORK_DIR}.json"; fi
+      if [ -f "${_OQS_TMP}/results.sarif" ]; then cp "${_OQS_TMP}/results.sarif" "${_OQS_SARIF_PATH}"; fi
+      if [ -f "${_OQS_TMP}/gl-sast.json" ]; then
+        cp "${_OQS_TMP}/gl-sast.json" "${_OQS_GL_REPORT_PATH}"
+      else
+        echo "WARNING: GitLab SAST report was not generated — Security Dashboard integration skipped"
+      fi
+      if [ -f "${_OQS_TMP}/gl-codequality.json" ]; then cp "${_OQS_TMP}/gl-codequality.json" "${_OQS_GL_CODEQUALITY_PATH}"; fi
+      if [ -f "${_OQS_TMP}/primary" ]; then cp "${_OQS_TMP}/primary" "${_OQS_PRIMARY_OUT}"; fi
+      rm -rf "${_OQS_TMP}"
 
     # ---- 3. Parse JSON metrics ----------------------------------------------
     - QRS="0"
@@ -177,117 +240,6 @@
       s = json.load(sys.stdin).get('summary', {})
       print(int(s.get('quantumSafe', 0)) + int(s.get('quantumResistant', 0)))
       " < "${_OQS_WORK_DIR}.json" 2>/dev/null || echo "0")
-      fi
-
-    # ---- 4. Generate requested primary format (if not JSON) -----------------
-    # The primary artifact gets a proper extension so it can be listed in
-    # artifacts:paths (a bare "oqs-results" file would never be collected).
-    - |
-      case "${OQS_FORMAT:-sarif}" in
-        sarif) _OQS_PRIMARY_OUT="${_OQS_SARIF_PATH}" ;;
-        html)  _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.html" ;;
-        cbom)  _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.cbom.json" ;;
-        csv)   _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.csv" ;;
-        table) _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.txt" ;;
-        *)     _OQS_PRIMARY_OUT="${_OQS_WORK_DIR}.json" ;;
-      esac
-    - |
-      if [ "${OQS_FORMAT:-sarif}" != "json" ]; then
-        # shellcheck disable=SC2086
-        oqs-scanner ${SCAN_SUBCMD} \
-          --path "${OQS_SCAN_PATH:-.}" \
-          --format "${OQS_FORMAT:-sarif}" \
-          --output "${_OQS_PRIMARY_OUT}" \
-          ${NO_CONFIG_FLAG} \
-          ${DIFF_BASE_FLAG} \
-          ${COMPLIANCE_FLAG} \
-          ${DATA_LIFETIME_FLAG} \
-          --ci-mode silent \
-          2>&1 || echo "WARNING: secondary format (${OQS_FORMAT}) generation failed"
-      fi
-
-    # ---- 5. Generate / locate SARIF -----------------------------------------
-    # SARIF is always produced so GitLab Security Dashboard can ingest it.
-    # Three cases:
-    #   a) format=sarif  — primary scan (step 4) already wrote _OQS_SARIF_PATH.
-    #   b) format!=sarif — run a dedicated sarif pass into _OQS_SARIF_PATH.
-    #   c) format=sarif but file missing (step 4 failed) — fall through to case b.
-    - |
-      if [ "${OQS_FORMAT:-sarif}" = "sarif" ] && [ -f "${_OQS_SARIF_PATH}" ]; then
-        echo "SARIF already generated as primary format: ${_OQS_SARIF_PATH}"
-      else
-        # Covers format!=sarif AND the fallback when format=sarif but output is missing.
-        # shellcheck disable=SC2086
-        oqs-scanner ${SCAN_SUBCMD} \
-          --path "${OQS_SCAN_PATH:-.}" \
-          --format sarif \
-          --output "${_OQS_SARIF_PATH}" \
-          ${NO_CONFIG_FLAG} \
-          ${DIFF_BASE_FLAG} \
-          ${COMPLIANCE_FLAG} \
-          --ci-mode silent \
-          2>&1 || echo "WARNING: SARIF generation failed — Security Dashboard integration skipped"
-      fi
-
-    # ---- 6. Convert SARIF to GitLab SAST report format ----------------------
-    # GitLab expects gl-sast-report.json; we produce a compatible file
-    # so findings appear in the Security Dashboard and MR widget.
-    - |
-      if [ -f "${_OQS_SARIF_PATH}" ]; then
-        python3 -c "
-      import sys, json, datetime
-
-      with open('${_OQS_SARIF_PATH}') as f:
-          sarif = json.load(f)
-
-      vulns = []
-      for run in sarif.get('runs', []):
-          rules = {r['id']: r for r in run.get('tool', {}).get('driver', {}).get('rules', [])}
-          for result in run.get('results', []):
-              loc = (result.get('locations') or [{}])[0]
-              phy = loc.get('physicalLocation', {})
-              art = phy.get('artifactLocation', {})
-              region = phy.get('region', {})
-              rule = rules.get(result.get('ruleId', ''), {})
-              msg = result.get('message', {}).get('text', '')
-              level = result.get('level', 'warning')
-              severity_map = {'error': 'High', 'warning': 'Medium', 'note': 'Low', 'none': 'Info'}
-              vulns.append({
-                  'id': result.get('ruleId', 'oqs-unknown'),
-                  'category': 'sast',
-                  'name': rule.get('name', result.get('ruleId', 'OQS Finding')),
-                  'message': msg,
-                  'description': rule.get('fullDescription', {}).get('text', msg),
-                  'severity': severity_map.get(level, 'Medium'),
-                  'confidence': 'Medium',
-                  'scanner': {'id': 'oqs-scanner', 'name': 'OQS Scanner'},
-                  'location': {
-                      'file': art.get('uri', ''),
-                      'start_line': region.get('startLine', 1),
-                      'end_line': region.get('endLine', region.get('startLine', 1)),
-                  },
-                  'identifiers': [{'type': 'oqs_rule_id', 'name': result.get('ruleId', ''), 'value': result.get('ruleId', '')}],
-              })
-
-      report = {
-          'version': '15.1.0',
-          'schema': 'https://gitlab.com/gitlab-org/security-products/security-report-schemas/-/raw/v15.1.0/dist/sast-report-format.json',
-          'scan': {
-              'scanner': {'id': 'oqs-scanner', 'name': 'OQS Scanner', 'version': 'latest',
-                          'vendor': {'name': 'OQS Platform'}},
-              'type': 'sast',
-              'start_time': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%S'),
-              'end_time':   datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%S'),
-              'status': 'success',
-          },
-          'vulnerabilities': vulns,
-      }
-
-      with open('${_OQS_GL_REPORT_PATH}', 'w') as f:
-          json.dump(report, f)
-
-      print(f'GitLab SAST report written: {len(vulns)} findings')
-      " 2>/dev/null || echo "WARNING: GitLab SAST report conversion failed"
       fi
 
     # ---- 7. Expose job-level dotenv for downstream jobs ---------------------
@@ -395,6 +347,8 @@
     # gl-sast-report.json feeds GitLab Security Dashboard and MR security widget.
     reports:
       sast: gl-oqs-report.json
+      # Code Quality widget: new vs. existing findings on the merge request.
+      codequality: gl-oqs-codequality.json
       # dotenv exposes OQS_QRS, OQS_TOTAL, OQS_VULN, etc. as variables in
       # downstream jobs (artifacts:paths alone only ships the file).
       dotenv: oqs.env
@@ -411,6 +365,7 @@
       - "oqs-results.html"
       - "oqs-results.cbom.json"
       - "oqs-results.csv"
+      - "oqs-results.junit.xml"
       - "oqs-results.txt"
 
     # Retain artifacts even when the job fails so findings are always available.

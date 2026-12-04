@@ -207,10 +207,24 @@ var sourceFileExts = map[string]bool{
 	".m": true, ".mm": true,
 }
 
-// sourceProbeSkipDirs are never descended into when probing for source files.
-var sourceProbeSkipDirs = map[string]bool{
-	"node_modules": true, "vendor": true, "third_party": true,
-	"dist": true, "build": true, "target": true, "__pycache__": true,
+// Scan-scope flags, shared by scan and diff (see addScopeFlags).
+var (
+	includeTests    bool
+	includeVendored bool
+)
+
+// addScopeFlags registers --include-tests and --include-vendored on cmd.
+func addScopeFlags(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&includeTests, "include-tests", false,
+		"Count findings in test, fixture, example and generated files toward the readiness score, --fail-on and policy (default: they are reported and marked, but neither scored nor gated)")
+	cmd.Flags().BoolVar(&includeVendored, "include-vendored", false,
+		"Also scan dependency and build-output directories that are skipped by default: "+strings.Join(engines.DefaultExcludePatterns(), ", "))
+}
+
+// applyScopeFlags copies the scan-scope flags into opts.
+func applyScopeFlags(opts *engines.ScanOptions) {
+	opts.IncludeTests = includeTests
+	opts.IncludeVendored = includeVendored
 }
 
 // sourceProbeMaxEntries bounds the directory walk in firstSourceFile so the
@@ -257,7 +271,7 @@ func firstSourceFile(root string, changedFiles []string) string {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if path != root && (strings.HasPrefix(name, ".") || sourceProbeSkipDirs[name]) {
+			if path != root && (strings.HasPrefix(name, ".") || engines.IsDefaultExcludedDir(name)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -407,20 +421,23 @@ func addNetworkProbeFlags(cmd *cobra.Command, v networkProbeFlagVars) {
 	cmd.Flags().BoolVar(v.TLSInsecure, "tls-insecure", false, "Skip TLS certificate verification when probing (use for self-signed certs)")
 	cmd.Flags().BoolVar(v.TLSStrict, "tls-strict", true, "Deny TLS probe connections to private/loopback IPs (use --tls-strict=false to allow)")
 	cmd.Flags().BoolVar(v.TLSDetectECH, "detect-ech", false, "Opt-in: probe each TLS target for Encrypted Client Hello via a DNS HTTPS RR query. Off by default because the query leaks the scanned hostname to the resolver. Under --tls-strict, the query is skipped entirely when the system resolver is private (no bypass to public 1.1.1.1/8.8.8.8).")
-	cmd.Flags().BoolVar(v.TLSDeepProbe, "deep-probe", false, "After TLS handshake, probe PQC group codepoints via raw ClientHellos (Sprint 7; requires --tls-targets)")
-	cmd.Flags().BoolVar(v.TLSEnumGroups, "enumerate-groups", false, "Probe all 13 TLS SupportedGroup codepoints individually to build a full acceptance list (Sprint 8; requires --tls-targets; implies --deep-probe level of detail)")
-	cmd.Flags().BoolVar(v.TLSEnumSigAlgs, "enumerate-sigalgs", false, "Probe each TLS SignatureScheme codepoint individually to detect server-supported sig algs (Sprint 8; requires --tls-targets)")
-	cmd.Flags().BoolVar(v.TLSDetectPref, "detect-server-preference", false, "Offer all accepted groups simultaneously to detect the server's preferred group (Sprint 8; requires --tls-targets and --enumerate-groups or --deep-probe)")
+	cmd.Flags().BoolVar(v.TLSDeepProbe, "deep-probe", false, "After TLS handshake, probe PQC group codepoints via raw ClientHellos (requires --tls-targets)")
+	cmd.Flags().BoolVar(v.TLSEnumGroups, "enumerate-groups", false, "Probe all 13 TLS SupportedGroup codepoints individually to build a full acceptance list (requires --tls-targets; implies --deep-probe level of detail)")
+	cmd.Flags().BoolVar(v.TLSEnumSigAlgs, "enumerate-sigalgs", false, "Probe each TLS SignatureScheme codepoint individually to detect server-supported sig algs (requires --tls-targets)")
+	cmd.Flags().BoolVar(v.TLSDetectPref, "detect-server-preference", false, "Offer all accepted groups simultaneously to detect the server's preferred group (requires --tls-targets and --enumerate-groups or --deep-probe)")
 	cmd.Flags().IntVar(v.TLSMaxProbes, "max-probes-per-target", 0, "Max TCP connections per TLS target across all probe passes (0 = default 30; set higher to allow exhaustive enumeration)")
-	cmd.Flags().BoolVar(v.SkipTLS12Fallback, "skip-tls12-fallback", false, "Skip the TLS 1.2 fallback probe for PQC-capable targets (Sprint 9; by default the probe runs to detect downgrade vulnerability)")
+	cmd.Flags().BoolVar(v.SkipTLS12Fallback, "skip-tls12-fallback", false, "Skip the TLS 1.2 fallback probe for PQC-capable targets (by default the probe runs to detect downgrade vulnerability)")
 	cmd.Flags().BoolVar(v.SkipDualCertProbe, "skip-dual-cert-probe", false, "Skip the check for an ML-DSA certificate held alongside the classical one on TLS 1.3 targets (by default one extra connection per target)")
-	cmd.Flags().BoolVar(v.Verbose, "verbose", false, "Enable detailed progress logging to stderr (enum pass results, etc.)")
+	cmd.Flags().BoolVar(v.Verbose, "verbose", false, "More detail on stderr: TLS enumeration passes and, for scan, per-engine timings with raw and kept finding counts, pipeline stage timings and the suppression count")
 
 	// CT log lookup (Sprint 3)
 	cmd.Flags().StringSliceVar(v.CTLookupTargets, "ct-lookup-targets", nil, "Hostnames to query CT logs for cert algorithm discovery (comma-separated)")
 	cmd.Flags().BoolVar(v.CTLookupFromECH, "ct-lookup-from-ech", false, "Auto-query CT logs for ECH-enabled findings detected by the TLS probe")
-	cmd.Flags().BoolVar(v.NoNetwork, "no-network", false, "Disable all outbound network calls (TLS probe + CT lookup)")
-	cmd.Flags().BoolVar(v.NoNetwork, "offline", false, "Disable all outbound network calls (alias for --no-network)")
+	cmd.Flags().BoolVar(v.NoNetwork, "offline", false, "Disable all outbound network calls (TLS/SSH probes and CT lookup)")
+	// --no-network is the old spelling of --offline: still accepted, hidden
+	// from --help, and reported as deprecated when used.
+	cmd.Flags().BoolVar(v.NoNetwork, "no-network", false, "Deprecated alias for --offline")
+	_ = cmd.Flags().MarkDeprecated("no-network", "use --offline")
 
 	// SSH probe (Sprint 4)
 	cmd.Flags().StringSliceVar(v.SSHTargets, "ssh-targets", nil, "SSH endpoints to probe for quantum-vulnerable KEX methods (comma-separated host:port)")

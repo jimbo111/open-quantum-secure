@@ -67,14 +67,14 @@ func writeTree(t *testing.T, dir string, files map[string]string) {
 // run (cold cache) and on the second (warm cache). It used to drop every
 // finding in a file the orchestrator's extension tables did not map —
 // nginx.conf, sshd_config — and in directories its own walk skipped
-// (.github, build).
+// (.github, out).
 func TestIncremental_ParityWithFullScan(t *testing.T) {
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
 		"nginx.conf":              "ssl_protocols TLSv1.2;\n",
 		"sshd_config":             "KexAlgorithms curve25519-sha256\n",
 		".github/workflows/x.yml": "key: rsa\n",
-		"build/gen.properties":    "cipher=RSA\n",
+		"out/gen.properties":      "cipher=RSA\n",
 		"app.yaml":                "tls: rsa\n",
 		"notes.weird":             "rsa\n",
 	})
@@ -129,9 +129,9 @@ func TestIncremental_ParityWithFullScan(t *testing.T) {
 func TestIncremental_TracksFilesOutsideExtensionTables(t *testing.T) {
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
-		"sshd_config":          "KexAlgorithms curve25519-sha256\n",
-		"build/gen.properties": "cipher=RSA\n",
-		"notes.weird":          "rsa\n",
+		"sshd_config":        "KexAlgorithms curve25519-sha256\n",
+		"out/gen.properties": "cipher=RSA\n",
+		"notes.weird":        "rsa\n",
 	})
 	flagged := func(rel string) bool {
 		data, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
@@ -166,7 +166,7 @@ func TestIncremental_TracksFilesOutsideExtensionTables(t *testing.T) {
 	}
 
 	// Delete a reported file: its cached finding must not be served again.
-	if err := os.Remove(filepath.Join(dir, "build", "gen.properties")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "out", "gen.properties")); err != nil {
 		t.Fatal(err)
 	}
 	got := scan()

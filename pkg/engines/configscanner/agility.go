@@ -50,7 +50,7 @@ func resolveListDirective(kv KeyValue) (listDirective, bool) {
 	}
 	pattern := ""
 	for _, p := range listValueKeyPatterns {
-		if probe.matches(p) {
+		if probe.namesSetting(p) {
 			pattern = p
 			break
 		}

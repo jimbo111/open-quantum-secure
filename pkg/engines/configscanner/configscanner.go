@@ -40,9 +40,46 @@ func (e *Engine) SupportedLanguages() []string {
 	return []string{"yaml", "json", "properties", "env", "toml", "xml", "ini", "hcl"}
 }
 
-// Scan walks opts.TargetPath and scans every config file found.
+// Scan walks opts.TargetPath and scans every config file found. With
+// opts.ChangedFiles set, only those files are considered; they go through
+// the same checks as files met during the walk.
 func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
 	var result []findings.UnifiedFinding
+	exclude := engines.NewExcludeMatcher(opts.TargetPath, opts.ExcludePatterns)
+
+	// scanOne applies the per-file checks and scans the file.
+	scanOne := func(path string, info os.FileInfo) {
+		// Size guard — skip oversized files and non-regular files (FIFOs, devices).
+		if !info.Mode().IsRegular() || info.Size() > maxConfigFileSize {
+			return
+		}
+		if exclude.Match(path) {
+			return
+		}
+		if !isConfigFile(path) && !(needsContentSniff(path) && sniffFile(path)) {
+			return
+		}
+		fds, parseErr := e.scanConfigFile(path)
+		if parseErr != nil {
+			return
+		}
+		result = append(result, fds...)
+	}
+
+	if files, restricted := engines.ChangedTargets(opts); restricted {
+		for _, path := range files {
+			if err := ctx.Err(); err != nil {
+				return result, err
+			}
+			if engines.UnderNamedDir(opts.TargetPath, path, skipDirs) {
+				continue
+			}
+			if info, err := os.Lstat(path); err == nil {
+				scanOne(path, info)
+			}
+		}
+		return result, nil
+	}
 
 	err := filepath.WalkDir(opts.TargetPath, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -56,27 +93,15 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		}
 
 		if d.IsDir() {
-			if path != opts.TargetPath && skipDirs[filepath.Base(path)] {
+			if path != opts.TargetPath && (skipDirs[filepath.Base(path)] || exclude.MatchDir(path)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 
-		// Size guard — skip oversized files and non-regular files (FIFOs, devices).
-		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > maxConfigFileSize {
-			return nil
+		if info, err := d.Info(); err == nil {
+			scanOne(path, info)
 		}
-
-		if !isConfigFile(path) && !(needsContentSniff(path) && sniffFile(path)) {
-			return nil
-		}
-
-		fds, parseErr := e.scanConfigFile(path)
-		if parseErr != nil {
-			return nil
-		}
-		result = append(result, fds...)
 		return nil
 	})
 
@@ -161,6 +186,12 @@ func (e *Engine) scanConfigFile(path string) ([]findings.UnifiedFinding, error) 
 	}
 	// On partial parse errors (e.g., multi-doc YAML with one bad doc),
 	// continue with whatever key-value pairs were successfully extracted.
+
+	// A semgrep or ast-grep rule file describes what to look for; the
+	// algorithm names in its metadata are not configuration.
+	if (ext == ".yaml" || ext == ".yml" || ext == ".json") && isScannerRuleFile(kvPairs) {
+		return nil, nil
+	}
 
 	return append(matchCryptoParams(path, kvPairs), agilityNotes(path, kvPairs)...), nil
 }

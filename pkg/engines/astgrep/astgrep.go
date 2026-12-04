@@ -154,17 +154,30 @@ func embeddedRuleLanguages() []string {
 	return append([]string(nil), ruleLanguages...)
 }
 
-// scanArgs builds the ast-grep command line. Exclude patterns are passed as
-// negated --globs so excluded trees are neither parsed nor reported; blank
-// patterns and ones that are already negations are dropped.
+// scanArgs builds the ast-grep command line for one target (the scan root).
+// See scanArgsFor.
+func scanArgs(target, rulesFile string, excludes []string) []string {
+	return scanArgsFor([]string{target}, rulesFile, excludes)
+}
+
+// scanArgsFor builds the ast-grep command line for targets: the scan root,
+// or the individual files of a changed-file scan. Exclude patterns are
+// passed as negated --globs so excluded trees are neither parsed nor
+// reported; blank patterns and ones that are already negations are dropped.
 //
 // ast-grep resolves --globs like .gitignore lines relative to its working
 // directory, not to the scan target, so a bare "vendor/**" excludes nothing
 // when the target is an absolute path (verified against ast-grep 0.38.0).
 // Unanchored patterns therefore get a "**/" prefix, which also gives them the
 // any-depth meaning the orchestrator's own exclude filter applies.
-func scanArgs(target, rulesFile string, excludes []string) []string {
-	args := []string{"scan", target, "--json"}
+//
+// --json=compact: the default (pretty) style spends a third of the output
+// on indentation that is parsed and thrown away.
+func scanArgsFor(targets []string, rulesFile string, excludes []string) []string {
+	args := make([]string, 0, len(targets)+4+2*len(excludes))
+	args = append(args, "scan")
+	args = append(args, targets...)
+	args = append(args, "--json=compact")
 	if rulesFile != "" {
 		args = append(args, "--rule", rulesFile)
 	}
@@ -182,10 +195,35 @@ func scanArgs(target, rulesFile string, excludes []string) []string {
 	return args
 }
 
+// changedTargets returns the files a changed-file scan hands to ast-grep.
+// A file named on the command line bypasses everything ast-grep applies
+// while walking a tree — --globs, hidden-file skipping and .gitignore — so
+// the list is filtered here to what a walk of the scan root would visit,
+// which keeps a changed-file scan identical to a full scan for those files.
+func changedTargets(ctx context.Context, opts engines.ScanOptions) (files []string, restricted bool) {
+	files, restricted = engines.ChangedTargets(opts)
+	if !restricted {
+		return nil, false
+	}
+	visible := files[:0]
+	for _, f := range files {
+		if !engines.HasHiddenComponent(opts.TargetPath, f) {
+			visible = append(visible, f)
+		}
+	}
+	return engines.DropGitIgnored(ctx, opts.TargetPath, visible, true), true
+}
+
 // Scan runs ast-grep and normalizes its JSON output into UnifiedFindings.
+// With opts.ChangedFiles set, only those files are scanned.
 func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
 	if !e.Available() {
 		return nil, fmt.Errorf("ast-grep binary not found")
+	}
+
+	files, restricted := changedTargets(ctx, opts)
+	if restricted && len(files) == 0 {
+		return nil, nil
 	}
 
 	rulesFile, tmpCleanup, ruleMetaByID, err := e.resolveRulesFile()
@@ -196,9 +234,30 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		defer tmpCleanup()
 	}
 
-	args := scanArgs(opts.TargetPath, rulesFile, opts.ExcludePatterns)
+	if !restricted {
+		// Run inside the scan root: ast-grep matches --globs against paths
+		// relative to its working directory, so from anywhere else an
+		// exclude such as "build/**" also matches a directory ABOVE the
+		// root (a checkout under /home/ci/build/ lost every finding).
+		return e.run(ctx, engines.ScanRootDir(opts.TargetPath), scanArgs(opts.TargetPath, rulesFile, opts.ExcludePatterns), ruleMetaByID)
+	}
+	// Explicit files are already filtered against the exclude patterns, and
+	// ast-grep does not apply --globs to them.
+	var result []findings.UnifiedFinding
+	for _, batch := range engines.BatchFileArgs(files) {
+		ff, err := e.run(ctx, "", scanArgsFor(batch, rulesFile, nil), ruleMetaByID)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, ff...)
+	}
+	return result, nil
+}
 
-	out, stderrMsg, err := engines.RunSubprocess(ctx, e.binaryPath, args...)
+// run executes one ast-grep invocation in dir ("" = the scanner's own
+// working directory) and normalizes its matches.
+func (e *Engine) run(ctx context.Context, dir string, args []string, ruleMetaByID map[string]ruleMeta) ([]findings.UnifiedFinding, error) {
+	out, stderrMsg, err := engines.RunSubprocessDir(ctx, dir, e.binaryPath, args...)
 	if err != nil {
 		// Propagate context cancellation before attempting to parse partial output.
 		if ctx.Err() != nil {

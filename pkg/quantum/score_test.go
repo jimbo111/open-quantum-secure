@@ -89,9 +89,10 @@ func TestCalculateQRS_CorroboratedWeight(t *testing.T) {
 	qrsNormal := CalculateQRS([]findings.UnifiedFinding{base})
 	qrsCorr := CalculateQRS([]findings.UnifiedFinding{corroborated})
 
-	// Corroborated should have more penalty (lower score)
-	if qrsCorr.Score >= qrsNormal.Score {
-		t.Errorf("corroborated score (%d) should be lower than normal (%d)", qrsCorr.Score, qrsNormal.Score)
+	// Corroboration is confidence, not exposure: the score must not depend
+	// on how many (optional) engines reported the same asset.
+	if qrsCorr != qrsNormal {
+		t.Errorf("corroborated score (%+v) must equal normal (%+v)", qrsCorr, qrsNormal)
 	}
 }
 

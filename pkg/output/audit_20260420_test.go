@@ -396,7 +396,8 @@ func TestF4_JSON_RoundTrip_NoDataLoss(t *testing.T) {
 
 	// Spot-check every distinct field. A single mismatch surfaces via t.Errorf.
 	checks := []struct{ name, a, b string }{
-		{"Location.File", orig.Location.File, got.Location.File},
+		// JSON paths are relative to the scan target ("/repo").
+		{"Location.File", "a.go", got.Location.File},
 		{"Location.InnerPath", orig.Location.InnerPath, got.Location.InnerPath},
 		{"Location.ArtifactType", orig.Location.ArtifactType, got.Location.ArtifactType},
 		{"Algorithm.Name", orig.Algorithm.Name, got.Algorithm.Name},

@@ -75,13 +75,145 @@ rules:
       algorithm: AES
       primitive: symmetric
 
+  # RSA.generate(2048) / RSA.generate(bits=2048[, ...]). A size given as a
+  # name is followed to the integer it is assigned ($KEYSIZE): in an enclosing
+  # function, else at module level.
   - id: crypto-python-pycryptodome-rsa-generate
     language: python
     rule:
+      pattern: RSA.generate($$$)
       any:
-        - pattern: RSA.generate($BITS)
-        - pattern: RSA.generate($BITS, $$$)
+        - all:
+            - any:
+                - has:
+                    field: arguments
+                    has:
+                      kind: keyword_argument
+                      regex: "^bits\\s*="
+                      has:
+                        field: value
+                        pattern: $BITS
+                - pattern: RSA.generate($BITS)
+                - pattern: RSA.generate($BITS, $$$)
+            - any:
+                - inside:
+                    stopBy: end
+                    kind: function_definition
+                    has:
+                      stopBy: end
+                      kind: assignment
+                      all:
+                        - has:
+                            field: left
+                            pattern: $BITS
+                        - has:
+                            field: right
+                            kind: integer
+                            pattern: $KEYSIZE
+                - inside:
+                    stopBy: end
+                    kind: module
+                    has:
+                      kind: expression_statement
+                      has:
+                        kind: assignment
+                        all:
+                          - has:
+                              field: left
+                              pattern: $BITS
+                          - has:
+                              field: right
+                              kind: integer
+                              pattern: $KEYSIZE
+                - kind: call
+        - kind: call
     message: "Python PyCryptodome RSA.generate: $BITS-bit"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: pke
+
+  # PyCryptodome legacy ciphers: DES.new, DES3.new, ARC4.new, ARC2.new,
+  # Blowfish.new, CAST.new. The module name is the algorithm ($ALGO).
+  - id: crypto-python-pycryptodome-legacy-cipher
+    language: python
+    rule:
+      any:
+        - pattern: $ALGO.new($KEY)
+        - pattern: $ALGO.new($KEY, $MODE)
+        - pattern: $ALGO.new($KEY, $MODE, $$$)
+    constraints:
+      ALGO:
+        regex: "(^|\\.)(DES|DES3|ARC4|ARC2|Blowfish|CAST)$"
+    message: "Python PyCryptodome $ALGO.new (legacy cipher)"
+    severity: error
+    metadata:
+      primitive: symmetric
+
+  # PyCryptodome RSA signature schemes: pkcs1_15.new(key), pss.new(key),
+  # PKCS1_PSS.new(key), and the legacy PKCS1_v1_5.new(key) when the file
+  # imports that name from the Signature package (Crypto.Cipher has a
+  # PKCS1_v1_5 too; see crypto-python-pycryptodome-rsa-cipher).
+  - id: crypto-python-pycryptodome-rsa-signature
+    language: python
+    rule:
+      all:
+        - any:
+            - pattern: $SCHEME.new($KEY)
+            - pattern: $SCHEME.new($KEY, $$$)
+        - any:
+            - has:
+                field: function
+                has:
+                  field: object
+                  regex: "(^|\\.)(pkcs1_15|pss|PKCS1_PSS)$"
+            - all:
+                - has:
+                    field: function
+                    has:
+                      field: object
+                      regex: "(^|\\.)PKCS1_v1_5$"
+                - inside:
+                    stopBy: end
+                    kind: module
+                    has:
+                      kind: import_from_statement
+                      regex: "^from\\s+Crypto(dome)?\\.Signature\\s+import\\s[^#]*\\bPKCS1_v1_5\\b"
+    message: "Python PyCryptodome RSA signature scheme: $SCHEME"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: signature
+
+  # PyCryptodome RSA encryption: PKCS1_OAEP.new(key) and PKCS1_v1_5.new(key)
+  # unless the file imports PKCS1_v1_5 from the Signature package.
+  - id: crypto-python-pycryptodome-rsa-cipher
+    language: python
+    rule:
+      all:
+        - any:
+            - pattern: $SCHEME.new($KEY)
+            - pattern: $SCHEME.new($KEY, $$$)
+        - any:
+            - has:
+                field: function
+                has:
+                  field: object
+                  regex: "(^|\\.)PKCS1_OAEP$"
+            - all:
+                - has:
+                    field: function
+                    has:
+                      field: object
+                      regex: "(^|\\.)PKCS1_v1_5$"
+                - not:
+                    inside:
+                      stopBy: end
+                      kind: module
+                      has:
+                        kind: import_from_statement
+                        regex: "^from\\s+Crypto(dome)?\\.Signature\\s+import\\s[^#]*\\bPKCS1_v1_5\\b"
+    message: "Python PyCryptodome RSA encryption scheme: $SCHEME"
     severity: warning
     metadata:
       algorithm: RSA
@@ -97,24 +229,74 @@ rules:
       algorithm: AES
       primitive: symmetric
 
+  # pyca/cryptography legacy ciphers: algorithms.TripleDES(key), Blowfish,
+  # ARC4, CAST5 (also when `algorithms` is the decrepit module). The class
+  # name is the algorithm.
+  - id: crypto-python-cryptography-hazmat-legacy-cipher
+    language: python
+    rule:
+      pattern: algorithms.$ALGO($KEY)
+    constraints:
+      ALGO:
+        regex: "^(TripleDES|Blowfish|ARC4|CAST5)$"
+    message: "Python cryptography.hazmat legacy cipher: $ALGO"
+    severity: error
+    metadata:
+      primitive: symmetric
+
   # rsa.generate_private_key(public_exponent=65537, key_size=2048[, backend])
   # — keyword, positional, or mixed. $BITS binds from the key_size keyword
   # when present, else from the second positional argument; the last branch
   # keeps calls that pass neither in a recognizable way (e.g. **kwargs).
+  # A size given as a name is followed to the integer it is assigned
+  # ($KEYSIZE), as in crypto-python-pycryptodome-rsa-generate.
   - id: crypto-python-cryptography-hazmat-rsa
     language: python
     rule:
       pattern: rsa.generate_private_key($$$)
       any:
-        - has:
-            stopBy: end
-            kind: keyword_argument
-            regex: "^key_size\\s*="
-            has:
-              field: value
-              pattern: $BITS
-        - pattern: rsa.generate_private_key($_PE, $BITS, $$$)
-        - pattern: rsa.generate_private_key($_PE, $BITS)
+        - all:
+            - any:
+                - has:
+                    stopBy: end
+                    kind: keyword_argument
+                    regex: "^key_size\\s*="
+                    has:
+                      field: value
+                      pattern: $BITS
+                - pattern: rsa.generate_private_key($_PE, $BITS, $$$)
+                - pattern: rsa.generate_private_key($_PE, $BITS)
+            - any:
+                - inside:
+                    stopBy: end
+                    kind: function_definition
+                    has:
+                      stopBy: end
+                      kind: assignment
+                      all:
+                        - has:
+                            field: left
+                            pattern: $BITS
+                        - has:
+                            field: right
+                            kind: integer
+                            pattern: $KEYSIZE
+                - inside:
+                    stopBy: end
+                    kind: module
+                    has:
+                      kind: expression_statement
+                      has:
+                        kind: assignment
+                        all:
+                          - has:
+                              field: left
+                              pattern: $BITS
+                          - has:
+                              field: right
+                              kind: integer
+                              pattern: $KEYSIZE
+                - kind: call
         - pattern: rsa.generate_private_key($$$)
     message: "Python cryptography.hazmat RSA key generation"
     severity: warning
@@ -175,6 +357,79 @@ rules:
     metadata:
       algorithm: DH
       primitive: key-agree
+
+  # private_key.sign(data, padding.PKCS1v15(), hashes.SHA256()) and the
+  # padding.PSS(...) form: the padding argument marks an RSA signature.
+  - id: crypto-python-cryptography-hazmat-rsa-sign
+    language: python
+    rule:
+      pattern: $KEY.sign($DATA, $PADDING, $HASH)
+    constraints:
+      PADDING:
+        regex: "^([A-Za-z_][A-Za-z0-9_.]*\\.)?(PKCS1v15|PSS)\\("
+    message: "Python cryptography.hazmat RSA signature: $PADDING"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: signature
+
+  # private_key.sign(data, ec.ECDSA(hashes.SHA256()))
+  - id: crypto-python-cryptography-hazmat-ecdsa-sign
+    language: python
+    rule:
+      pattern: $KEY.sign($DATA, $SCHEME)
+    constraints:
+      SCHEME:
+        regex: "^([A-Za-z_][A-Za-z0-9_.]*\\.)?ECDSA\\("
+    message: "Python cryptography.hazmat ECDSA signature"
+    severity: warning
+    metadata:
+      algorithm: ECDSA
+      primitive: signature
+
+  # public_key.encrypt(plaintext, padding.OAEP(...)) / padding.PKCS1v15()
+  - id: crypto-python-cryptography-hazmat-rsa-encrypt
+    language: python
+    rule:
+      pattern: $KEY.encrypt($PLAINTEXT, $PADDING)
+    constraints:
+      PADDING:
+        regex: "^([A-Za-z_][A-Za-z0-9_.]*\\.)?(OAEP|PKCS1v15)\\("
+    message: "Python cryptography.hazmat RSA encryption: $PADDING"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: pke
+
+  # PyJWT: jwt.encode(payload, key, algorithm="RS256") or the algorithm as
+  # third positional argument. The JWA token is the algorithm: RS*/PS* are
+  # RSA signatures, ES* ECDSA, HS* an HMAC (the wrapper sets primitive mac).
+  - id: crypto-python-pyjwt-encode
+    language: python
+    rule:
+      pattern: jwt.encode($$$)
+      any:
+        - has:
+            field: arguments
+            has:
+              kind: keyword_argument
+              regex: "^algorithm\\s*="
+              has:
+                field: value
+                pattern: $ALGO
+        - has:
+            field: arguments
+            has:
+              nthChild: 3
+              any:
+                - kind: string
+                - kind: identifier
+                - kind: attribute
+              pattern: $ALGO
+    message: "PyJWT jwt.encode: $ALGO"
+    severity: warning
+    metadata:
+      primitive: signature
 
   # x25519.X25519PrivateKey.generate(), ed25519.Ed25519PrivateKey.generate(),
   # and the X448 / Ed448 equivalents. The class name carries the algorithm.

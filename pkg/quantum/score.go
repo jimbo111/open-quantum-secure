@@ -12,6 +12,11 @@ import (
 type QRS struct {
 	Score int    `json:"score"` // 0-100
 	Grade string `json:"grade"` // A+, A, B, C, D, F
+	// Partial is true when the score was computed from an inventory known
+	// to be incomplete (for example no source-code engine ran), so it reads
+	// better than the code deserves. PartialReason says what was missing.
+	Partial       bool   `json:"partial,omitempty"`
+	PartialReason string `json:"partialReason,omitempty"`
 }
 
 // protocolMultipliers maps lowercase protocol names to a penalty multiplier
@@ -67,8 +72,8 @@ func vulnerablePenalty(f findings.UnifiedFinding) float64 {
 	}
 }
 
-// adjustedPenalty returns a finding's penalty after corroboration, protocol-
-// context, and data-lifetime multipliers. Returns 0 for QRSafe (which is
+// adjustedPenalty returns a finding's penalty after the protocol-context and
+// data-lifetime multipliers. Returns 0 for QRSafe (which is
 // scored as a bonus, not a penalty). Multipliers default to 1.0 when their
 // inputs are zero or absent (nil impact / non-positive lifetime).
 func adjustedPenalty(f findings.UnifiedFinding, impactResult *impact.Result, lifetimeMult float64) float64 {
@@ -76,11 +81,11 @@ func adjustedPenalty(f findings.UnifiedFinding, impactResult *impact.Result, lif
 	if base == 0 {
 		return 0
 	}
-	mult := 1.0
-	if len(f.CorroboratedBy) > 0 {
-		mult = 1.5
-	}
-	mult *= protocolMultiplierForFinding(f.DedupeKey(), impactResult)
+	// Corroboration is deliberately not a multiplier: how many engines saw
+	// an asset says how sure the finding is, not how exposed the asset is,
+	// and weighting it made the score depend on which optional engines
+	// happened to be installed.
+	mult := protocolMultiplierForFinding(f.DedupeKey(), impactResult)
 	if lifetimeMult > 0 {
 		mult *= lifetimeMult
 	}
@@ -266,6 +271,11 @@ func calculateQRS(ff []findings.UnifiedFinding, impactResult *impact.Result, lif
 		if f.IsAgilityNote() {
 			continue
 		}
+		// Test, fixture, example and generated code does not ship: it is
+		// reported but not scored (unless the scan ran with --include-tests).
+		if findings.IsNonProduction(&f) {
+			continue
+		}
 		penalty := adjustedPenalty(f, impactResult, lifetimeMult)
 		key, ok := exposureKey(f)
 		i, seen := 0, false
@@ -280,6 +290,11 @@ func calculateQRS(ff []findings.UnifiedFinding, impactResult *impact.Result, lif
 			}
 		}
 		units[i].add(f, penalty)
+	}
+
+	// Nothing scorable (only agility notes or non-production findings).
+	if len(units) == 0 {
+		return QRS{Score: 100, Grade: "A+"}
 	}
 
 	var (
@@ -321,7 +336,8 @@ func calculateQRS(ff []findings.UnifiedFinding, impactResult *impact.Result, lif
 //   - Unit penalties: quantum-vulnerable 2.0 (critical: key exchange/KEM),
 //     1.5 (high: signatures), 1.0 (other); deprecated 1.5 (0.5 for
 //     pre-standard PQC); quantum-weakened 0.5
-//   - Corroborated findings have 1.5x weight (higher confidence = more impact)
+//   - Test, fixture, example and generated code is not scored
+//   - Corroboration by several engines does not change the weight
 //   - score = 100·exp(−0.125·ΣP/√N), N = number of units in the inventory
 //   - PQC adoption bonus: up to +5, scaled by the quantum-safe share
 //   - Ceilings: B with any critical quantum-vulnerable unit, A with any

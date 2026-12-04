@@ -126,18 +126,115 @@ rules:
     metadata:
       primitive: signature
 
+  # jsonwebtoken: jwt.sign(payload, key, { algorithm: 'RS256' }[, callback]).
+  # The receiver may be named jwt / JWT / jsonwebtoken; the destructured
+  # `sign(payload, key, { algorithm: 'RS256' })` is matched only with a
+  # literal JWA token, since a bare sign() is not jsonwebtoken by itself.
   - id: crypto-node-jwt-sign
     language: javascript
     rule:
       any:
-        - pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO })"
-        - pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO, $$$ })"
-        - pattern: "jwt.sign($PAYLOAD, $KEY, { $$$, algorithm: $ALGO })"
-        - pattern: "jwt.sign($PAYLOAD, $KEY, { $$$, algorithm: $ALGO, $$$ })"
+        - all:
+            - any:
+                - pattern: $JWT.sign($PAYLOAD, $KEY, $OPTS)
+                - pattern: $JWT.sign($PAYLOAD, $KEY, $OPTS, $CB)
+            - has:
+                field: function
+                has:
+                  field: object
+                  regex: "^(jwt|JWT|jsonwebtoken|jsonWebToken)$"
+            - has:
+                field: arguments
+                has:
+                  nthChild: 3
+                  kind: object
+                  has:
+                    kind: pair
+                    all:
+                      - has:
+                          field: key
+                          regex: "^algorithm$"
+                      - has:
+                          field: value
+                          pattern: $ALGO
+        - all:
+            - any:
+                - pattern: sign($PAYLOAD, $KEY, $OPTS)
+                - pattern: sign($PAYLOAD, $KEY, $OPTS, $CB)
+            - has:
+                field: arguments
+                has:
+                  nthChild: 3
+                  kind: object
+                  has:
+                    kind: pair
+                    all:
+                      - has:
+                          field: key
+                          regex: "^algorithm$"
+                      - has:
+                          field: value
+                          kind: string
+                          regex: "^['\"`](RS|PS|ES|HS)(256|384|512)['\"`]$|^['\"`](ES256K|EdDSA|none)['\"`]$"
+                          pattern: $ALGO
     message: "jsonwebtoken jwt.sign: $ALGO"
     severity: warning
     metadata:
       primitive: signature
+
+  # crypto.createCipheriv('des-ede3-cbc', key, iv) and createDecipheriv, the
+  # deprecated createCipher / createDecipher, with or without the `crypto.`
+  # receiver. The OpenSSL cipher name is the algorithm; the wrapper parses
+  # family, key size and mode out of it ('aes-256-gcm', 'des-ede3-cbc',
+  # 'rc4', 'bf-cbc', ...).
+  - id: crypto-node-create-cipheriv
+    language: javascript
+    rule:
+      any:
+        - pattern: $FN($ALGO, $KEY)
+        - pattern: $FN($ALGO, $KEY, $IV)
+        - pattern: $FN($ALGO, $KEY, $IV, $OPTS)
+      has:
+        field: function
+        regex: "(^|\\.)(createCipheriv|createDecipheriv|createCipher|createDecipher)$"
+    message: "Node crypto cipher: $ALGO"
+    severity: warning
+    metadata:
+      primitive: symmetric
+
+  # node-forge: forge.pki.rsa.generateKeyPair({ bits: 2048 }[, cb]) or
+  # generateKeyPair(2048[, e][, cb]).
+  - id: crypto-node-forge-rsa-generate-key-pair
+    language: javascript
+    rule:
+      pattern: $PKI.rsa.generateKeyPair($$$)
+      any:
+        - has:
+            field: arguments
+            has:
+              nthChild: 1
+              kind: object
+              has:
+                kind: pair
+                all:
+                  - has:
+                      field: key
+                      regex: "^bits$"
+                  - has:
+                      field: value
+                      pattern: $BITS
+        - has:
+            field: arguments
+            has:
+              nthChild: 1
+              kind: number
+              pattern: $BITS
+        - kind: call_expression
+    message: "node-forge pki.rsa.generateKeyPair"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: pke
 
   # No static primitive: generateKey takes signature (ECDSA, RSA-PSS,
   # RSASSA-PKCS1-v1_5, Ed25519), key-agreement (ECDH, X25519), encryption
@@ -260,18 +357,115 @@ rules:
     metadata:
       primitive: signature
 
+  # jsonwebtoken: jwt.sign(payload, key, { algorithm: 'RS256' }[, callback]).
+  # The receiver may be named jwt / JWT / jsonwebtoken; the destructured
+  # `sign(payload, key, { algorithm: 'RS256' })` is matched only with a
+  # literal JWA token, since a bare sign() is not jsonwebtoken by itself.
   - id: crypto-node-jwt-sign-ts
     language: typescript
     rule:
       any:
-        - pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO })"
-        - pattern: "jwt.sign($PAYLOAD, $KEY, { algorithm: $ALGO, $$$ })"
-        - pattern: "jwt.sign($PAYLOAD, $KEY, { $$$, algorithm: $ALGO })"
-        - pattern: "jwt.sign($PAYLOAD, $KEY, { $$$, algorithm: $ALGO, $$$ })"
+        - all:
+            - any:
+                - pattern: $JWT.sign($PAYLOAD, $KEY, $OPTS)
+                - pattern: $JWT.sign($PAYLOAD, $KEY, $OPTS, $CB)
+            - has:
+                field: function
+                has:
+                  field: object
+                  regex: "^(jwt|JWT|jsonwebtoken|jsonWebToken)$"
+            - has:
+                field: arguments
+                has:
+                  nthChild: 3
+                  kind: object
+                  has:
+                    kind: pair
+                    all:
+                      - has:
+                          field: key
+                          regex: "^algorithm$"
+                      - has:
+                          field: value
+                          pattern: $ALGO
+        - all:
+            - any:
+                - pattern: sign($PAYLOAD, $KEY, $OPTS)
+                - pattern: sign($PAYLOAD, $KEY, $OPTS, $CB)
+            - has:
+                field: arguments
+                has:
+                  nthChild: 3
+                  kind: object
+                  has:
+                    kind: pair
+                    all:
+                      - has:
+                          field: key
+                          regex: "^algorithm$"
+                      - has:
+                          field: value
+                          kind: string
+                          regex: "^['\"`](RS|PS|ES|HS)(256|384|512)['\"`]$|^['\"`](ES256K|EdDSA|none)['\"`]$"
+                          pattern: $ALGO
     message: "jsonwebtoken jwt.sign: $ALGO"
     severity: warning
     metadata:
       primitive: signature
+
+  # crypto.createCipheriv('des-ede3-cbc', key, iv) and createDecipheriv, the
+  # deprecated createCipher / createDecipher, with or without the `crypto.`
+  # receiver. The OpenSSL cipher name is the algorithm; the wrapper parses
+  # family, key size and mode out of it ('aes-256-gcm', 'des-ede3-cbc',
+  # 'rc4', 'bf-cbc', ...).
+  - id: crypto-node-create-cipheriv-ts
+    language: typescript
+    rule:
+      any:
+        - pattern: $FN($ALGO, $KEY)
+        - pattern: $FN($ALGO, $KEY, $IV)
+        - pattern: $FN($ALGO, $KEY, $IV, $OPTS)
+      has:
+        field: function
+        regex: "(^|\\.)(createCipheriv|createDecipheriv|createCipher|createDecipher)$"
+    message: "Node crypto cipher: $ALGO"
+    severity: warning
+    metadata:
+      primitive: symmetric
+
+  # node-forge: forge.pki.rsa.generateKeyPair({ bits: 2048 }[, cb]) or
+  # generateKeyPair(2048[, e][, cb]).
+  - id: crypto-node-forge-rsa-generate-key-pair-ts
+    language: typescript
+    rule:
+      pattern: $PKI.rsa.generateKeyPair($$$)
+      any:
+        - has:
+            field: arguments
+            has:
+              nthChild: 1
+              kind: object
+              has:
+                kind: pair
+                all:
+                  - has:
+                      field: key
+                      regex: "^bits$"
+                  - has:
+                      field: value
+                      pattern: $BITS
+        - has:
+            field: arguments
+            has:
+              nthChild: 1
+              kind: number
+              pattern: $BITS
+        - kind: call_expression
+    message: "node-forge pki.rsa.generateKeyPair"
+    severity: warning
+    metadata:
+      algorithm: RSA
+      primitive: pke
 
   # No static primitive: generateKey takes signature (ECDSA, RSA-PSS,
   # RSASSA-PKCS1-v1_5, Ed25519), key-agreement (ECDH, X25519), encryption

@@ -237,11 +237,12 @@ func TestWriteSARIF_AlgorithmFindings(t *testing.T) {
 		t.Fatalf("rules = %d, want 1", len(run.Tool.Driver.Rules))
 	}
 	rule := run.Tool.Driver.Rules[0]
-	if rule.ID != "OQS-ALG-RSA-2048" {
-		t.Errorf("rule.ID = %q, want OQS-ALG-RSA-2048", rule.ID)
+	// Rules are keyed by algorithm family; the key size is a result property.
+	if rule.ID != "OQS-ALG-RSA" {
+		t.Errorf("rule.ID = %q, want OQS-ALG-RSA", rule.ID)
 	}
-	if rule.Name != "RSA-2048" {
-		t.Errorf("rule.Name = %q, want RSA-2048", rule.Name)
+	if rule.Name != "RSA" {
+		t.Errorf("rule.Name = %q, want RSA", rule.Name)
 	}
 	if rule.ShortDescription == nil || rule.ShortDescription.Text == "" {
 		t.Error("rule.ShortDescription must be set")
@@ -252,8 +253,8 @@ func TestWriteSARIF_AlgorithmFindings(t *testing.T) {
 		t.Fatalf("results = %d, want 1", len(run.Results))
 	}
 	res := run.Results[0]
-	if res.RuleID != "OQS-ALG-RSA-2048" {
-		t.Errorf("result.RuleID = %q, want OQS-ALG-RSA-2048", res.RuleID)
+	if res.RuleID != "OQS-ALG-RSA" {
+		t.Errorf("result.RuleID = %q, want OQS-ALG-RSA", res.RuleID)
 	}
 	if res.Level != "error" {
 		t.Errorf("result.Level = %q, want error (critical severity)", res.Level)
@@ -545,68 +546,6 @@ func TestBuildMessage_NotCorroborated_NoConfirmedByText(t *testing.T) {
 	msg := buildMessage(f)
 	if strings.Contains(msg, "confirmed by") {
 		t.Errorf("message %q should NOT contain 'confirmed by' when not corroborated", msg)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 6. ruleKeyForFinding — prefix tests
-// ---------------------------------------------------------------------------
-
-func TestRuleKeyForFinding(t *testing.T) {
-	tests := []struct {
-		name    string
-		finding findings.UnifiedFinding
-		want    string
-	}{
-		{
-			name: "algorithm prefix",
-			finding: findings.UnifiedFinding{
-				Algorithm: &findings.Algorithm{Name: "RSA-2048"},
-			},
-			want: "alg/RSA-2048",
-		},
-		{
-			name: "dependency prefix",
-			finding: findings.UnifiedFinding{
-				Dependency: &findings.Dependency{Library: "openssl"},
-			},
-			want: "dep/openssl",
-		},
-		{
-			name: "unknown when algorithm name empty",
-			finding: findings.UnifiedFinding{
-				Algorithm: &findings.Algorithm{Name: ""},
-			},
-			want: "unknown/",
-		},
-		{
-			name:    "unknown when neither algorithm nor dependency",
-			finding: findings.UnifiedFinding{},
-			want:    "unknown/",
-		},
-		{
-			name: "algorithm name preserved exactly",
-			finding: findings.UnifiedFinding{
-				Algorithm: &findings.Algorithm{Name: "AES-256-GCM"},
-			},
-			want: "alg/AES-256-GCM",
-		},
-		{
-			name: "dependency library name preserved exactly",
-			finding: findings.UnifiedFinding{
-				Dependency: &findings.Dependency{Library: "libsodium"},
-			},
-			want: "dep/libsodium",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ruleKeyForFinding(tt.finding)
-			if got != tt.want {
-				t.Errorf("ruleKeyForFinding() = %q, want %q", got, tt.want)
-			}
-		})
 	}
 }
 

@@ -19,6 +19,10 @@ type Suppression struct {
 	Line       int      // line number of the directive
 	Algorithms []string // empty = suppress all; ["RSA"] = only RSA
 	Reason     string   // optional reason text
+	// Standalone is true when the directive comment is the only thing on
+	// its line. Only a standalone directive also covers the next line; a
+	// directive trailing code covers that line alone.
+	Standalone bool
 }
 
 // Stats tracks suppression statistics for reporting.
@@ -165,14 +169,16 @@ func (s *Scanner) scanLines(filePath string, r io.Reader) []Suppression {
 		// appearing INSIDE "..." / `...` / '...' is not mistaken for a real
 		// comment directive (F1).
 		scannable := stripStringLiterals(trimmed)
-		matches := directivePattern.FindStringSubmatch(scannable)
-		if matches == nil {
+		loc := directivePattern.FindStringSubmatchIndex(scannable)
+		if loc == nil {
 			continue
 		}
+		matches := directivePattern.FindStringSubmatch(scannable)
 
 		sup := Suppression{
-			FilePath: filePath,
-			Line:     lineNum,
+			FilePath:   filePath,
+			Line:       lineNum,
+			Standalone: loc[0] == 0 && trimmed[0] == scannable[0],
 		}
 
 		// Parse algorithm list
@@ -218,7 +224,8 @@ func isSyntheticPath(filePath string) bool {
 
 // IsSuppressed checks if a finding at (filePath, line, algorithm) is suppressed.
 // It checks both .oqs-ignore patterns and inline directives.
-// The directive suppresses the same line AND the next line (like // nolint in Go).
+// A directive suppresses its own line. A directive alone on its line also
+// suppresses the next line; one that trails code does not.
 func (s *Scanner) IsSuppressed(filePath string, line int, algorithm string) bool {
 	// Check .oqs-ignore patterns first
 	if s.IsIgnoredPath(filePath) {
@@ -252,8 +259,7 @@ func (s *Scanner) IsSuppressed(filePath string, line int, algorithm string) bool
 	}
 
 	for _, sup := range suppressions {
-		// Directive applies to same line or next line
-		if sup.Line != line && sup.Line != line-1 {
+		if sup.Line != line && !(sup.Standalone && sup.Line == line-1) {
 			continue
 		}
 

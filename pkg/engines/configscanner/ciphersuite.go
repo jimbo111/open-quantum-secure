@@ -113,7 +113,7 @@ func isListValueKey(key string) bool {
 // listValueKind returns the kind of the first list pattern the key matches.
 func (p *keyProbe) listValueKind() (listKind, bool) {
 	for _, pattern := range listValueKeyPatterns {
-		if p.matches(pattern) {
+		if p.namesSetting(pattern) {
 			return listKeyKinds[pattern], true
 		}
 	}

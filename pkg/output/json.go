@@ -37,6 +37,21 @@ type ScanResult struct {
 	// LifetimeMult is applied during QRS calculation. It is not serialized to JSON.
 	// Set via WithLifetimeMultiplier. A value of 0 is treated as 1.0 (no adjustment).
 	LifetimeMult float64 `json:"-"`
+
+	// Report identity and gating context (see identity.go). None of these
+	// are serialized directly; WriteJSON emits them through its own view.
+	//
+	// RepoRoot is the git toplevel of the scanned tree ("" outside a git
+	// repository). Baseline marks findings already present in an earlier
+	// report. FailOn is the --fail-on severity threshold. FinishedAt is
+	// when the scan ended.
+	RepoRoot   string    `json:"-"`
+	Baseline   *Baseline `json:"-"`
+	FailOn     string    `json:"-"`
+	FinishedAt time.Time `json:"-"`
+
+	duration time.Duration
+	fpCache  *fingerprintCache
 }
 
 // Summary contains aggregate counts.
@@ -53,12 +68,104 @@ type Summary struct {
 	Unknown           int `json:"unknown"`
 }
 
+// jsonFinding is a finding as the JSON report carries it: the finding's own
+// fields (with paths relative to the scan target) plus its rule ID and
+// fingerprint.
+type jsonFinding struct {
+	RuleID        string `json:"ruleId"`
+	Fingerprint   string `json:"fingerprint"`
+	BaselineState string `json:"baselineState,omitempty"`
+	findings.UnifiedFinding
+}
+
+// jsonBaseline summarises the --baseline comparison.
+type jsonBaseline struct {
+	Source    string `json:"source,omitempty"`
+	New       int    `json:"new"`
+	Unchanged int    `json:"unchanged"`
+}
+
+// jsonReport is the JSON document. The leading schemaVersion and tool
+// fields identify the file as an oqs-scanner report (see
+// engines.IsOwnReport, which keeps the scanner from scanning its own output).
+type jsonReport struct {
+	SchemaVersion string `json:"schemaVersion"`
+	Tool          string `json:"tool"`
+	Version       string `json:"version"`
+	// Target is the absolute path that was scanned; finding paths are
+	// relative to it. RepoRoot is the enclosing git toplevel, when any.
+	Target       string                 `json:"target"`
+	RepoRoot     string                 `json:"repoRoot,omitempty"`
+	Engines      []string               `json:"engines"`
+	ScanDuration string                 `json:"scanDuration,omitempty"`
+	Summary      Summary                `json:"summary"`
+	Baseline     *jsonBaseline          `json:"baseline,omitempty"`
+	QRS          *quantum.QRS           `json:"quantumReadinessScore,omitempty"`
+	Agility      *quantum.AgilityReport `json:"agility,omitempty"`
+	Findings     []jsonFinding          `json:"findings"`
+	ImpactResult *impact.Result         `json:"impact,omitempty"`
+	Metrics      json.RawMessage        `json:"metrics,omitempty"`
+}
+
 // WriteJSON writes findings as a structured JSON document.
+//
+// Finding paths (location.file and data-flow steps) are relative to
+// "target", which stays absolute; network findings keep their synthetic
+// "(engine)/host:port#part" path. Every finding carries the same ruleId and
+// fingerprint as the SARIF, CSV and GitLab outputs.
 func WriteJSON(w io.Writer, result ScanResult) error {
+	entries := result.Entries()
+	report := jsonReport{
+		SchemaVersion: SchemaVersion,
+		Tool:          ToolName,
+		Version:       result.Version,
+		Target:        result.Target,
+		RepoRoot:      result.RepoRoot,
+		Engines:       result.Engines,
+		ScanDuration:  result.ScanDuration,
+		Summary:       result.Summary,
+		QRS:           result.QRS,
+		Agility:       result.Agility,
+		Findings:      make([]jsonFinding, len(entries)),
+		ImpactResult:  result.ImpactResult,
+		Metrics:       result.Metrics,
+	}
+	if report.Engines == nil {
+		report.Engines = []string{}
+	}
+	if result.Baseline != nil {
+		n, u := result.BaselineCounts()
+		report.Baseline = &jsonBaseline{Source: result.Baseline.Source, New: n, Unchanged: u}
+	}
+	for i, e := range entries {
+		f := e.Finding
+		if !e.Network {
+			f.Location.File = targetRelativePath(f.Location.File, result.Target)
+		}
+		if len(f.DataFlowPath) > 0 {
+			steps := make([]findings.FlowStep, len(f.DataFlowPath))
+			for j, s := range f.DataFlowPath {
+				if _, _, synthetic := splitSyntheticPath(s.File); !synthetic && s.File != "" {
+					s.File = targetRelativePath(s.File, result.Target)
+				}
+				steps[j] = s
+			}
+			f.DataFlowPath = steps
+		}
+		report.Findings[i] = jsonFinding{
+			RuleID:         e.RuleID,
+			Fingerprint:    e.Fingerprint,
+			BaselineState:  e.BaselineState,
+			UnifiedFinding: f,
+		}
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(result)
+	return enc.Encode(report)
 }
+
+// ToolName is the name this scanner gives itself in every report format.
+const ToolName = "oqs-scanner"
 
 // BuildResult constructs a ScanResult from findings.
 func BuildResult(version, target string, engineNames []string, f []findings.UnifiedFinding, opts ...BuildOption) ScanResult {
@@ -127,7 +234,9 @@ func BuildResult(version, target string, engineNames []string, f []findings.Unif
 			Deprecated:        deprcCount,
 			Unknown:           unknCount,
 		},
-		Findings: f,
+		Findings:   f,
+		FinishedAt: time.Now(),
+		fpCache:    &fingerprintCache{},
 	}
 
 	for _, opt := range opts {
@@ -158,6 +267,7 @@ type BuildOption func(*ScanResult)
 func WithDuration(d time.Duration) BuildOption {
 	return func(r *ScanResult) {
 		r.ScanDuration = d.Round(time.Millisecond).String()
+		r.duration = d
 	}
 }
 

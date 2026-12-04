@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -43,13 +45,37 @@ const (
 // Exit-code policy, empty-output policy, and error wording stay with the
 // caller: stdout bytes and the raw run error are returned untouched.
 func RunSubprocess(ctx context.Context, binary string, args ...string) ([]byte, string, error) {
+	return RunSubprocessDir(ctx, "", binary, args...)
+}
+
+// subprocessBinary returns binary as os/exec must be given it when the
+// child runs in another working directory: exec resolves a relative path
+// that contains a separator against cmd.Dir, not against this process's
+// directory.
+func subprocessBinary(dir, binary string) string {
+	if dir == "" || filepath.IsAbs(binary) || !strings.ContainsRune(binary, filepath.Separator) {
+		return binary
+	}
+	if abs, err := filepath.Abs(binary); err == nil {
+		return abs
+	}
+	return binary
+}
+
+// RunSubprocessDir is RunSubprocess with the child's working directory set
+// to dir ("" keeps this process's directory). Tools that resolve exclude
+// globs against their working directory (ast-grep, semgrep) are run inside
+// the scan root, so a pattern like "build/**" can only match below the root
+// and never a directory above it.
+func RunSubprocessDir(ctx context.Context, dir, binary string, args ...string) ([]byte, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	stderrBuf := &headTailBuffer{head: stderrHeadBytes, tail: stderrTailBytes}
 	stdoutBuf := &limitedBuffer{limit: MaxSubprocessStdout, onExceed: cancel}
 
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := exec.CommandContext(ctx, subprocessBinary(dir, binary), args...)
+	cmd.Dir = dir
 	cmd.Stdout = stdoutBuf
 	cmd.Stderr = stderrBuf
 	cmd.WaitDelay = 2 * time.Second
@@ -68,8 +94,16 @@ func RunSubprocess(ctx context.Context, binary string, args ...string) ([]byte, 
 // a grand-child inheriting the stdout pipe. Matches pre-runner behavior of
 // the cmd.Run() engines.
 func RunSubprocessNoStdout(ctx context.Context, binary string, args ...string) (redactedStderr string, runErr error) {
+	return RunSubprocessNoStdoutDir(ctx, "", binary, args...)
+}
+
+// RunSubprocessNoStdoutDir is RunSubprocessNoStdout with the child's working
+// directory set to dir ("" keeps this process's directory); see
+// RunSubprocessDir.
+func RunSubprocessNoStdoutDir(ctx context.Context, dir, binary string, args ...string) (redactedStderr string, runErr error) {
 	stderrBuf := &headTailBuffer{head: stderrHeadBytes, tail: stderrTailBytes}
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := exec.CommandContext(ctx, subprocessBinary(dir, binary), args...)
+	cmd.Dir = dir
 	cmd.Stderr = stderrBuf
 	cmd.WaitDelay = 2 * time.Second
 	configureProcessGroup(cmd)
