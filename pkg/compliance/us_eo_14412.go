@@ -14,6 +14,12 @@ package compliance
 //   - TLS 1.3 (or a successor) by 2030-01-02 (EO 14306);
 //   - automated cryptographic discovery feeding a central CBOM.
 //
+// The two HVA dates and the FAR contractor date (covered contractors comply
+// with PQC FIPS by 2030-12-31, EO 14412 Sec. 6(c)) were checked against the
+// order's text on whitehouse.gov. The order sets no date for other systems
+// (2035 is NSM-10's goal) and does not mention TLS (the TLS 1.3 date is
+// EO 14306's).
+//
 // The ONCD / NSA / CISA "Joint Statement on Recent Advances in Cryptographic
 // and Cybersecurity Capabilities" (2026-12-02) names no new algorithm and no
 // new deadline; it urges agencies to accelerate the migration EO 14412
@@ -59,8 +65,11 @@ const (
 	eo14412KeyEstablishmentDate = "2030-12-31"
 	// eo14412SignatureDate: HVA / high-impact post-quantum digital signatures.
 	eo14412SignatureDate = "2031-12-31"
-	// eo14412GeneralDate: all other federal systems.
+
+	// eo14412GeneralDate: all other federal systems. The order sets no date
+	// for them; 2035 is the government-wide goal of NSM-10.
 	eo14412GeneralDate = "2035-12-31"
+	nsm10Source        = "NSM-10 (2022-05-04)"
 
 	eo14412Source   = "EO 14412 (2026-06-22) / OMB M-26-15"
 	eo14306Source   = "EO 14306"
@@ -100,7 +109,7 @@ func (usEO14412Framework) Deadlines() []DeadlineRef {
 		{eo14412TLS13Date, "TLS 1.3 (or a successor) in use; TLS 1.2 and earlier retired (" + eo14306Source + ", carried into OMB M-26-15)"},
 		{eo14412KeyEstablishmentDate, "High-value assets and high-impact systems: post-quantum key establishment (" + eo14412Source + ")"},
 		{eo14412SignatureDate, "High-value assets and high-impact systems: post-quantum digital signatures (" + eo14412Source + ")"},
-		{eo14412GeneralDate, "All other federal systems migrated to post-quantum cryptography (" + eo14412Source + ")"},
+		{eo14412GeneralDate, "All other federal systems migrated to post-quantum cryptography (" + nsm10Source + " goal)"},
 	}
 }
 
@@ -193,7 +202,7 @@ func eoQuantumVulnerable(f *findings.UnifiedFinding) Violation {
 			Rule:      "us-eo14412-key-establishment",
 			Message: overdueNote(name+" is quantum-vulnerable key establishment, exposed to harvest-now-decrypt-later; "+eo14412Source+
 				" requires post-quantum key establishment on high-value assets and high-impact systems by "+d+
-				" (other federal systems: "+eo14412GeneralDate+")", d),
+				" (other federal systems: "+eo14412GeneralDate+", "+nsm10Source+" goal)", d),
 			Deadline:    d,
 			Remediation: "Migrate to ML-KEM (FIPS 203): a hybrid group such as X25519MLKEM768 or SecP384r1MLKEM1024, or pure ML-KEM",
 		}
@@ -204,7 +213,7 @@ func eoQuantumVulnerable(f *findings.UnifiedFinding) Violation {
 			Rule:      "us-eo14412-signature",
 			Message: overdueNote(name+" is a quantum-vulnerable digital signature; "+eo14412Source+
 				" requires post-quantum signatures on high-value assets and high-impact systems by "+d+
-				" (other federal systems: "+eo14412GeneralDate+")", d),
+				" (other federal systems: "+eo14412GeneralDate+", "+nsm10Source+" goal)", d),
 			Deadline:    d,
 			Remediation: "Migrate to ML-DSA (FIPS 204) or SLH-DSA (FIPS 205); LMS/XMSS (SP 800-208) for firmware and software signing",
 		}
