@@ -956,3 +956,32 @@ func mustMarshalMeta(m rawMetadata) json.RawMessage {
 	}
 	return json.RawMessage(b)
 }
+
+// cipherscope 0.3.0 spells some primitives differently from the rest of the
+// scanner ("keyexchange", "pke", "password_hash").
+func TestNormalize_PrimitiveNamesAreCanonical(t *testing.T) {
+	for in, want := range map[string]string{
+		"keyexchange":   "key-exchange",
+		"pke":           "asymmetric",
+		"password_hash": "kdf",
+		"signature":     "signature",
+		"symmetric":     "symmetric",
+		"asymmetric":    "asymmetric",
+		"hash":          "hash",
+		"mac":           "mac",
+		"kdf":           "kdf",
+		"hybrid":        "hybrid",
+		"Signature":     "signature",
+	} {
+		raw := rawFinding{
+			AssetType:  "algorithm",
+			Identifier: "X25519",
+			Path:       "/p/a.go",
+			Metadata:   []byte(`{"primitive":"` + in + `"}`),
+		}
+		uf := normalize(raw)
+		if uf.Algorithm == nil || uf.Algorithm.Primitive != want {
+			t.Errorf("primitive %q: got %+v, want %q", in, uf.Algorithm, want)
+		}
+	}
+}

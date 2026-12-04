@@ -68,10 +68,7 @@ func (o *Orchestrator) AvailableEngines() []engines.Engine {
 // + ScanType gating for Tier 4 binary and Tier 5 network engines.
 // When TLSTargets are explicitly provided, the tls-probe engine is included regardless of mode.
 func (o *Orchestrator) EffectiveEngines(opts engines.ScanOptions) []engines.Engine {
-	available := o.AvailableEngines()
-	if len(opts.EngineNames) > 0 {
-		available = filterEngines(available, opts.EngineNames)
-	}
+	available := defaultEngineSet(o.AvailableEngines(), opts)
 	if opts.Mode == engines.ModeDiff || opts.Mode == engines.ModeQuick {
 		available = filterByTier(available, engines.Tier1Pattern)
 	} else {
@@ -260,16 +257,61 @@ func isSyntheticPath(p string) bool { return strings.HasPrefix(p, "(") }
 type incrPlan struct {
 	valid     bool            // cached entries were produced by this engine version
 	unchanged map[string]bool // cached files proven unchanged: served from cache
-	changed   []string        // why the engine must run (also passed as ChangedFiles)
+	changed   []string        // why the engine must run
 	tracked   []string        // changed files with a known hash: get a cache entry even with zero findings
+	unmapped  []string        // new/modified files outside the engine's extension table (full mode)
 	run       bool            // the engine must be executed
+}
+
+// restrictTo returns the engine's ScanOptions.ChangedFiles and whether it
+// may scan only those (ScanOptions.OnlyChangedFiles).
+//
+// A diff scan is always limited to its changed files. A full-tree scan is
+// limited to the changed files only when the rest is provably covered by
+// the cache: the cached entries come from this engine version, and every
+// reason to re-run is a file on disk. Without a valid cache the engine has
+// to see everything once; a finding at a location that is not a regular
+// file (a directory, an engine-made label) can only be refreshed by a
+// whole run.
+func (pl incrPlan) restrictTo(fullMode bool) (files []string, only bool) {
+	only = !fullMode || pl.valid
+	for _, p := range pl.changed {
+		if isSyntheticPath(p) {
+			only = only && !fullMode
+			continue
+		}
+		if fullMode && !fileExists(p) {
+			only = false
+		}
+		files = append(files, p)
+	}
+	if !fullMode {
+		return files, true
+	}
+	if !only || len(files) == 0 {
+		return files, false
+	}
+	return append(files, pl.unmapped...), true
+}
+
+// allUseDefaultExcludes reports whether the default exclusions apply to
+// every engine in engs.
+func allUseDefaultExcludes(engs []engines.Engine) bool {
+	for _, e := range engs {
+		if !engines.UsesDefaultExcludes(e) {
+			return false
+		}
+	}
+	return true
 }
 
 // runIncremental handles the per-engine incremental scan path.
 //
 // The contract is parity: an incremental scan returns exactly what a full
-// scan would. Engines scan the whole tree (none restricts itself to
-// ScanOptions.ChangedFiles), so the cache works at the findings level:
+// scan would. The cache works at the findings level, and an engine that has
+// to re-run is handed only the files that changed when the rest is provably
+// covered by the cache (incrPlan.restrictTo); engines that cannot scan a
+// file list ignore it and scan the whole tree:
 //
 //   - Every finding an engine returns is cached under its file, whatever that
 //     file is. The orchestrator's extension tables are NOT used to filter
@@ -345,8 +387,17 @@ func (o *Orchestrator) runIncrementalEngines(ctx context.Context, opts engines.S
 			}
 		}
 	} else {
+		// The default exclusions (dependency and build-output directories)
+		// are skipped by the walk only when every selected engine skips
+		// them too: a directory left out here but read by an engine holds
+		// files whose changes the cache could not see.
+		walkExclude := exclude
+		if !opts.IncludeVendored && allUseDefaultExcludes(available) {
+			walkExclude = engines.NewExcludeMatcher(targetPath,
+				append(append([]string(nil), opts.ExcludePatterns...), engines.DefaultExcludePatterns()...))
+		}
 		var walkErr error
-		allPaths, walkErr = walkSourceFiles(targetPath, exclude)
+		allPaths, walkErr = walkSourceFiles(targetPath, walkExclude)
 		if walkErr != nil {
 			return nil, nil, fmt.Errorf("incremental: walk source files: %w", walkErr)
 		}
@@ -356,7 +407,12 @@ func (o *Orchestrator) runIncrementalEngines(ctx context.Context, opts engines.S
 	// is expected to consume. ExtensionsForEngines returns nil when any engine
 	// scans all files, in which case no pre-filter is applied. This bounds the
 	// up-front hashing cost; it does not bound what is cached (see above).
-	if unionExts := engines.ExtensionsForEngines(available); unionExts != nil {
+	//
+	// A full-tree scan hashes every file instead: an engine that re-runs is
+	// handed only the files that changed (see restrictTo below), and a file
+	// outside the extension tables must be known to have changed to be
+	// among them.
+	if unionExts := engines.ExtensionsForEngines(available); unionExts != nil && !fullMode {
 		filtered := allPaths[:0]
 		for _, p := range allPaths {
 			if engines.IsRelevantFile(p, unionExts) {
@@ -474,6 +530,24 @@ func (o *Orchestrator) runIncrementalEngines(ctx context.Context, opts engines.S
 		for _, p := range oversized {
 			if engines.IsRelevantFile(p, exts) {
 				markChanged(p, false)
+			} else if fullMode {
+				pl.unmapped = append(pl.unmapped, p)
+			}
+		}
+		// Files outside the engine's extension table that are new or
+		// modified since the previous run. They do not force a re-run (the
+		// table says the engine does not read them), but when the engine
+		// does run on a file list they are on it: the table is a heuristic,
+		// and an engine that would have reported on such a file in a
+		// whole-tree run must still get to see it.
+		if fullMode && exts != nil {
+			for p, h := range walkHashes {
+				if engines.IsRelevantFile(p, exts) {
+					continue
+				}
+				if st, ok := sc.Files[p]; !ok || st.Hash != h {
+					pl.unmapped = append(pl.unmapped, p)
+				}
 			}
 		}
 		// Files the engine reported on before, wherever they are. Only
@@ -526,23 +600,19 @@ func (o *Orchestrator) runIncrementalEngines(ctx context.Context, opts engines.S
 		go func() {
 			defer wg.Done()
 
-			var relChanged []string
-			for _, p := range plans[i].changed {
-				if !isSyntheticPath(p) {
-					relChanged = append(relChanged, p)
-				}
-			}
 			engOpts := opts
 			engOpts.TargetPath = targetPath // absolute path → engine output matches hash keys
 			engOpts.Incremental = false     // prevent re-entry
-			engOpts.ChangedFiles = toRelativePaths(relChanged, targetPath)
+			changed, only := plans[i].restrictTo(fullMode)
+			engOpts.ChangedFiles = toRelativePaths(changed, targetPath)
+			engOpts.OnlyChangedFiles = only
 
 			// runEngine recovers panics and applies the per-engine budget. A
 			// failed, panicked or timed-out engine is marked scanFailed so
 			// neither its entries nor its version are recorded: it keeps its
 			// previous cache state and is retried next run, while the
 			// engines that succeeded are saved.
-			run := runEngine(ctx, eng, engOpts)
+			run := runScopedEngine(ctx, eng, engOpts)
 			res := engineResult{ran: true, metrics: run.metrics(eng.Name())}
 			if run.err != nil {
 				res.scanFailed = true
@@ -680,6 +750,22 @@ func (o *Orchestrator) runIncrementalEngines(ctx context.Context, opts engines.S
 		if sc.Files[p] != st {
 			dirty = true
 			break
+		}
+	}
+	// A failed engine has not seen this run's changes. Its own cache entries
+	// already keep the files it reads marked as changed; the files outside
+	// its extension table are only known to have changed through these
+	// stats, so they keep their previous record (or none) and are offered
+	// again next run.
+	if len(errs) > 0 && fullMode {
+		for p, st := range fileStats {
+			prev, ok := sc.Files[p]
+			switch {
+			case !ok:
+				delete(fileStats, p)
+			case prev.Hash != st.Hash:
+				fileStats[p] = prev
+			}
 		}
 	}
 	if fullMode || sc.Files == nil {
@@ -882,6 +968,10 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 		allFindings = filterByExcludePatterns(allFindings, opts.TargetPath, opts.ExcludePatterns)
 	}
 
+	// Never report on the scanner's own output (a report from an earlier run
+	// left in the tree, or the file this run is about to write).
+	allFindings = engines.FilterOwnReports(allFindings, opts.SkipFiles)
+
 	// In diff mode, filter findings to only changed files
 	if opts.Mode == engines.ModeDiff && len(opts.ChangedFiles) > 0 {
 		allFindings = filterByChangedFiles(allFindings, opts.TargetPath, opts.ChangedFiles)
@@ -896,8 +986,18 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	// Dedupe always runs: a single engine can report the same algorithm at
 	// the same location more than once (overlapping rules), and same-engine
 	// duplicates no longer affect confidence.
+	//
+	// Engines report in whatever order their worker threads finish, and
+	// dedupe keeps the first of each group, so the input is put into a
+	// canonical order first (engines keep their relative order: the first
+	// engine to report a finding stays its source). The merged result is
+	// then ordered by location, which every later stage preserves — the
+	// final priority sort is stable — so two scans of the same tree produce
+	// byte-identical reports.
 	dedupeStart := time.Now()
+	sortCanonical(allFindings, true)
 	allFindings = dedupe(allFindings)
+	sortCanonical(allFindings, false)
 	metrics.DedupeDur = time.Since(dedupeStart)
 
 	// Apply suppression filtering AFTER normalization and dedup so algorithm names
@@ -966,6 +1066,9 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	classifyStart := time.Now()
 	classifyFindings(allFindings)
 	attachMigrationSnippets(allFindings)
+	// Crypto-agility annotations: library PQC readiness and where each
+	// algorithm choice comes from (hardcoded / variable / config / ...).
+	quantum.AnnotateAgility(allFindings)
 	metrics.ClassifyDur = time.Since(classifyStart)
 
 	// Run impact analysis when requested and mode is full (not diff/quick).
@@ -995,6 +1098,11 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	// Mark test and generated file findings, judged on the path inside the
 	// scan root.
 	findings.MarkTestAndGenerated(allFindings, opts.TargetPath)
+	if opts.IncludeTests {
+		for i := range allFindings {
+			allFindings[i].CountNonProduction = true
+		}
+	}
 
 	// Copy blast radius scores from impact zones into findings for priority calculation.
 	if impactResult != nil {
@@ -1077,6 +1185,15 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 				mergeAlgorithm(winner, f)
 			}
 
+			// Keep the most specific statement of where the algorithm comes
+			// from (an engine that saw the literal beats a generic default).
+			winner.AlgorithmSource = findings.MoreSpecificAlgSource(winner.AlgorithmSource, f.AlgorithmSource)
+
+			// An engine that saw the call declare a non-security use
+			// (usedforsecurity=False) knows more than one that only saw the
+			// algorithm name on that line.
+			winner.NonSecurityUse = winner.NonSecurityUse || f.NonSecurityUse
+
 			// Propagate reachability: ReachableYes > ReachableUnknown > ReachableNo.
 			// Any engine confirming reachability overrides unknown/no.
 			mergeReachability(winner, f)
@@ -1114,6 +1231,63 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 		result = append(result, *seen[key].finding)
 	}
 	return result
+}
+
+// sortCanonical puts findings into an order that depends only on their
+// content: file, line, column, algorithm, engine, then the remaining
+// identifying fields. With keepEngineOrder the findings of each engine stay
+// together, in the order the engines first appear in ff, and only the order
+// within an engine is canonicalized.
+func sortCanonical(ff []findings.UnifiedFinding, keepEngineOrder bool) {
+	var rank map[string]int
+	if keepEngineOrder {
+		rank = make(map[string]int)
+		for i := range ff {
+			if _, ok := rank[ff[i].SourceEngine]; !ok {
+				rank[ff[i].SourceEngine] = len(rank)
+			}
+		}
+	}
+	algName := func(f *findings.UnifiedFinding) string {
+		if f.Algorithm != nil {
+			return f.Algorithm.Name
+		}
+		return ""
+	}
+	depName := func(f *findings.UnifiedFinding) string {
+		if f.Dependency != nil {
+			return f.Dependency.Library + "@" + f.Dependency.Version
+		}
+		return ""
+	}
+	sort.SliceStable(ff, func(i, j int) bool {
+		a, b := &ff[i], &ff[j]
+		if keepEngineOrder && rank[a.SourceEngine] != rank[b.SourceEngine] {
+			return rank[a.SourceEngine] < rank[b.SourceEngine]
+		}
+		if a.Location.File != b.Location.File {
+			return a.Location.File < b.Location.File
+		}
+		if a.Location.InnerPath != b.Location.InnerPath {
+			return a.Location.InnerPath < b.Location.InnerPath
+		}
+		if a.Location.Line != b.Location.Line {
+			return a.Location.Line < b.Location.Line
+		}
+		if a.Location.Column != b.Location.Column {
+			return a.Location.Column < b.Location.Column
+		}
+		if x, y := algName(a), algName(b); x != y {
+			return x < y
+		}
+		if a.SourceEngine != b.SourceEngine {
+			return a.SourceEngine < b.SourceEngine
+		}
+		if a.RawIdentifier != b.RawIdentifier {
+			return a.RawIdentifier < b.RawIdentifier
+		}
+		return depName(a) < depName(b)
+	})
 }
 
 // genericProtocolNames are version-less protocol Algorithm.Name values that
@@ -1353,6 +1527,9 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 			// migration effort and the classification below all agree.
 			f.Algorithm.Primitive = quantum.EffectivePrimitive(f.Algorithm.Name, f.Algorithm.Primitive)
 			c := quantum.ClassifyAlgorithm(f.Algorithm.Name, f.Algorithm.Primitive, keySize)
+			if f.NonSecurityUse {
+				c = quantum.ForNonSecurityUse(c, f.Algorithm.Name)
+			}
 			if keepEngineVerdict(f) && f.QuantumRisk != findings.QuantumRisk(c.Risk) {
 				// The engine knows something the generic classifier does not
 				// (an SSH-specific hybrid KEX name, a negotiated PQC group).
@@ -1378,6 +1555,9 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 			f.HNDLRisk = c.HNDLRisk
 			isConfig := f.SourceEngine == "config-scanner" || f.SourceEngine == "tls-probe"
 			f.MigrationEffort = quantum.ClassifyEffort(c, f.Algorithm.Primitive, isConfig)
+			if f.NonSecurityUse && c.Risk == quantum.RiskDeprecated {
+				f.MigrationEffort = "" // nothing to migrate
+			}
 			f.TargetAlgorithm = c.TargetAlgorithm
 			f.TargetStandard = c.TargetStandard
 		} else if f.Dependency != nil {

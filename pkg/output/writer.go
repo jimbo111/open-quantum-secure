@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 )
 
 // Writer renders a ScanResult to an io.Writer in a particular format.
@@ -32,6 +33,18 @@ var writerRegistry = map[string]Writer{
 	"cyclonedx": WriterFunc(WriteCBOM),
 	"html":      WriterFunc(WriteHTML),
 	"csv":       WriterFunc(WriteCSV),
+	"junit":     WriterFunc(WriteJUnit),
+	"github":    WriterFunc(WriteGitHub),
+
+	"gitlab-sast":        WriterFunc(WriteGitLabSAST),
+	"gitlab-codequality": WriterFunc(WriteGitLabCodeQuality),
+}
+
+// FormatHelp is the list of accepted --format values for help text. It is
+// derived from the registry, so a newly registered format cannot be left
+// out of --help.
+func FormatHelp() string {
+	return strings.Join(SupportedFormats(), ", ") + " (cyclonedx is an alias for cbom)"
 }
 
 // LookupWriter returns the Writer registered for format. The boolean is

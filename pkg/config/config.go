@@ -80,6 +80,7 @@ type PolicyConfig struct {
 	RequirePQC           bool     `yaml:"requirePQC"`
 	MaxQuantumVulnerable *int     `yaml:"maxQuantumVulnerable"`
 	MinQRS               int      `yaml:"minQRS"`
+	MinAgility           int      `yaml:"minAgility"`
 }
 
 // candidatePaths returns ordered list of project-level paths to search for a

@@ -94,6 +94,34 @@ func lookupRuleMeta(m map[string]ruleMetadata, ruleID string) ruleMetadata {
 	return m[best]
 }
 
+// tempRulesDirPrefix matches the dotted path semgrep derives from the temp
+// directory the embedded rules are extracted to, up to and including the
+// random directory name: "tmp.oqs-semgrep-rules-784027657." (possibly with
+// more leading components on systems whose temp dir is nested).
+var tempRulesDirPrefix = regexp.MustCompile(`^(?:.*\.)?oqs-semgrep-rules-[0-9A-Za-z]+\.`)
+
+// stableRuleID returns the rule id as written in the rule file. semgrep
+// prefixes it with the dotted path of the rules directory, which for the
+// embedded rules is a fresh temp directory on every run — the id, and with
+// it every finding's rawIdentifier, changed from scan to scan. The prefix is
+// removed by matching the known rule ids; an id from a rule that is not in
+// yamlMeta only loses the temp-directory part.
+func stableRuleID(ruleID string, yamlMeta map[string]ruleMetadata) string {
+	if _, ok := yamlMeta[ruleID]; ok {
+		return ruleID
+	}
+	best := ""
+	for id := range yamlMeta {
+		if len(id) > len(best) && strings.HasSuffix(ruleID, "."+id) {
+			best = id
+		}
+	}
+	if best != "" {
+		return best
+	}
+	return tempRulesDirPrefix.ReplaceAllString(ruleID, "")
+}
+
 // resolveRuleMeta returns the metadata for a SARIF rule id. Values found in
 // the SARIF rule descriptor (other semgrep versions or output modes may
 // include them) take precedence field by field; the rule YAML fills the rest.

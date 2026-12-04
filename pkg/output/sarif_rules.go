@@ -1,11 +1,12 @@
 package output
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"sort"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
@@ -45,42 +46,25 @@ func riskRank(r findings.QuantumRisk) int {
 	return 6
 }
 
-// ruleIDForFinding returns the sanitized SARIF rule ID of a finding.
-func ruleIDForFinding(f findings.UnifiedFinding) string {
-	switch {
-	case f.Dependency != nil && f.Dependency.Library != "":
-		return "OQS-DEP-" + sanitizeID(f.Dependency.Library)
-	case f.Algorithm != nil && f.Algorithm.Name != "":
-		return "OQS-ALG-" + sanitizeID(f.Algorithm.Name)
-	case f.RawIdentifier != "":
-		return "OQS-RAW-" + sanitizeID(f.RawIdentifier)
-	}
-	return "OQS-UNKNOWN"
-}
-
 // buildRules extracts unique rules from findings for the SARIF rules array.
-// Returns the rules slice and a map from ruleKey → ruleID.
 //
 // Rules are deduplicated by their sanitized ID, so names such as "SHA-1"
 // and "sha.1" that sanitize to the same ID share one rule instead of
 // emitting duplicate IDs. Each rule's help comes from its most severe
 // finding, and its properties carry GitHub's security-severity (from the
 // worst finding) and tags.
-func buildRules(ff []findings.UnifiedFinding) ([]sarifRule, map[string]string) {
+func buildRules(ff []findings.UnifiedFinding) []sarifRule {
 	type agg struct {
 		rep       findings.UnifiedFinding
 		worstSev  findings.Severity
 		hasSev    bool
 		worstRisk findings.QuantumRisk
 	}
-	ruleIndex := make(map[string]string)
 	byID := make(map[string]*agg)
 	var order []string
 
 	for _, f := range ff {
-		key := ruleKeyForFinding(f)
 		id := ruleIDForFinding(f)
-		ruleIndex[key] = id
 		a, ok := byID[id]
 		if !ok {
 			a = &agg{rep: f, worstRisk: f.QuantumRisk}
@@ -112,10 +96,11 @@ func buildRules(ff []findings.UnifiedFinding) ([]sarifRule, map[string]string) {
 			if f.Algorithm.Primitive != "" {
 				props["primitive"] = f.Algorithm.Primitive
 			}
-			shortDesc = fmt.Sprintf("Cryptographic algorithm: %s", f.Algorithm.Name)
-			rule.Name = f.Algorithm.Name
+			family := algorithmFamily(f.Algorithm)
+			shortDesc = fmt.Sprintf("Cryptographic algorithm: %s", family)
+			rule.Name = family
 		case f.RawIdentifier != "":
-			shortDesc = fmt.Sprintf("Cryptographic usage: %s", f.RawIdentifier)
+			shortDesc = fmt.Sprintf("Cryptographic usage: %s", rawRuleName(f.RawIdentifier))
 		default:
 			shortDesc = "Unknown cryptographic usage"
 		}
@@ -136,50 +121,46 @@ func buildRules(ff []findings.UnifiedFinding) ([]sarifRule, map[string]string) {
 		ruleHelpFor(&rule, f, shortDesc)
 		rules = append(rules, rule)
 	}
-	return rules, ruleIndex
+	return rules
 }
 
-// sarifURI returns the target-relative, forward-slash URI of a finding's
-// file, with the archive inner path appended for binary findings.
-func sarifURI(f findings.UnifiedFinding, scanTarget string) string {
-	uri := relativePath(f.Location.File, scanTarget)
-	if f.Location.InnerPath != "" {
-		uri += "!" + f.Location.InnerPath
+// sarifSourceRoot is the directory SARIF artifact URIs are relative to:
+// the git toplevel when the scan ran inside a repository (so GitHub can
+// place annotations when a subdirectory was scanned), else the scan target.
+func sarifSourceRoot(result ScanResult) string {
+	if result.RepoRoot != "" {
+		return result.RepoRoot
 	}
-	return uri
+	return result.Target
 }
 
-// sarifFingerprints computes the oqsDedupeKey/v2 partial fingerprint of each
-// finding: a hash of the target-relative location, the rule key and the
-// finding's occurrence index among same-rule findings in that location
-// (ordered by line and column). It is independent of the absolute checkout
-// path and survives line drift.
-func sarifFingerprints(ff []findings.UnifiedFinding, scanTarget string) []string {
-	type item struct {
-		idx       int
-		line, col int
+// sarifAutomationID is runs[].automationDetails.id, which GitHub code
+// scanning uses as the analysis category: "oqs-scanner/" for a scan of the
+// repository root, "oqs-scanner/<subdir>/" for a scan of a subdirectory, so
+// separate uploads for separate subtrees do not replace one another.
+// OQS_SARIF_CATEGORY overrides it.
+func sarifAutomationID(result ScanResult) string {
+	if v := strings.TrimSpace(os.Getenv("OQS_SARIF_CATEGORY")); v != "" {
+		return v
 	}
-	groups := map[string][]item{}
-	for i, f := range ff {
-		loc := sarifURI(f, scanTarget)
-		if endpoint, frag, ok := splitSyntheticPath(f.Location.File); ok {
-			loc = endpoint + "#" + frag
-		}
-		k := loc + "\x00" + ruleKeyForFinding(f)
-		groups[k] = append(groups[k], item{i, f.Location.Line, f.Location.Column})
-	}
-	out := make([]string, len(ff))
-	for k, items := range groups {
-		sort.SliceStable(items, func(a, b int) bool {
-			if items[a].line != items[b].line {
-				return items[a].line < items[b].line
-			}
-			return items[a].col < items[b].col
-		})
-		for n, it := range items {
-			sum := sha256.Sum256([]byte(k + "\x00" + strconv.Itoa(n)))
-			out[it.idx] = hex.EncodeToString(sum[:16])
+	id := ToolName + "/"
+	if result.RepoRoot != "" && result.Target != "" {
+		if rel, err := filepath.Rel(result.RepoRoot, result.Target); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			id += filepath.ToSlash(rel) + "/"
 		}
 	}
-	return out
+	return id
+}
+
+// fileURI returns the file:// URI of a directory, with a trailing slash as
+// SARIF requires of a uriBaseId value.
+func fileURI(dir string) string {
+	p := filepath.ToSlash(dir)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if !strings.HasSuffix(p, "/") {
+		p += "/"
+	}
+	return (&url.URL{Scheme: "file", Path: p}).String()
 }

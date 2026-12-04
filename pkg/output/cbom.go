@@ -219,6 +219,8 @@ func buildCBOM(result ScanResult) cdxBOM {
 		)
 	}
 
+	metaProps = append(metaProps, agilityMetaProperties(result.Agility)...)
+
 	return cdxBOM{
 		BOMFormat:   "CycloneDX",
 		SpecVersion: "1.7",
@@ -626,6 +628,19 @@ func buildDependencyComponent(f findings.UnifiedFinding, name string) cdxCompone
 	if f.SourceEngine == "config-scanner" {
 		props = append(props, cdxProperty{Name: "oqs:sourceType", Value: "config"})
 	}
+	if f.AlgorithmSource != "" {
+		props = append(props, cdxProperty{Name: "oqs:algorithmSource", Value: f.AlgorithmSource})
+	}
+	// PQC readiness of the library at this version (crypto-agility).
+	if f.Dependency.PQCReady != "" {
+		props = append(props, cdxProperty{Name: "oqs:pqcReady", Value: f.Dependency.PQCReady})
+		if f.Dependency.PQCMinVersion != "" {
+			props = append(props, cdxProperty{Name: "oqs:pqcMinVersion", Value: f.Dependency.PQCMinVersion})
+		}
+		if f.Dependency.PQCNote != "" {
+			props = append(props, cdxProperty{Name: "oqs:pqcNote", Value: f.Dependency.PQCNote})
+		}
+	}
 
 	return cdxComponent{
 		Type:       "library",
@@ -908,4 +923,38 @@ func containsStr(ss []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// agilityMetaProperties renders the crypto-agility report as BOM metadata
+// properties in the "oqs:agility:" namespace: the overall score and grade,
+// one property per dimension (its 0-100 sub-score, or "not-assessed") with a
+// ":summary" companion, and the recommended actions in order.
+func agilityMetaProperties(a *quantum.AgilityReport) []cdxProperty {
+	if a == nil {
+		return nil
+	}
+	var props []cdxProperty
+	if a.Assessed && a.Score != nil {
+		props = append(props,
+			cdxProperty{Name: "oqs:agility:score", Value: fmt.Sprintf("%d", *a.Score)},
+			cdxProperty{Name: "oqs:agility:grade", Value: a.Grade},
+		)
+	} else {
+		props = append(props, cdxProperty{Name: "oqs:agility:score", Value: "not-assessed"})
+	}
+	for _, d := range a.Dimensions {
+		value, detail := "not-assessed", d.Reason
+		if d.Assessed && d.Score != nil {
+			value, detail = fmt.Sprintf("%d", *d.Score), d.Summary
+		}
+		props = append(props, cdxProperty{Name: "oqs:agility:" + d.ID, Value: value})
+		if detail != "" {
+			props = append(props, cdxProperty{Name: "oqs:agility:" + d.ID + ":summary", Value: detail})
+		}
+	}
+	for i, act := range a.Actions {
+		props = append(props, cdxProperty{Name: fmt.Sprintf("oqs:agility:action:%d", i+1), Value: act.Action})
+	}
+	props = append(props, cdxProperty{Name: "oqs:agility:method", Value: a.Method})
+	return props
 }

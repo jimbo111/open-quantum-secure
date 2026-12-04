@@ -3,9 +3,10 @@ package astgrep
 // Fixture corpus for the embedded rules: testdata/corpus holds one source
 // file per rule language. Lines carry markers in a trailing comment:
 //
-//	want: <rule-id> => <algorithm> [ks=<bits>] [prim=<primitive>]
+//	want: <rule-id> => <algorithm> [ks=<bits>] [prim=<primitive>] [nonsec]
 //	                                              a finding expected on this line;
-//	                                              prim= additionally pins its primitive
+//	                                              prim= additionally pins its primitive;
+//	                                              nonsec: it is marked a non-security use
 //	want: <rule-id> => -                          a finding with no algorithm
 //	nohit: <rule-id>                              a near miss the rule must not report
 //
@@ -44,6 +45,7 @@ type corpusExpectation struct {
 	Algo    string // "-" when the finding carries no algorithm
 	KeySize int
 	Prim    string // "" unless the marker pins the primitive with prim=
+	NonSec  bool   // the finding is marked a non-security use
 }
 
 func (e corpusExpectation) String() string {
@@ -54,11 +56,14 @@ func (e corpusExpectation) String() string {
 	if e.Prim != "" {
 		s += " prim=" + e.Prim
 	}
+	if e.NonSec {
+		s += " nonsec"
+	}
 	return s
 }
 
 var (
-	wantMarkerRE  = regexp.MustCompile(`want: (\S+) => (\S+)(?: ks=(\d+))?(?: prim=([a-z-]+))?`)
+	wantMarkerRE  = regexp.MustCompile(`want: (\S+) => (\S+)(?: ks=(\d+))?(?: prim=([a-z-]+))?( nonsec\b)?`)
 	nohitMarkerRE = regexp.MustCompile(`nohit: (\S+)`)
 )
 
@@ -88,7 +93,7 @@ func loadCorpus(t *testing.T) (wants []corpusExpectation, nohits map[string]bool
 				if m[3] != "" {
 					ks, _ = strconv.Atoi(m[3])
 				}
-				wants = append(wants, corpusExpectation{entry.Name(), i + 1, m[1], m[2], ks, m[4]})
+				wants = append(wants, corpusExpectation{entry.Name(), i + 1, m[1], m[2], ks, m[4], m[5] != ""})
 			}
 			for _, m := range nohitMarkerRE.FindAllStringSubmatch(line, -1) {
 				if strings.HasPrefix(m[1], "<") {
@@ -200,6 +205,7 @@ func TestE2E_FixtureCorpus(t *testing.T) {
 			Line:   f.Location.Line,
 			RuleID: f.RawIdentifier,
 			Algo:   "-",
+			NonSec: f.NonSecurityUse,
 		}
 		if f.Algorithm != nil {
 			x.Algo, x.KeySize = f.Algorithm.Name, f.Algorithm.KeySize

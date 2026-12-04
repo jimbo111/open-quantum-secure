@@ -27,11 +27,11 @@ func versionCmd() *cobra.Command {
 				if e.Available() {
 					status = "available"
 				}
-				fmt.Printf("  %-15s tier=%s  status=%s  languages=%s\n",
+				fmt.Printf("  %-15s tier=%-11s  status=%-11s  languages=%s\n",
 					e.Name(),
-					e.Tier(),
+					tierLabel(e.Tier()),
 					status,
-					strings.Join(e.SupportedLanguages(), ","),
+					strings.Join(e.SupportedLanguages(), ", "),
 				)
 			}
 			return nil

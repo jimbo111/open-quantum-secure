@@ -59,11 +59,91 @@ func keyExchange() {
 }
 
 func tlsConfigs(groups []tls.CurveID) {
-	a := tls.Config{MinVersion: tls.VersionTLS13}                                     // want: crypto-go-tls-config => TLS
-	var b *tls.Config                                                                 // nohit: crypto-go-tls-config
-	c := &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519}} // want: crypto-go-tls-config => TLS | want: crypto-go-tls-curve-preferences => X25519MLKEM768
-	d := &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}}      // want: crypto-go-tls-config => TLS | want: crypto-go-tls-curve-preferences => X25519
-	e := &tls.Config{CurvePreferences: groups}                                        // want: crypto-go-tls-config => TLS | nohit: crypto-go-tls-curve-preferences
+	a := tls.Config{MinVersion: tls.VersionTLS13}                                     // want: crypto-go-tls-min-version => TLSv1.3
+	var b *tls.Config                                                                 // nohit: crypto-go-tls-min-version
+	plain := &tls.Config{ServerName: "example.org"}                                   // nohit: crypto-go-tls-min-version
+	c := &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519}} // want: crypto-go-tls-curve-preferences => X25519MLKEM768
+	d := &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}}      // want: crypto-go-tls-curve-preferences => X25519
+	e := &tls.Config{CurvePreferences: groups}                                        // nohit: crypto-go-tls-curve-preferences
 	b.CurvePreferences = []tls.CurveID{tls.CurveP256, tls.CurveP384}                  // want: crypto-go-tls-curve-preferences => ECDH
 	b.CurvePreferences = nil                                                          // nohit: crypto-go-tls-curve-preferences
+	f := &tls.Config{MaxVersion: tls.VersionTLS12}                                    // want: crypto-go-tls-max-version => -
+	b.MaxVersion = tls.VersionTLS12                                                   // want: crypto-go-tls-max-version => -
+	b.MaxVersion = tls.VersionTLS13                                                   // nohit: crypto-go-tls-max-version
+	g := &tls.Config{MinVersion: tls.VersionTLS12}                                    // want: crypto-go-tls-min-version => TLSv1.2 | nohit: crypto-go-tls-max-version
+	b.MinVersion = tls.VersionTLS10                                                   // want: crypto-go-tls-min-version => TLSv1.0
+	h := &tls.Config{MinVersion: minVersion}                                          // nohit: crypto-go-tls-min-version
+}
+
+func legacy(key []byte, params *dsa.Parameters) {
+	d1, _ := des.NewCipher(key)                                    // want: crypto-go-des-new-cipher => DES
+	_ = des.BlockSize                                              // nohit: crypto-go-des-new-cipher
+	d3, _ := des.NewTripleDESCipher(key)                           // want: crypto-go-des-new-triple-des-cipher => 3DES
+	_ = des.KeySizeError(8)                                        // nohit: crypto-go-des-new-triple-des-cipher
+	r4, _ := rc4.NewCipher(key)                                    // want: crypto-go-rc4-new-cipher => RC4
+	_ = rc4.KeySizeError(8)                                        // nohit: crypto-go-rc4-new-cipher
+	_ = dsa.GenerateParameters(params, rand.Reader, dsa.L2048N256) // want: crypto-go-dsa-generate-parameters => DSA ks=2048
+	_ = dsa.GenerateParameters(params, rand.Reader, sizes)         // want: crypto-go-dsa-generate-parameters => DSA
+	var sizes dsa.ParameterSizes = dsa.L1024N160                   // nohit: crypto-go-dsa-generate-parameters
+	_ = dsa.GenerateKey(&dsaPriv, rand.Reader)                     // want: crypto-go-dsa-generate-key => DSA
+	_ = dsa.PrivateKey{}                                           // nohit: crypto-go-dsa-generate-key
+	r, s, _ := dsa.Sign(rand.Reader, &dsaPriv, digest)             // want: crypto-go-dsa-sign => DSA
+	_ = dsa.Verify(&dsaPriv.PublicKey, digest, r, s)               // nohit: crypto-go-dsa-sign
+	aead, _ := chacha20poly1305.New(key)                           // want: crypto-go-chacha20poly1305-new => ChaCha20-Poly1305
+	xaead, _ := chacha20poly1305.NewX(key)                         // want: crypto-go-chacha20poly1305-new => ChaCha20-Poly1305
+	_ = chacha20poly1305.KeySize                                   // nohit: crypto-go-chacha20poly1305-new
+}
+
+const fileKeyBits = 4096
+
+// Key sizes held in a local variable or a constant.
+func keySizes(n int) {
+	bits := 1024
+	k1, _ := rsa.GenerateKey(rand.Reader, bits)        // want: crypto-go-rsa-generate-key => RSA ks=1024
+	k2, _ := rsa.GenerateKey(rand.Reader, fileKeyBits) // want: crypto-go-rsa-generate-key => RSA ks=4096
+	const localBits = 3072
+	k3, _ := rsa.GenerateKey(rand.Reader, localBits) // want: crypto-go-rsa-generate-key => RSA ks=3072
+	k4, _ := rsa.GenerateKey(rand.Reader, n)         // want: crypto-go-rsa-generate-key => RSA
+	computed := pick(n)
+	k5, _ := rsa.GenerateKey(rand.Reader, computed) // want: crypto-go-rsa-generate-key => RSA
+}
+
+// A bits variable of another function must not leak into this one.
+func otherScope() {
+	k6, _ := rsa.GenerateKey(rand.Reader, bits) // want: crypto-go-rsa-generate-key => RSA
+}
+
+// A curve held in a variable.
+func curveVariable(c ecdh.Curve) {
+	curve := ecdh.P256()
+	k1, _ := curve.GenerateKey(rand.Reader) // want: crypto-go-ecdh-generate-key => ECDH
+	var x = ecdh.X25519()
+	k2, _ := x.GenerateKey(rand.Reader) // want: crypto-go-ecdh-generate-key => X25519
+	k3, _ := c.GenerateKey(rand.Reader) // nohit: crypto-go-ecdh-generate-key
+}
+
+func certTemplateAlgorithm(pub crypto.PublicKey, signer crypto.Signer) {
+	tmpl := &x509.Certificate{SerialNumber: serial, SignatureAlgorithm: x509.ECDSAWithSHA384}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, signer) // want: crypto-go-x509-create-certificate => ECDSA-SHA384 prim=signature
+}
+
+func certWeakDigest(tmpl *x509.Certificate, pub crypto.PublicKey, signer crypto.Signer) {
+	tmpl.SignatureAlgorithm = x509.SHA1WithRSA
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, signer) // want: crypto-go-x509-create-certificate => SHA1-RSA
+}
+
+func certKeyParameter(tmpl *x509.Certificate, priv *rsa.PrivateKey) {
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv) // want: crypto-go-x509-create-certificate => RSA prim=signature
+}
+
+func certGeneratedKey(tmpl *x509.Certificate) {
+	caKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)                        // want: crypto-go-ecdsa-generate-key => ECDSA
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &caKey.PublicKey, caKey) // want: crypto-go-x509-create-certificate => ECDSA
+	_, edKey, _ := ed25519.GenerateKey(rand.Reader)                                    // want: crypto-go-ed25519-generate-key => Ed25519
+	der2, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, edKey.Public(), edKey)  // want: crypto-go-x509-create-certificate => Ed25519
+}
+
+func certUnresolvedKey(tmpl *x509.Certificate, pub crypto.PublicKey, signer crypto.Signer) {
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, signer) // want: crypto-go-x509-create-certificate => -
+	csr, _ := x509.CreateCertificateRequest(rand.Reader, req, signer)      // nohit: crypto-go-x509-create-certificate
 }

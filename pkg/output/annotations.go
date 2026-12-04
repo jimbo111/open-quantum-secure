@@ -83,6 +83,9 @@ func emitFindingAnnotations(f findings.UnifiedFinding, emit func(findingAnnotati
 	if f.MigrationEffort != "" {
 		emit(findingAnnotation{Name: "migrationEffort", Value: f.MigrationEffort})
 	}
+	if f.AlgorithmSource != "" {
+		emit(findingAnnotation{Name: "algorithmSource", Value: f.AlgorithmSource})
+	}
 	if f.NegotiatedGroupName != "" {
 		emit(findingAnnotation{Name: "negotiatedGroupName", Value: f.NegotiatedGroupName})
 	}

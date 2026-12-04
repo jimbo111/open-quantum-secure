@@ -13,16 +13,47 @@ import (
 	"time"
 )
 
+// procState returns the state letter from /proc/<pid>/stat ('R', 'S', 'Z',
+// ...), 0 when the process is gone, or '?' when procfs gave nothing usable.
+func procState(pid int) byte {
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		if _, selfErr := os.Stat("/proc/self/stat"); selfErr == nil {
+			return 0 // procfs works, so the entry is gone: reaped
+		}
+		return '?' // no procfs (macOS/BSD)
+	}
+	// A task reaped between open and read can yield empty content.
+	if i := strings.LastIndex(string(stat), ") "); i >= 0 && i+2 < len(stat) {
+		return stat[i+2]
+	}
+	return '?'
+}
+
 // alive reports whether pid still names a running (non-zombie) process.
 func alive(pid int) bool {
 	if err := syscall.Kill(pid, 0); err != nil {
 		return false
 	}
-	// A killed child that nobody has reaped yet still answers signal 0.
-	if stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
-		if i := strings.LastIndex(string(stat), ") "); i >= 0 && i+2 < len(stat) && stat[i+2] == 'Z' {
+	switch procState(pid) {
+	case 0, 'Z', 'X':
+		return false // gone, or a killed child nobody has reaped yet
+	case '?':
+		// Unknown: trust signal 0 only if it still answers.
+		return syscall.Kill(pid, 0) == nil
+	}
+	return true
+}
+
+// survives reports whether pid stays alive across several checks. A real
+// survivor is a `sleep 100` and passes every one; a process caught mid-exit
+// does not, so procfs races cannot fail the test.
+func survives(pid int) bool {
+	for i := 0; i < 5; i++ {
+		if !alive(pid) {
 			return false
 		}
+		time.Sleep(40 * time.Millisecond)
 	}
 	return true
 }
@@ -71,9 +102,10 @@ func TestRunSubprocess_TimeoutKillsProcessGroup(t *testing.T) {
 			for alive(pid) && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
-			if alive(pid) {
+			if survives(pid) {
+				stat, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 				syscall.Kill(pid, syscall.SIGKILL)
-				t.Errorf("background child %d survived the timeout", pid)
+				t.Errorf("background child %d survived the timeout (stat: %q)", pid, stat)
 			}
 		})
 	}

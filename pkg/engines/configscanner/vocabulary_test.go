@@ -275,7 +275,7 @@ func TestMatchCryptoParams(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fds := matchCryptoParams("test.yml", []KeyValue{tt.kv})
+			fds := matchCryptoParams("config.yml", []KeyValue{tt.kv})
 			if !tt.wantMatch {
 				if len(fds) != 0 {
 					t.Errorf("expected no match, got %d findings: %+v", len(fds), fds)

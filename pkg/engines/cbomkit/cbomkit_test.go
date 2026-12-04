@@ -1,368 +1,298 @@
 package cbomkit
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
-func TestNormalize(t *testing.T) {
-	tests := []struct {
-		name          string
-		asset         rawAsset
-		wantFile      string
-		wantLine      int
-		wantAlgName   string
-		wantPrimitive string
-		wantKeySize   int
-		wantCurve     string
-		wantRawID     string
-		wantEngine    string
-		wantConf      findings.Confidence
-		wantReach     findings.Reachability
+// loadBOM reads testdata/cbomkit-theia-1.1.2-dir.json: a CBOM in the shape
+// cbomkit-theia v1.1.2 prints for `cbomkit-theia dir`, written from its
+// source (scanner/x509, scanner/key, scanner/tls, scanner/plugins/*) — a
+// CA-signed RSA certificate, a self-signed ECDSA certificate, an RSA private
+// key and a generic API key from the secrets plugin, and an openssl.cnf.
+func loadBOM(t *testing.T) rawBOM {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "cbomkit-theia-1.1.2-dir.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bom rawBOM
+	if err := json.Unmarshal(data, &bom); err != nil {
+		t.Fatal(err)
+	}
+	return bom
+}
+
+type got struct {
+	File      string
+	Line      int
+	Name      string
+	Primitive string
+	KeySize   int
+	Mode      string
+	Curve     string
+	RawID     string
+}
+
+func summarize(fs []findings.UnifiedFinding, root string) []got {
+	var out []got
+	for _, f := range fs {
+		rel, _ := filepath.Rel(root, f.Location.File)
+		g := got{File: filepath.ToSlash(rel), Line: f.Location.Line, RawID: f.RawIdentifier}
+		if f.Algorithm != nil {
+			g.Name, g.Primitive, g.KeySize = f.Algorithm.Name, f.Algorithm.Primitive, f.Algorithm.KeySize
+			g.Mode, g.Curve = f.Algorithm.Mode, f.Algorithm.Curve
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+func TestNormalize_TheiaCBOM(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator), "work", "repo")
+	fs := normalize(loadBOM(t), root)
+
+	want := []got{
+		// CA-signed RSA certificate: subject key + issuer signature. The
+		// "RSA", "SHA256" and "RSA-2048" components that describe it are
+		// not findings of their own.
+		{File: "certs/server.pem", Line: 1, Name: "RSA", Primitive: "asymmetric", KeySize: 2048,
+			RawID: `certificate cn="server.example.test" issuer="Example Test CA"`},
+		{File: "certs/server.pem", Line: 1, Name: "SHA256-RSA", Primitive: "signature",
+			RawID: `certificate-signature cn="server.example.test" issuer="Example Test CA"`},
+		// Self-signed ECDSA certificate: the subject key only.
+		{File: "certs/selfsigned.crt", Line: 1, Name: "ECDSA", Primitive: "signature", Curve: "P-256",
+			RawID: `certificate cn="self.example.test" issuer="self.example.test"`},
+		// Private key; its derived public key is the same asset. The
+		// gitleaks "private-key" and "generic-api-key" rows are dropped.
+		{File: "keys/id_rsa.pem", Line: 1, Name: "RSA", Primitive: "asymmetric", KeySize: 4096, RawID: "private-key"},
+		// openssl.cnf cipher suite and protocol.
+		{File: "etc/ssl/openssl.cnf", Name: "ECDHE", Primitive: "key-exchange", RawID: "algorithm:ECDHE"},
+		{File: "etc/ssl/openssl.cnf", Name: "AES", Primitive: "symmetric", KeySize: 256, Mode: "GCM", RawID: "algorithm:AES256 GCM"},
+		{File: "etc/ssl/openssl.cnf", Name: "SHA-384", Primitive: "hash", RawID: "algorithm:SHA384"},
+		{File: "etc/ssl/openssl.cnf", Name: "ECDSA", Primitive: "signature", RawID: "algorithm:ECDSA"},
+		{File: "etc/ssl/openssl.cnf", Name: "TLSv1.2", Primitive: "protocol", RawID: "protocol:TLSv1.2"},
+	}
+	if g := summarize(fs, root); !reflect.DeepEqual(g, want) {
+		t.Errorf("findings mismatch\n got: %+v\nwant: %+v", g, want)
+	}
+
+	for _, f := range fs {
+		if f.SourceEngine != "cbomkit-theia" {
+			t.Errorf("SourceEngine = %q", f.SourceEngine)
+		}
+		if f.Confidence != findings.ConfidenceMedium || f.Reachable != findings.ReachableUnknown {
+			t.Errorf("%s: confidence %q reachable %q", f.Algorithm.Name, f.Confidence, f.Reachable)
+		}
+	}
+}
+
+// The names the adapter emits must be ones the classifier knows.
+func TestNormalize_Classification(t *testing.T) {
+	fs := normalize(loadBOM(t), "/work/repo")
+	wantRisk := map[string]quantum.Risk{
+		"RSA":        quantum.RiskVulnerable,
+		"SHA256-RSA": quantum.RiskVulnerable,
+		"ECDSA":      quantum.RiskVulnerable,
+		"ECDHE":      quantum.RiskVulnerable,
+	}
+	seen := map[string]bool{}
+	for _, f := range fs {
+		a := f.Algorithm
+		c := quantum.ClassifyAlgorithm(a.Name, a.Primitive, a.KeySize)
+		if want, ok := wantRisk[a.Name]; ok {
+			seen[a.Name] = true
+			if c.Risk != want {
+				t.Errorf("%s (%s, %d): risk %q, want %q", a.Name, a.Primitive, a.KeySize, c.Risk, want)
+			}
+		}
+		if (a.Name == "AES" || a.Name == "SHA-384") && c.Risk == quantum.RiskVulnerable {
+			t.Errorf("%s classified quantum-vulnerable", a.Name)
+		}
+	}
+	for name := range wantRisk {
+		if !seen[name] {
+			t.Errorf("no finding named %s", name)
+		}
+	}
+}
+
+func TestNormalize_SelfSignedBrokenDigestKeepsSignature(t *testing.T) {
+	bom := rawBOM{Components: []rawComponent{
+		{BOMRef: "sig", Name: "SHA1-RSA", CryptoProperties: &rawCryptoProp{AssetType: "algorithm", Algorithm: &rawAlgorithm{Primitive: "signature"}}},
+		{BOMRef: "cert", Name: "old", CryptoProperties: &rawCryptoProp{AssetType: "certificate",
+			Certificate: &rawCertificate{SubjectName: "old", IssuerName: "old", SignatureAlgorithmRef: "sig"}},
+			Evidence: &rawEvidence{Occurrences: []rawOccurrence{{Location: "old.crt"}}}},
+	}}
+	fs := normalize(bom, "/r")
+	if len(fs) != 1 || fs[0].Algorithm.Name != "SHA1-RSA" || fs[0].Algorithm.Primitive != "signature" {
+		t.Fatalf("got %+v", summarize(fs, "/r"))
+	}
+}
+
+func TestNormalize_Empty(t *testing.T) {
+	if fs := normalize(rawBOM{}, "/r"); len(fs) != 0 {
+		t.Errorf("got %d findings", len(fs))
+	}
+	// Components without cryptoProperties or evidence must not panic.
+	bom := rawBOM{Components: []rawComponent{
+		{Type: "file", Name: "openssl.cnf"},
+		{Type: "cryptographic-asset", Name: "x"},
+		{Name: "RSA-2048", CryptoProperties: &rawCryptoProp{AssetType: "related-crypto-material"}},
+		{Name: "c", CryptoProperties: &rawCryptoProp{AssetType: "certificate"}},
+	}}
+	fs := normalize(bom, "/r")
+	if len(fs) != 1 || fs[0].Location.File != "/r" || fs[0].Location.Line != 1 || fs[0].Algorithm.KeySize != 2048 {
+		t.Errorf("got %+v", summarize(fs, "/r"))
+	}
+}
+
+func TestKeyAlgorithm(t *testing.T) {
+	size := 3072
+	cases := []struct {
+		name string
+		size *int
+		want findings.Algorithm
+		ok   bool
 	}{
-		{
-			name: "certificate RSA 2048",
-			asset: rawAsset{
-				Type:      "certificate",
-				Algorithm: "RSA",
-				KeySize:   2048,
-				File:      "/etc/ssl/certs/server.crt",
-				Line:      0,
-			},
-			wantFile:      "/etc/ssl/certs/server.crt",
-			wantLine:      0,
-			wantAlgName:   "RSA",
-			wantPrimitive: "asymmetric",
-			wantKeySize:   2048,
-			wantCurve:     "",
-			wantRawID:     "certificate:RSA",
-			wantEngine:    "cbomkit-theia",
-			wantConf:      findings.ConfidenceMedium,
-			wantReach:     findings.ReachableUnknown,
-		},
-		{
-			name: "private-key EC 256",
-			asset: rawAsset{
-				Type:      "private-key",
-				Algorithm: "EC",
-				KeySize:   256,
-				File:      "/etc/ssl/private/key.pem",
-				Line:      0,
-			},
-			wantFile:      "/etc/ssl/private/key.pem",
-			wantLine:      0,
-			wantAlgName:   "EC",
-			wantPrimitive: "asymmetric",
-			wantKeySize:   256,
-			wantCurve:     "",
-			wantRawID:     "private-key:EC",
-			wantEngine:    "cbomkit-theia",
-			wantConf:      findings.ConfidenceMedium,
-			wantReach:     findings.ReachableUnknown,
-		},
-		{
-			name: "keystore RSA 4096",
-			asset: rawAsset{
-				Type:      "keystore",
-				Algorithm: "RSA",
-				KeySize:   4096,
-				File:      "/opt/app/keystore.jks",
-				Line:      0,
-			},
-			wantFile:      "/opt/app/keystore.jks",
-			wantLine:      0,
-			wantAlgName:   "RSA",
-			wantPrimitive: "asymmetric",
-			wantKeySize:   4096,
-			wantCurve:     "",
-			wantRawID:     "keystore:RSA",
-			wantEngine:    "cbomkit-theia",
-			wantConf:      findings.ConfidenceMedium,
-			wantReach:     findings.ReachableUnknown,
-		},
-		{
-			name: "config TLS 1.2",
-			asset: rawAsset{
-				Type:      "config",
-				Algorithm: "TLS 1.2",
-				File:      "/etc/nginx/nginx.conf",
-				Line:      15,
-			},
-			wantFile:      "/etc/nginx/nginx.conf",
-			wantLine:      15,
-			wantAlgName:   "TLS 1.2",
-			wantPrimitive: "protocol",
-			wantKeySize:   0,
-			wantCurve:     "",
-			wantRawID:     "config:TLS 1.2",
-			wantEngine:    "cbomkit-theia",
-			wantConf:      findings.ConfidenceMedium,
-			wantReach:     findings.ReachableUnknown,
-		},
+		{"RSA-2048", nil, findings.Algorithm{Name: "RSA", Primitive: "asymmetric", KeySize: 2048}, true},
+		{"RSA", &size, findings.Algorithm{Name: "RSA", Primitive: "asymmetric", KeySize: 3072}, true},
+		{"ECDSA", nil, findings.Algorithm{Name: "ECDSA", Primitive: "signature"}, true},
+		{"ED25519", nil, findings.Algorithm{Name: "Ed25519", Primitive: "signature"}, true},
+		{"ECDH", nil, findings.Algorithm{Name: "ECDH", Primitive: "key-exchange"}, true},
+		{"DSA", nil, findings.Algorithm{Name: "DSA", Primitive: "signature"}, true},
+		{"ML-DSA-65", nil, findings.Algorithm{Name: "ML-DSA-65", Primitive: "signature"}, true},
+		{"private-key", nil, findings.Algorithm{}, false},
+		{"generic-api-key", nil, findings.Algorithm{}, false},
+		{"jwt", nil, findings.Algorithm{}, false},
+		{"rsa-private-key-rule", nil, findings.Algorithm{}, false},
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			uf := normalize(tc.asset)
-
-			if uf.Location.File != tc.wantFile {
-				t.Errorf("File: got %q, want %q", uf.Location.File, tc.wantFile)
-			}
-			if uf.Location.Line != tc.wantLine {
-				t.Errorf("Line: got %d, want %d", uf.Location.Line, tc.wantLine)
-			}
-			if uf.Confidence != tc.wantConf {
-				t.Errorf("Confidence: got %q, want %q", uf.Confidence, tc.wantConf)
-			}
-			if uf.SourceEngine != tc.wantEngine {
-				t.Errorf("SourceEngine: got %q, want %q", uf.SourceEngine, tc.wantEngine)
-			}
-			if uf.Reachable != tc.wantReach {
-				t.Errorf("Reachable: got %q, want %q", uf.Reachable, tc.wantReach)
-			}
-			if uf.RawIdentifier != tc.wantRawID {
-				t.Errorf("RawIdentifier: got %q, want %q", uf.RawIdentifier, tc.wantRawID)
-			}
-			if uf.Algorithm == nil {
-				t.Fatalf("Algorithm: got nil, want non-nil")
-			}
-			if uf.Algorithm.Name != tc.wantAlgName {
-				t.Errorf("Algorithm.Name: got %q, want %q", uf.Algorithm.Name, tc.wantAlgName)
-			}
-			if uf.Algorithm.Primitive != tc.wantPrimitive {
-				t.Errorf("Algorithm.Primitive: got %q, want %q", uf.Algorithm.Primitive, tc.wantPrimitive)
-			}
-			if uf.Algorithm.KeySize != tc.wantKeySize {
-				t.Errorf("Algorithm.KeySize: got %d, want %d", uf.Algorithm.KeySize, tc.wantKeySize)
-			}
-			if uf.Algorithm.Curve != tc.wantCurve {
-				t.Errorf("Algorithm.Curve: got %q, want %q", uf.Algorithm.Curve, tc.wantCurve)
-			}
-		})
+	for _, tc := range cases {
+		c := &rawComponent{Name: tc.name, CryptoProperties: &rawCryptoProp{Material: &rawMaterial{Size: tc.size}}}
+		alg, ok := keyAlgorithm(c)
+		if ok != tc.ok || alg != tc.want {
+			t.Errorf("keyAlgorithm(%q) = %+v, %v; want %+v, %v", tc.name, alg, ok, tc.want, tc.ok)
+		}
 	}
 }
 
-func TestNormalize_WithCurve(t *testing.T) {
-	asset := rawAsset{
-		Type:      "private-key",
-		Algorithm: "EC",
-		KeySize:   256,
-		Curve:     "P-256",
-		File:      "/etc/ssl/private/ec-key.pem",
-		Line:      0,
-	}
-
-	uf := normalize(asset)
-
-	if uf.Algorithm == nil {
-		t.Fatal("Algorithm: got nil, want non-nil")
-	}
-	if uf.Algorithm.Curve != "P-256" {
-		t.Errorf("Algorithm.Curve: got %q, want %q", uf.Algorithm.Curve, "P-256")
-	}
-	if uf.Algorithm.Name != "EC" {
-		t.Errorf("Algorithm.Name: got %q, want %q", uf.Algorithm.Name, "EC")
-	}
-	if uf.Algorithm.Primitive != "asymmetric" {
-		t.Errorf("Algorithm.Primitive: got %q, want %q", uf.Algorithm.Primitive, "asymmetric")
-	}
-	if uf.Algorithm.KeySize != 256 {
-		t.Errorf("Algorithm.KeySize: got %d, want %d", uf.Algorithm.KeySize, 256)
-	}
-}
-
-func TestNormalize_EmptyAssets(t *testing.T) {
-	var assets []rawAsset
-	result := make([]findings.UnifiedFinding, 0, len(assets))
-	for _, a := range assets {
-		result = append(result, normalize(a))
-	}
-	if len(result) != 0 {
-		t.Errorf("expected 0 findings, got %d", len(result))
-	}
-}
-
-func TestPrimitiveFromAssetType(t *testing.T) {
-	tests := []struct {
-		assetType string
-		want      string
+func TestAlgorithmOf_CipherSuiteNames(t *testing.T) {
+	cases := []struct {
+		name string
+		want findings.Algorithm
+		ok   bool
 	}{
-		{"certificate", "asymmetric"},
-		{"private-key", "asymmetric"},
-		{"keystore", "asymmetric"},
-		{"config", "protocol"},
-		{"ssh-key", "asymmetric"},
-		{"pgp-key", "asymmetric"},
-		{"unknown-type", ""},
-		{"", ""},
+		{"AES128 GCM", findings.Algorithm{Name: "AES", Primitive: "symmetric", KeySize: 128, Mode: "GCM"}, true},
+		{"AES256 CCM 8", findings.Algorithm{Name: "AES", Primitive: "symmetric", KeySize: 256, Mode: "CCM"}, true},
+		{"CAMELLIA 256 CBC", findings.Algorithm{Name: "CAMELLIA", Primitive: "symmetric", KeySize: 256, Mode: "CBC"}, true},
+		{"3DES EDE CBC", findings.Algorithm{Name: "3DES", Primitive: "symmetric", Mode: "CBC"}, true},
+		{"RC4 128", findings.Algorithm{Name: "RC4", Primitive: "symmetric", KeySize: 128}, true},
+		{"DES40 CBC", findings.Algorithm{Name: "DES", Primitive: "symmetric", KeySize: 40, Mode: "CBC"}, true},
+		{"CHACHA20 POLY1305", findings.Algorithm{Name: "ChaCha20-Poly1305", Primitive: "symmetric", KeySize: 256}, true},
+		{"SHA", findings.Algorithm{Name: "SHA-1", Primitive: "hash"}, true},
+		{"SHA256", findings.Algorithm{Name: "SHA-256", Primitive: "hash"}, true},
+		{"MD5", findings.Algorithm{Name: "MD5", Primitive: "hash"}, true},
+		{"DHE", findings.Algorithm{Name: "DHE", Primitive: "key-exchange"}, true},
+		{"DSS", findings.Algorithm{Name: "DSA", Primitive: "signature"}, true},
+		{"RSA", findings.Algorithm{Name: "RSA"}, true},
+		{"PSK", findings.Algorithm{}, false},
+		{"NULL", findings.Algorithm{}, false},
+		{"", findings.Algorithm{}, false},
 	}
+	for _, tc := range cases {
+		c := &rawComponent{Name: tc.name, CryptoProperties: &rawCryptoProp{AssetType: "algorithm", Algorithm: &rawAlgorithm{}}}
+		alg, ok := algorithmOf(c)
+		if ok != tc.ok || alg != tc.want {
+			t.Errorf("algorithmOf(%q) = %+v, %v; want %+v, %v", tc.name, alg, ok, tc.want, tc.ok)
+		}
+	}
+}
 
-	for _, tc := range tests {
-		t.Run(tc.assetType, func(t *testing.T) {
-			got := primitiveFromAssetType(tc.assetType)
-			if got != tc.want {
-				t.Errorf("primitiveFromAssetType(%q): got %q, want %q", tc.assetType, got, tc.want)
-			}
-		})
+func TestLocation(t *testing.T) {
+	line := 7
+	abs := filepath.Join(string(filepath.Separator), "elsewhere", "k.pem")
+	cases := []struct {
+		occ      []rawOccurrence
+		wantFile string
+		wantLine int
+	}{
+		{nil, "/r", 0},
+		{[]rawOccurrence{{Location: "a/b.pem"}}, filepath.Join("/r", "a", "b.pem"), 0},
+		{[]rawOccurrence{{Location: "a/b.pem", Line: &line}}, filepath.Join("/r", "a", "b.pem"), 7},
+		{[]rawOccurrence{{Location: abs}}, abs, 0},
+	}
+	for _, tc := range cases {
+		c := &rawComponent{Evidence: &rawEvidence{Occurrences: tc.occ}}
+		file, ln := location(c, "/r")
+		if file != tc.wantFile || ln != tc.wantLine {
+			t.Errorf("location(%+v) = %q, %d; want %q, %d", tc.occ, file, ln, tc.wantFile, tc.wantLine)
+		}
+	}
+}
+
+func TestScanArgs(t *testing.T) {
+	want := []string{"dir", "--log-level", "error", "--", "/some/dir"}
+	if g := scanArgs("/some/dir"); !reflect.DeepEqual(g, want) {
+		t.Errorf("scanArgs = %v, want %v", g, want)
 	}
 }
 
 func TestFindBinary_NotFound(t *testing.T) {
 	e := &Engine{}
-	// Provide a non-existent directory; binary should not be found via extra dirs.
-	// We can't assert it's always empty (cbomkit-theia might be on the test machine's PATH),
-	// but we verify the function doesn't panic.
-	_ = e.findBinary([]string{"/nonexistent/path/that/does/not/exist"})
-}
-
-func TestAvailableFalseWhenNoBinary(t *testing.T) {
-	e := &Engine{binaryPath: ""}
-	if e.Available() {
-		t.Error("Available() should return false when binaryPath is empty")
+	if got := e.findBinary([]string{"/nonexistent/path"}); got != "" {
+		t.Errorf("findBinary() = %q, want empty", got)
 	}
 }
 
 func TestEngineMetadata(t *testing.T) {
 	e := &Engine{}
-
 	if e.Name() != "cbomkit-theia" {
-		t.Errorf("Name(): got %q, want %q", e.Name(), "cbomkit-theia")
+		t.Errorf("Name() = %q", e.Name())
 	}
-
-	if e.Tier() != engines.Tier3Formal {
-		t.Errorf("Tier(): got %d, want %d (Tier3Formal)", e.Tier(), engines.Tier3Formal)
+	if e.Tier() != engines.Tier3SCA {
+		t.Errorf("Tier() = %v", e.Tier())
 	}
-
-	// SupportedLanguages must return ["(artifacts)"] to match the engine registry entry
-	// in pkg/enginemgr/enginemgr.go. cbomkit-theia operates on deployed artifacts
-	// (certificates, keystores, config files), not source-code languages.
-	langs := e.SupportedLanguages()
-	if len(langs) != 1 || langs[0] != "(artifacts)" {
-		t.Errorf("SupportedLanguages() = %v, want [(artifacts)]", langs)
+	if e.Available() {
+		t.Error("Available() should be false with no binary")
 	}
-}
-
-func TestNormalize_MissingFields(t *testing.T) {
-	tests := []struct {
-		name    string
-		asset   rawAsset
-		wantAlg bool // true if Algorithm should be non-nil
-	}{
-		{
-			name:    "empty asset",
-			asset:   rawAsset{},
-			wantAlg: false,
-		},
-		{
-			name: "no algorithm",
-			asset: rawAsset{
-				Type: "certificate",
-				File: "/some/file.crt",
-			},
-			wantAlg: false,
-		},
-		{
-			name: "no file",
-			asset: rawAsset{
-				Type:      "private-key",
-				Algorithm: "RSA",
-				KeySize:   2048,
-			},
-			wantAlg: true,
-		},
-		{
-			name: "zero line",
-			asset: rawAsset{
-				Type:      "config",
-				Algorithm: "TLS 1.3",
-				File:      "/etc/nginx/nginx.conf",
-				Line:      0,
-			},
-			wantAlg: true,
-		},
-		{
-			name: "unknown type no panic",
-			asset: rawAsset{
-				Type:      "pgp-key",
-				Algorithm: "DSA",
-				KeySize:   1024,
-				File:      "/home/user/.gnupg/pubring.gpg",
-				Line:      0,
-			},
-			wantAlg: true,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			// Must not panic
-			uf := normalize(tc.asset)
-
-			if tc.wantAlg && uf.Algorithm == nil {
-				t.Error("Algorithm: got nil, want non-nil struct")
-			}
-			if !tc.wantAlg && uf.Algorithm != nil {
-				t.Errorf("Algorithm: got %+v, want nil (empty algorithm name)", uf.Algorithm)
-			}
-			if uf.SourceEngine != "cbomkit-theia" {
-				t.Errorf("SourceEngine: got %q, want %q", uf.SourceEngine, "cbomkit-theia")
-			}
-			if uf.Confidence != findings.ConfidenceMedium {
-				t.Errorf("Confidence: got %q, want %q", uf.Confidence, findings.ConfidenceMedium)
-			}
-			if uf.Reachable != findings.ReachableUnknown {
-				t.Errorf("Reachable: got %q, want %q", uf.Reachable, findings.ReachableUnknown)
-			}
-		})
-	}
-}
-
-// --- edge case tests added by deep review ---
-
-func TestNormalize_EmptyAlgorithmProducesNilAlg(t *testing.T) {
-	uf := normalize(rawAsset{
-		Type: "certificate",
-		File: "/tmp/cert.pem",
-		Line: 0,
-	})
-	if uf.Algorithm != nil {
-		t.Errorf("expected nil Algorithm for empty algorithm name, got %+v", uf.Algorithm)
-	}
-}
-
-func TestNormalize_DedupeKeyWithAlgorithm(t *testing.T) {
-	uf := normalize(rawAsset{
-		Type:      "certificate",
-		Algorithm: "RSA",
-		File:      "/a.pem",
-		Line:      1,
-	})
-	key := uf.DedupeKey()
-	want := "/a.pem|1|alg|RSA"
-	if key != want {
-		t.Errorf("DedupeKey: got %q, want %q", key, want)
-	}
-}
-
-func TestNormalize_DedupeKeyWithoutAlgorithm(t *testing.T) {
-	uf := normalize(rawAsset{
-		Type: "certificate",
-		File: "/a.pem",
-		Line: 1,
-	})
-	key := uf.DedupeKey()
-	// With empty algorithm, falls to fallback which includes SourceEngine
-	if key == "/a.pem|1|alg|" {
-		t.Error("DedupeKey should not use alg branch for empty algorithm")
+	if langs := e.SupportedLanguages(); len(langs) != 1 || langs[0] != "(artifacts)" {
+		t.Errorf("SupportedLanguages() = %v", langs)
 	}
 }
 
 func TestScan_NotAvailable(t *testing.T) {
-	e := &Engine{binaryPath: ""}
-	_, err := e.Scan(nil, engines.ScanOptions{TargetPath: "/tmp"})
-	if err == nil {
-		t.Fatal("expected error when engine is not available")
+	e := &Engine{}
+	if _, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: "/tmp"}); err == nil {
+		t.Error("expected error when binary not available")
+	}
+}
+
+// cbomkit-theia gives openssl.cnf components no line, so two AES suites in
+// one file share file:line. Both key sizes must survive the adapter (found
+// against the real v1.1.2 binary: AES256 GCM was dropped behind AES128 GCM).
+func TestNormalize_SameLineDifferentKeySizesKept(t *testing.T) {
+	occ := &rawEvidence{Occurrences: []rawOccurrence{{Location: "/r/etc/ssl/openssl.cnf"}}}
+	alg := &rawCryptoProp{AssetType: "algorithm"}
+	bom := rawBOM{Components: []rawComponent{
+		{Type: "cryptographic-asset", Name: "AES128 GCM", CryptoProperties: alg, Evidence: occ},
+		{Type: "cryptographic-asset", Name: "AES256 GCM", CryptoProperties: alg, Evidence: occ},
+		{Type: "cryptographic-asset", Name: "AES256 GCM", CryptoProperties: alg, Evidence: occ},
+	}}
+	sizes := map[int]int{}
+	for _, f := range normalize(bom, "/r") {
+		if f.Algorithm != nil && f.Algorithm.Name == "AES" && f.Algorithm.Mode == "GCM" {
+			sizes[f.Algorithm.KeySize]++
+		}
+	}
+	if sizes[128] != 1 || sizes[256] != 1 || len(sizes) != 2 {
+		t.Errorf("AES-GCM key sizes = %v, want one each of 128 and 256", sizes)
 	}
 }

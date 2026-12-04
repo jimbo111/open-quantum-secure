@@ -21,7 +21,25 @@ const v2 = crypto.verify(null, data, key, sig); // nohit: crypto-node-create-ver
 const tok = jwt.sign(payload, key, { algorithm: 'RS256', expiresIn: '1h' }); // want: crypto-node-jwt-sign => RSA
 const tok2 = jwt.sign(payload, key, { expiresIn: '1h', algorithm: 'ES256' }); // want: crypto-node-jwt-sign => ECDSA
 const tok3 = jwt.sign({ algorithm: 'none' }, key, { expiresIn: '1h' }); // nohit: crypto-node-jwt-sign
+const tok4 = jsonwebtoken.sign(payload, key, { algorithm: 'PS256' }, cb); // want: crypto-node-jwt-sign => RSA
+const tok5 = sign(payload, key, { algorithm: 'HS256' }); // want: crypto-node-jwt-sign => HMAC-SHA256 prim=mac
+const tok6 = jwt.sign(payload, key, { algorithm: alg }); // want: crypto-node-jwt-sign => -
+const tok7 = sign(payload, key, { algorithm: alg }); // nohit: crypto-node-jwt-sign
+const tok8 = signer.sign(payload, key, { algorithm: 'RS256' }); // nohit: crypto-node-jwt-sign
 const dec = jwt.verify(tok, key); // nohit: crypto-node-jwt-sign
+const c1 = crypto.createCipheriv('des-ede3-cbc', key, iv); // want: crypto-node-create-cipheriv => 3DES
+const c2 = crypto.createCipheriv('des-cbc', key, iv); // want: crypto-node-create-cipheriv => DES
+const c3 = createCipheriv('rc4', key, ''); // want: crypto-node-create-cipheriv => RC4
+const c4 = crypto.createDecipheriv('bf-cbc', key, iv); // want: crypto-node-create-cipheriv => Blowfish
+const c5 = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 }); // want: crypto-node-create-cipheriv => AES ks=256
+const c6 = crypto.createCipher('aes192', password); // want: crypto-node-create-cipheriv => AES ks=192
+const c7 = crypto.createCipheriv(cipherName, key, iv); // want: crypto-node-create-cipheriv => -
+const cs = crypto.getCiphers(); // nohit: crypto-node-create-cipheriv
+const kp1 = forge.pki.rsa.generateKeyPair({ bits: 2048, e: 0x10001 }); // want: crypto-node-forge-rsa-generate-key-pair => RSA ks=2048
+const kp2 = pki.rsa.generateKeyPair(1024); // want: crypto-node-forge-rsa-generate-key-pair => RSA ks=1024
+pki.rsa.generateKeyPair({ bits: 4096, workers: 2 }, cb); // want: crypto-node-forge-rsa-generate-key-pair => RSA ks=4096
+const kp3 = pki.rsa.generateKeyPair(opts); // want: crypto-node-forge-rsa-generate-key-pair => RSA
+const pk = pki.rsa.setPublicKey(n, e); // nohit: crypto-node-forge-rsa-generate-key-pair
 crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']); // want: crypto-node-webcrypto-generate-key => ECDSA prim=signature
 crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveKey']); // want: crypto-node-webcrypto-generate-key => X25519 prim=key-agree
 crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-384' }, true, ['deriveBits']); // want: crypto-node-webcrypto-generate-key => ECDH prim=key-agree

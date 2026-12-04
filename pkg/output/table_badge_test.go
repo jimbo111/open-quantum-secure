@@ -28,7 +28,7 @@ func TestWriteTable_NetworkFindingsBadgedNET(t *testing.T) {
 		}
 		var row string
 		for _, line := range strings.Split(buf.String(), "\n") {
-			if strings.HasPrefix(line, "algorithm") {
+			if strings.Contains(line, "RSA") {
 				row = line
 			}
 		}

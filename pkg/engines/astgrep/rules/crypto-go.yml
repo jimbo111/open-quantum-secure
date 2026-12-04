@@ -19,10 +19,61 @@ rules:
       algorithm: AES
       primitive: symmetric
 
+  # rsa.GenerateKey(rand.Reader, 2048). When the size argument is an
+  # identifier, the integer literal it is bound to is captured as $KEYSIZE:
+  # a `bits := 1024` / `var bits = 1024` / `const bits = 1024` in an enclosing
+  # function, else a file-level const. Anything else (a parameter, a computed
+  # value) leaves the key size unset. The last `any` branch keeps the match
+  # when nothing resolves.
   - id: crypto-go-rsa-generate-key
     language: go
     rule:
       pattern: rsa.GenerateKey($RAND, $BITS)
+      any:
+        - inside:
+            stopBy: end
+            any:
+              - kind: function_declaration
+              - kind: method_declaration
+              - kind: func_literal
+            has:
+              stopBy: end
+              any:
+                - pattern: $BITS := $KEYSIZE
+                  has:
+                    field: right
+                    has:
+                      kind: int_literal
+                - any:
+                    - kind: const_spec
+                    - kind: var_spec
+                  all:
+                    - has:
+                        field: name
+                        pattern: $BITS
+                    - has:
+                        field: value
+                        has:
+                          kind: int_literal
+                          pattern: $KEYSIZE
+        - inside:
+            stopBy: end
+            kind: source_file
+            has:
+              kind: const_declaration
+              has:
+                stopBy: end
+                kind: const_spec
+                all:
+                  - has:
+                      field: name
+                      pattern: $BITS
+                  - has:
+                      field: value
+                      has:
+                        kind: int_literal
+                        pattern: $KEYSIZE
+        - kind: call_expression
     message: "Go crypto/rsa GenerateKey: $BITS-bit"
     severity: warning
     metadata:
@@ -111,6 +162,167 @@ rules:
       algorithm: Ed25519
       primitive: signature
 
+  - id: crypto-go-des-new-cipher
+    language: go
+    rule:
+      pattern:
+        context: "func _() { des.NewCipher($KEY) }"
+        selector: call_expression
+    message: "Go crypto/des NewCipher usage (single DES)"
+    severity: error
+    metadata:
+      algorithm: DES
+      primitive: symmetric
+
+  - id: crypto-go-des-new-triple-des-cipher
+    language: go
+    rule:
+      pattern:
+        context: "func _() { des.NewTripleDESCipher($KEY) }"
+        selector: call_expression
+    message: "Go crypto/des NewTripleDESCipher usage"
+    severity: error
+    metadata:
+      algorithm: 3DES
+      primitive: symmetric
+
+  - id: crypto-go-rc4-new-cipher
+    language: go
+    rule:
+      pattern:
+        context: "func _() { rc4.NewCipher($KEY) }"
+        selector: call_expression
+    message: "Go crypto/rc4 NewCipher usage"
+    severity: error
+    metadata:
+      algorithm: RC4
+      primitive: symmetric
+
+  # golang.org/x/crypto/chacha20poly1305: New (96-bit nonce) and NewX
+  # (XChaCha20-Poly1305).
+  - id: crypto-go-chacha20poly1305-new
+    language: go
+    rule:
+      any:
+        - pattern:
+            context: "func _() { chacha20poly1305.New($KEY) }"
+            selector: call_expression
+        - pattern:
+            context: "func _() { chacha20poly1305.NewX($KEY) }"
+            selector: call_expression
+    message: "Go chacha20poly1305 AEAD usage"
+    severity: info
+    metadata:
+      algorithm: ChaCha20-Poly1305
+      primitive: ae
+
+  # dsa.GenerateParameters(&params, rand.Reader, dsa.L2048N256): the
+  # ParameterSizes constant carries the modulus size (L<bits>N<bits>).
+  - id: crypto-go-dsa-generate-parameters
+    language: go
+    rule:
+      pattern: dsa.GenerateParameters($PARAMS, $RAND, $SIZES)
+    message: "Go crypto/dsa GenerateParameters: $SIZES"
+    severity: warning
+    metadata:
+      algorithm: DSA
+      primitive: signature
+
+  - id: crypto-go-dsa-generate-key
+    language: go
+    rule:
+      pattern: dsa.GenerateKey($PRIV, $RAND)
+    message: "Go crypto/dsa GenerateKey usage"
+    severity: warning
+    metadata:
+      algorithm: DSA
+      primitive: signature
+
+  - id: crypto-go-dsa-sign
+    language: go
+    rule:
+      pattern: dsa.Sign($RAND, $PRIV, $DIGEST)
+    message: "Go crypto/dsa Sign usage"
+    severity: warning
+    metadata:
+      algorithm: DSA
+      primitive: signature
+
+  # x509.CreateCertificate(rand, template, parent, pub, priv) signs a
+  # certificate. The signature algorithm is, in this order:
+  #   1. a literal `SignatureAlgorithm: x509.<Alg>` (or an assignment to
+  #      .SignatureAlgorithm) in an enclosing function -> $SIGALG;
+  #   2. decided by the signing key: when `priv` is assigned from
+  #      rsa/ecdsa/ed25519.GenerateKey or declared with one of their
+  #      PrivateKey types in an enclosing function -> $KEYSRC;
+  #   3. unresolved: the signer expression is captured as $ALGO, so the
+  #      finding says the algorithm follows a runtime value.
+  - id: crypto-go-x509-create-certificate
+    language: go
+    rule:
+      pattern: x509.CreateCertificate($RAND, $TMPL, $PARENT, $PUB, $PRIV)
+      any:
+        - inside:
+            stopBy: end
+            any:
+              - kind: function_declaration
+              - kind: method_declaration
+              - kind: func_literal
+            has:
+              stopBy: end
+              any:
+                - kind: keyed_element
+                  all:
+                    - has:
+                        field: key
+                        regex: "^SignatureAlgorithm$"
+                    - has:
+                        field: value
+                        regex: "^x509\\.(MD|SHA|DSA|ECDSA|PureEd)[A-Za-z0-9]+$"
+                        pattern: $SIGALG
+                - all:
+                    - pattern: $_T.SignatureAlgorithm = $SIGALG
+                    - has:
+                        field: right
+                        regex: "^x509\\.(MD|SHA|DSA|ECDSA|PureEd)[A-Za-z0-9]+$"
+        - inside:
+            stopBy: end
+            any:
+              - kind: function_declaration
+              - kind: method_declaration
+              - kind: func_literal
+            has:
+              stopBy: end
+              any:
+                - kind: short_var_declaration
+                  all:
+                    - has:
+                        field: left
+                        has:
+                          pattern: $PRIV
+                    - has:
+                        field: right
+                        has:
+                          kind: call_expression
+                          regex: "^(rsa|ecdsa|ed25519)\\.GenerateKey\\("
+                          pattern: $KEYSRC
+                - any:
+                    - kind: parameter_declaration
+                    - kind: var_spec
+                  all:
+                    - has:
+                        field: name
+                        pattern: $PRIV
+                    - has:
+                        field: type
+                        regex: "^\\*?(rsa|ecdsa|ed25519)\\.PrivateKey$"
+                        pattern: $KEYSRC
+        - pattern: x509.CreateCertificate($_R, $_T, $_P, $_K, $ALGO)
+    message: "Go crypto/x509 CreateCertificate (certificate signature)"
+    severity: warning
+    metadata:
+      primitive: signature
+
   - id: crypto-go-sha256-new
     language: go
     rule:
@@ -177,14 +389,30 @@ rules:
       algorithm: HMAC
       primitive: mac
 
-  - id: crypto-go-tls-config
+  # tls.Config{MinVersion: tls.VersionTLS12} and cfg.MinVersion = ...: the
+  # oldest protocol version the endpoint accepts, reported under that
+  # version's name (TLSv1.0 ... TLSv1.3, SSLv3) so it is classified like a
+  # server's ssl_protocols line. A tls.Config literal that sets no version is
+  # not reported: it names no algorithm and no protocol version.
+  - id: crypto-go-tls-min-version
     language: go
     rule:
-      pattern: tls.Config{$$$}
-    message: "Go crypto/tls Config usage"
+      any:
+        - kind: keyed_element
+          all:
+            - has:
+                field: key
+                regex: "^MinVersion$"
+            - has:
+                field: value
+                pattern: $MINVERSION
+        - pattern: $CFG.MinVersion = $MINVERSION
+    constraints:
+      MINVERSION:
+        regex: "^tls\\.Version(TLS1[0123]|SSL30)$"
+    message: "Go crypto/tls MinVersion: $MINVERSION"
     severity: info
     metadata:
-      algorithm: TLS
       primitive: protocol
 
   # tls.Config{CurvePreferences: []tls.CurveID{...}} and
@@ -216,13 +444,60 @@ rules:
     metadata:
       primitive: key-agree
 
+  # tls.Config{MaxVersion: tls.VersionTLS12} and cfg.MaxVersion =
+  # tls.VersionTLS12 (or older): the connection can never negotiate TLS 1.3,
+  # the only TLS version with ML-KEM key exchange, so no toolchain upgrade
+  # makes it quantum-safe. Reported as a crypto-agility observation without
+  # an algorithm (the accepted protocol floor is inventoried by
+  # crypto-go-tls-min-version).
+  - id: crypto-go-tls-max-version
+    language: go
+    rule:
+      any:
+        - kind: keyed_element
+          all:
+            - has:
+                field: key
+                regex: "^MaxVersion$"
+            - has:
+                field: value
+                pattern: $VERSION
+        - pattern: $CFG.MaxVersion = $VERSION
+    constraints:
+      VERSION:
+        regex: "^tls\\.Version(TLS1[012]|SSL30)$"
+    message: "Go crypto/tls MaxVersion below TLS 1.3: $VERSION"
+    severity: warning
+    metadata:
+      primitive: protocol
+
   # ecdh.P256() / P384() / P521() / X25519(): the curve selector is captured
   # and mapped by the wrapper (X25519 is reported as X25519, the NIST curves
   # as ECDH with the curve name).
+  #
+  # The second branch follows a curve held in a variable of an enclosing
+  # function: `curve := ecdh.P256()` ... `curve.GenerateKey(rand.Reader)`.
   - id: crypto-go-ecdh-generate-key
     language: go
     rule:
-      pattern: ecdh.$CURVE().GenerateKey($RAND)
+      any:
+        - pattern: ecdh.$CURVE().GenerateKey($RAND)
+        - all:
+            - pattern:
+                context: "func _() { $RECV.GenerateKey($RAND) }"
+                selector: call_expression
+            - inside:
+                stopBy: end
+                any:
+                  - kind: function_declaration
+                  - kind: method_declaration
+                  - kind: func_literal
+                has:
+                  stopBy: end
+                  any:
+                    - pattern: $RECV := ecdh.$CURVE()
+                    - pattern: $RECV = ecdh.$CURVE()
+                    - pattern: var $RECV = ecdh.$CURVE()
     message: "Go crypto/ecdh key generation: $CURVE"
     severity: warning
     metadata:

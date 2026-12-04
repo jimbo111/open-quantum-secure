@@ -1568,6 +1568,26 @@ func isLikelyHash(upper string) bool {
 // this function — it's RiskSafe via a dedicated branch in ClassifyAlgorithm
 // (HQC-style; see that branch's comment for why Falcon isn't grouped with
 // Kyber/Dilithium/SPHINCS+ below).
+// ForNonSecurityUse adjusts the classification of an algorithm at a call
+// site that declares a non-security use (Python hashlib's
+// usedforsecurity=False: a checksum, a cache key, a content address). A
+// classically broken algorithm is still named as deprecated, but there is
+// nothing for an attacker to break and nothing to migrate: the finding is
+// informational and carries no target. Any other classification is
+// returned unchanged.
+func ForNonSecurityUse(c Classification, name string) Classification {
+	if c.Risk != RiskDeprecated {
+		return c
+	}
+	c.Severity = SeverityInfo
+	c.HNDLRisk = ""
+	c.TargetAlgorithm, c.TargetStandard = "", ""
+	c.Recommendation = "Non-security use (usedforsecurity=False): " + name +
+		" is used here as a checksum or identifier, not as a security control, so no migration is needed. " +
+		"Keep it away from signatures, password hashing, integrity checks against an attacker and anything else security-relevant."
+	return c
+}
+
 func deprecatedRecommendation(name string) string {
 	switch strings.ToUpper(name) {
 	case "MD5", "MD4", "MD2":

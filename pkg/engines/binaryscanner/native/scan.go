@@ -547,8 +547,14 @@ func stringsToFindings(matches []StringMatch, path, format string, sig signalSum
 		uf := newFinding(path, format, m.Evidence, promoteConfidence(sig))
 		if m.Algorithm != "" {
 			uf.Algorithm = &findings.Algorithm{Name: m.Algorithm, Primitive: m.Primitive}
+			if strings.HasPrefix(m.Evidence, "OpenSSL ") {
+				// Implied by the library version banner, not named by the
+				// program itself.
+				uf.AlgorithmSource = findings.AlgSourceLibraryDefault
+			}
 		} else {
 			uf.Dependency = &findings.Dependency{Library: m.Library, Version: m.Version}
+			uf.AlgorithmSource = findings.AlgSourceLibraryDefault
 		}
 		out = append(out, uf)
 	}

@@ -203,6 +203,10 @@ func TestWriteCSV_ThreeFindings(t *testing.T) {
 		"library", "version", "mode", "curve", "hndlRisk", "migrationEffort",
 		"recommendation", "targetAlgorithm", "targetStandard", "corroboratedBy",
 		"relativeFile",
+		// Crypto-agility columns.
+		"algorithmSource", "pqcReady", "pqcMinVersion",
+		// Identity columns, appended last.
+		"ruleId", "fingerprint", "baselineState",
 	}
 	if len(header) != len(wantCols) {
 		t.Fatalf("header has %d columns, want %d", len(header), len(wantCols))

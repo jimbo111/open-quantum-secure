@@ -304,3 +304,63 @@ func isConfigFile(path string) bool {
 
 	return false
 }
+
+// ruleBodyKeys are the keys that, next to an "id", make an entry of a
+// top-level "rules" list a static-analysis rule: semgrep (pattern,
+// patterns, pattern-either, pattern-regex, languages, mode: taint with
+// pattern-sources / pattern-sinks) and ast-grep (rule, language).
+var ruleBodyKeys = map[string]bool{
+	"pattern": true, "patterns": true, "pattern-either": true, "pattern-regex": true,
+	"pattern-sources": true, "pattern-sinks": true,
+	"languages": true, "language": true, "rule": true,
+}
+
+// isScannerRuleFile reports whether the flattened document is a semgrep or
+// ast-grep rule file: a document whose only top-level key is a "rules" list
+// in which every entry has an "id" and a rule body, or a single ast-grep
+// rule document (top-level id, language and rule). A config that merely has
+// a "rules" section of its own (firewall rules, alert rules) or other
+// top-level settings next to it is not skipped.
+func isScannerRuleFile(kvPairs []KeyValue) bool {
+	type entry struct{ id, body bool }
+	entries := map[string]*entry{}
+	top := map[string]bool{}
+	for _, kv := range kvPairs {
+		rest, ok := strings.CutPrefix(kv.Key, "rules[")
+		if !ok {
+			name := kv.Key
+			if i := strings.IndexAny(name, ".["); i >= 0 {
+				name = name[:i]
+			}
+			top[name] = true
+			continue
+		}
+		end := strings.Index(rest, "].")
+		if end < 0 {
+			return false // a list of scalars, not of rules
+		}
+		e := entries[rest[:end]]
+		if e == nil {
+			e = &entry{}
+			entries[rest[:end]] = e
+		}
+		field := rest[end+2:]
+		if i := strings.IndexAny(field, ".["); i >= 0 {
+			field = field[:i]
+		}
+		e.id = e.id || field == "id"
+		e.body = e.body || ruleBodyKeys[field]
+	}
+	if len(entries) == 0 {
+		return top["id"] && top["language"] && top["rule"]
+	}
+	if len(top) > 0 {
+		return false
+	}
+	for _, e := range entries {
+		if !e.id || !e.body {
+			return false
+		}
+	}
+	return true
+}

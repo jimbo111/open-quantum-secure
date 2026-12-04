@@ -21,19 +21,170 @@ rules:
     metadata:
       primitive: hash
 
+  # KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+  # kpg.initialize(2048);
+  # The finding stays on getInstance. When its result is held in a variable
+  # that is initialized in the same method, the size argument is captured as
+  # $BITS (initialize(n), initialize(n, random), initialize(new
+  # RSAKeyGenParameterSpec(n, e))) or the curve as $CURVE (initialize(new
+  # ECGenParameterSpec("secp384r1"))). A $BITS that is an identifier is
+  # followed once more to the integer literal it is declared with ($KEYSIZE):
+  # a local of the same method, else a field of the class.
   - id: crypto-java-key-pair-generator
     language: java
     rule:
       pattern: KeyPairGenerator.getInstance($ALGO)
+      any:
+        - inside:
+            any:
+              - kind: variable_declarator
+                has:
+                  field: name
+                  pattern: $VAR
+              - kind: assignment_expression
+                has:
+                  field: left
+                  pattern: $VAR
+            inside:
+              stopBy: end
+              any:
+                - kind: method_declaration
+                - kind: constructor_declaration
+                - kind: lambda_expression
+              has:
+                stopBy: end
+                pattern: $VAR.initialize(new ECGenParameterSpec($CURVE))
+        - all:
+            - inside:
+                any:
+                  - kind: variable_declarator
+                    has:
+                      field: name
+                      pattern: $VAR
+                  - kind: assignment_expression
+                    has:
+                      field: left
+                      pattern: $VAR
+                inside:
+                  stopBy: end
+                  any:
+                    - kind: method_declaration
+                    - kind: constructor_declaration
+                    - kind: lambda_expression
+                  has:
+                    stopBy: end
+                    any:
+                      - pattern: $VAR.initialize(new RSAKeyGenParameterSpec($BITS, $_E))
+                      - pattern: $VAR.initialize($BITS)
+                      - pattern: $VAR.initialize($BITS, $_RANDOM)
+            - any:
+                - inside:
+                    stopBy: end
+                    any:
+                      - kind: method_declaration
+                      - kind: constructor_declaration
+                      - kind: lambda_expression
+                    has:
+                      stopBy: end
+                      kind: local_variable_declaration
+                      has:
+                        kind: variable_declarator
+                        all:
+                          - has:
+                              field: name
+                              pattern: $BITS
+                          - has:
+                              field: value
+                              kind: decimal_integer_literal
+                              pattern: $KEYSIZE
+                - inside:
+                    stopBy: end
+                    kind: class_body
+                    has:
+                      kind: field_declaration
+                      has:
+                        kind: variable_declarator
+                        all:
+                          - has:
+                              field: name
+                              pattern: $BITS
+                          - has:
+                              field: value
+                              kind: decimal_integer_literal
+                              pattern: $KEYSIZE
+                - kind: method_invocation
+        - kind: method_invocation
     message: "Java KeyPairGenerator.getInstance: $ALGO"
     severity: warning
     metadata:
       primitive: pke
 
+  # KeyGenerator kg = KeyGenerator.getInstance("AES"); kg.init(256);
+  # Key size resolution as in crypto-java-key-pair-generator.
   - id: crypto-java-key-generator
     language: java
     rule:
       pattern: KeyGenerator.getInstance($ALGO)
+      any:
+        - all:
+            - inside:
+                any:
+                  - kind: variable_declarator
+                    has:
+                      field: name
+                      pattern: $VAR
+                  - kind: assignment_expression
+                    has:
+                      field: left
+                      pattern: $VAR
+                inside:
+                  stopBy: end
+                  any:
+                    - kind: method_declaration
+                    - kind: constructor_declaration
+                    - kind: lambda_expression
+                  has:
+                    stopBy: end
+                    any:
+                      - pattern: $VAR.init($BITS)
+                      - pattern: $VAR.init($BITS, $_RANDOM)
+            - any:
+                - inside:
+                    stopBy: end
+                    any:
+                      - kind: method_declaration
+                      - kind: constructor_declaration
+                      - kind: lambda_expression
+                    has:
+                      stopBy: end
+                      kind: local_variable_declaration
+                      has:
+                        kind: variable_declarator
+                        all:
+                          - has:
+                              field: name
+                              pattern: $BITS
+                          - has:
+                              field: value
+                              kind: decimal_integer_literal
+                              pattern: $KEYSIZE
+                - inside:
+                    stopBy: end
+                    kind: class_body
+                    has:
+                      kind: field_declaration
+                      has:
+                        kind: variable_declarator
+                        all:
+                          - has:
+                              field: name
+                              pattern: $BITS
+                          - has:
+                              field: value
+                              kind: decimal_integer_literal
+                              pattern: $KEYSIZE
+                - kind: method_invocation
+        - kind: method_invocation
     message: "Java KeyGenerator.getInstance: $ALGO"
     severity: warning
     metadata:
@@ -74,3 +225,19 @@ rules:
     severity: warning
     metadata:
       primitive: key-agree
+
+  # SSLContext.getInstance("TLSv1.2") (or older): a version-specific context
+  # never negotiates TLS 1.3, the only TLS version with ML-KEM key exchange
+  # ("TLS" / "TLSv1.3" are not matched). Reported as a crypto-agility
+  # observation without an algorithm.
+  - id: crypto-java-ssl-context-max-version
+    language: java
+    rule:
+      pattern: SSLContext.getInstance($PROTO)
+    constraints:
+      PROTO:
+        regex: "^\"(TLSv1(\\.[012])?|SSLv3)\"$"
+    message: "Java SSLContext pinned below TLS 1.3: $PROTO"
+    severity: warning
+    metadata:
+      primitive: protocol

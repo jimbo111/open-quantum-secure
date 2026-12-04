@@ -70,7 +70,7 @@ func TestMatchCryptoParams_KoreanAlgorithms(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			kvPairs := []KeyValue{{Key: tt.key, Value: tt.value, Line: 1}}
-			results := matchCryptoParams("test.yml", kvPairs)
+			results := matchCryptoParams("config.yml", kvPairs)
 
 			if len(results) == 0 {
 				t.Fatalf("expected match for key=%q value=%q, got none", tt.key, tt.value)
@@ -108,7 +108,7 @@ func TestMatchCryptoParams_KoreanNoFalsePositives(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			kvPairs := []KeyValue{{Key: tt.key, Value: tt.value, Line: 1}}
-			results := matchCryptoParams("test.yml", kvPairs)
+			results := matchCryptoParams("config.yml", kvPairs)
 			if len(results) > 0 {
 				t.Errorf("false positive: key=%q value=%q matched %q", tt.key, tt.value, results[0].Algorithm.Name)
 			}
@@ -119,7 +119,7 @@ func TestMatchCryptoParams_KoreanNoFalsePositives(t *testing.T) {
 func TestMatchCryptoParams_ARIANotAES(t *testing.T) {
 	// "aria-256-gcm" should match ARIA, not AES
 	kvPairs := []KeyValue{{Key: "algorithm", Value: "aria-256-gcm", Line: 1}}
-	results := matchCryptoParams("test.yml", kvPairs)
+	results := matchCryptoParams("config.yml", kvPairs)
 
 	if len(results) == 0 {
 		t.Fatal("expected match for aria-256-gcm")
@@ -132,7 +132,7 @@ func TestMatchCryptoParams_ARIANotAES(t *testing.T) {
 func TestMatchCryptoParams_CaseInsensitive(t *testing.T) {
 	// Korean algorithm names should be case-insensitive
 	kvPairs := []KeyValue{{Key: "algorithm", Value: "ARIA-256-GCM", Line: 1}}
-	results := matchCryptoParams("test.yml", kvPairs)
+	results := matchCryptoParams("config.yml", kvPairs)
 
 	if len(results) == 0 {
 		t.Fatal("expected case-insensitive match for ARIA-256-GCM")

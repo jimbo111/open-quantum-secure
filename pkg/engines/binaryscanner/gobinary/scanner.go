@@ -94,6 +94,7 @@ func Scan(ctx context.Context, path string) ([]findings.UnifiedFinding, error) {
 		return nil, fmt.Errorf("gobinary scan: %w", err)
 	}
 	c.addFunctions(names, info.GoVersion)
+	c.addToolchain(info.GoVersion)
 
 	return c.result, nil
 }
@@ -119,6 +120,30 @@ func (c *collector) finding(raw string) findings.UnifiedFinding {
 		RawIdentifier: raw,
 	}
 }
+
+// addToolchain records the Go standard library the binary was built with as
+// a dependency, when the binary links any cryptography: the toolchain
+// version decides which algorithms crypto/* can offer at all (ML-KEM and the
+// X25519MLKEM768 TLS default arrive with Go 1.24), so it is the "library
+// version" a PQC-readiness check needs for a Go binary.
+func (c *collector) addToolchain(goVersion string) {
+	if len(c.result) == 0 {
+		return
+	}
+	m := goToolchainRE.FindStringSubmatch(goVersion)
+	if m == nil {
+		return
+	}
+	version := m[1]
+	uf := c.finding("pkg:golang/stdlib@" + version)
+	uf.Dependency = &findings.Dependency{Library: "stdlib", Version: version}
+	uf.AlgorithmSource = findings.AlgSourceLibraryDefault
+	c.result = append(c.result, uf)
+}
+
+// goToolchainRE extracts the release number from a toolchain version such
+// as "go1.25.0", "go1.24rc1" or "devel go1.26-abcdef".
+var goToolchainRE = regexp.MustCompile(`go(1\.\d+(?:\.\d+)?)`)
 
 // addModule records a third-party module dependency. A multi-purpose module
 // is reported as a dependency only; a single-purpose module additionally
@@ -217,7 +242,11 @@ func (c *collector) addFunctions(names []string, goVersion string) {
 	// tlsmlkem=0 turns it off). The ML-KEM implementation must be linked
 	// too, which it always is when crypto/tls is.
 	if tlsFunc != "" && c.seenAlg["ML-KEM-768"] && goMinorVersion(goVersion) >= 24 {
-		c.addAlgorithm("X25519MLKEM768", "kem", "crypto/tls default key exchange ("+goVersion+")")
+		if !c.seenAlg["X25519MLKEM768"] {
+			c.addAlgorithm("X25519MLKEM768", "kem", "crypto/tls default key exchange ("+goVersion+")")
+			// Not chosen by the program: the toolchain's default.
+			c.result[len(c.result)-1].AlgorithmSource = findings.AlgSourceLibraryDefault
+		}
 	}
 }
 

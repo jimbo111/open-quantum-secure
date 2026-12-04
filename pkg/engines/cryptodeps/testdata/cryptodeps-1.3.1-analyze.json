@@ -1,0 +1,1033 @@
+{
+  "tool": {
+    "name": "cryptodeps",
+    "version": "1.3.1"
+  },
+  "database": {
+    "source": "built-in",
+    "packageCount": 72
+  },
+  "rootPath": "/work/fx",
+  "scanDate": "2026-12-03T17:18:50.783700912Z",
+  "projects": [
+    {
+      "project": "/work/fx/go",
+      "manifest": "/work/fx/go/go.mod",
+      "ecosystem": "go",
+      "scanDate": "2026-12-03T17:18:50.783542011Z",
+      "dependencies": [
+        {
+          "dependency": {
+            "name": "github.com/golang-jwt/jwt/v5",
+            "version": "v5.2.1",
+            "ecosystem": "go",
+            "direct": true,
+            "line": 6
+          },
+          "analysis": {
+            "package": "github.com/golang-jwt/jwt/v5",
+            "version": "",
+            "ecosystem": "go",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782982554Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "RS256",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "Use HS256/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "RS384",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "Use HS384/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "RS512",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "Use HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "ES256",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "Use HS256/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "ES384",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "Use HS384/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "ES512",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "Use HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "HS256",
+                "type": "signature",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "Consider HS512 for stronger post-quantum security",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "CONFIRMED",
+                "traces": [
+                  {
+                    "entryPoint": "example.com/fx.main",
+                    "path": [
+                      "example.com/fx.main"
+                    ],
+                    "targetFunc": "example.com/fx.main",
+                    "targetPkg": "example.com/fx"
+                  }
+                ]
+              },
+              {
+                "algorithm": "HS384",
+                "type": "signature",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "Consider HS512 for stronger post-quantum security",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "HS512",
+                "type": "signature",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 6
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 6,
+              "partial": 2,
+              "safe": 1,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        },
+        {
+          "dependency": {
+            "name": "golang.org/x/crypto",
+            "version": "v0.31.0",
+            "ecosystem": "go",
+            "direct": true,
+            "line": 7
+          },
+          "analysis": {
+            "package": "golang.org/x/crypto",
+            "version": "",
+            "ecosystem": "go",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782982424Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "Ed25519",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 7
+                },
+                "remediation": "Migrate to ML-DSA (FIPS 204) for signatures",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "CONFIRMED",
+                "traces": [
+                  {
+                    "entryPoint": "example.com/fx.main",
+                    "path": [
+                      "example.com/fx.main"
+                    ],
+                    "targetFunc": "example.com/fx.main",
+                    "targetPkg": "example.com/fx"
+                  }
+                ]
+              },
+              {
+                "algorithm": "ChaCha20-Poly1305",
+                "type": "encryption",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 7
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "bcrypt",
+                "type": "hash",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 7
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "CONFIRMED",
+                "traces": [
+                  {
+                    "entryPoint": "example.com/fx.main",
+                    "path": [
+                      "example.com/fx.main"
+                    ],
+                    "targetFunc": "example.com/fx.main",
+                    "targetPkg": "example.com/fx"
+                  }
+                ]
+              },
+              {
+                "algorithm": "X25519",
+                "type": "key-exchange",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 7
+                },
+                "remediation": "Migrate to ML-KEM (FIPS 203) for key exchange",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              },
+              {
+                "algorithm": "Argon2",
+                "type": "hash",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "go/go.mod",
+                  "line": 7
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified",
+                "reachability": "AVAILABLE"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 2,
+              "partial": 0,
+              "safe": 3,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        }
+      ],
+      "summary": {
+        "totalDependencies": 2,
+        "directDependencies": 2,
+        "withCrypto": 2,
+        "quantumVulnerable": 8,
+        "quantumPartial": 2,
+        "notInDatabase": 0,
+        "notExamined": 0,
+        "reachabilityAnalyzed": true,
+        "confirmedCrypto": 3,
+        "availableCrypto": 11
+      }
+    },
+    {
+      "project": "/work/fx/java",
+      "manifest": "/work/fx/java/pom.xml",
+      "ecosystem": "maven",
+      "scanDate": "2026-12-03T17:18:50.783681098Z",
+      "dependencies": [
+        {
+          "dependency": {
+            "name": "org.bouncycastle:bcprov-jdk18on",
+            "version": "1.78",
+            "ecosystem": "maven",
+            "direct": true,
+            "line": 2
+          },
+          "analysis": {
+            "package": "org.bouncycastle:bcprov-jdk18on",
+            "version": "",
+            "ecosystem": "maven",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782982841Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "RSA",
+                "type": "encryption",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 2
+                },
+                "remediation": "Migrate to ML-KEM (FIPS 203) for encryption or ML-DSA (FIPS 204) for signatures",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ECDSA",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 2
+                },
+                "remediation": "Migrate to ML-DSA (FIPS 204) for signatures",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "Ed25519",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 2
+                },
+                "remediation": "Migrate to ML-DSA (FIPS 204) for signatures",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "AES",
+                "type": "encryption",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 2
+                },
+                "remediation": "Use AES-256 for 128-bit post-quantum security",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ChaCha20",
+                "type": "encryption",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 2
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ML-KEM",
+                "type": "key-exchange",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 2
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ML-DSA",
+                "type": "signature",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 2
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 3,
+              "partial": 1,
+              "safe": 3,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        },
+        {
+          "dependency": {
+            "name": "io.jsonwebtoken:jjwt-api",
+            "version": "0.12.5",
+            "ecosystem": "maven",
+            "direct": true,
+            "line": 3
+          },
+          "analysis": {
+            "package": "io.jsonwebtoken:jjwt-api",
+            "version": "",
+            "ecosystem": "maven",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782982889Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "RS256",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 3
+                },
+                "remediation": "Use HS256/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "RS384",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 3
+                },
+                "remediation": "Use HS384/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "RS512",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 3
+                },
+                "remediation": "Use HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ES256",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 3
+                },
+                "remediation": "Use HS256/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ES384",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 3
+                },
+                "remediation": "Use HS384/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "HS256",
+                "type": "signature",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 3
+                },
+                "remediation": "Consider HS512 for stronger post-quantum security",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "HS512",
+                "type": "signature",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "java/pom.xml",
+                  "line": 3
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 5,
+              "partial": 1,
+              "safe": 1,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        }
+      ],
+      "summary": {
+        "totalDependencies": 2,
+        "directDependencies": 2,
+        "withCrypto": 2,
+        "quantumVulnerable": 8,
+        "quantumPartial": 2,
+        "notInDatabase": 0,
+        "notExamined": 0
+      }
+    },
+    {
+      "project": "/work/fx/node",
+      "manifest": "/work/fx/node/package.json",
+      "ecosystem": "npm",
+      "scanDate": "2026-12-03T17:18:50.783686949Z",
+      "dependencies": [
+        {
+          "dependency": {
+            "name": "bcrypt",
+            "version": "5.1.1",
+            "ecosystem": "npm",
+            "direct": true,
+            "line": 1
+          },
+          "analysis": {
+            "package": "bcrypt",
+            "version": "",
+            "ecosystem": "npm",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782982654Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "bcrypt",
+                "type": "hash",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 0,
+              "partial": 0,
+              "safe": 1,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        },
+        {
+          "dependency": {
+            "name": "jsonwebtoken",
+            "version": "9.0.2",
+            "ecosystem": "npm",
+            "direct": true,
+            "line": 1
+          },
+          "analysis": {
+            "package": "jsonwebtoken",
+            "version": "",
+            "ecosystem": "npm",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782982606Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "RS256",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Use HS256/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ES256",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Use HS256/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "HS256",
+                "type": "signature",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Consider HS512 for stronger post-quantum security",
+                "confidence": "verified",
+                "basis": "verified"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 2,
+              "partial": 1,
+              "safe": 0,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        },
+        {
+          "dependency": {
+            "name": "left-pad",
+            "version": "1.3.0",
+            "ecosystem": "npm",
+            "direct": true,
+            "line": 1
+          },
+          "inDatabase": false
+        },
+        {
+          "dependency": {
+            "name": "node-forge",
+            "version": "1.3.1",
+            "ecosystem": "npm",
+            "direct": true,
+            "line": 1
+          },
+          "analysis": {
+            "package": "node-forge",
+            "version": "",
+            "ecosystem": "npm",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782983171Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "RSA",
+                "type": "encryption",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Migrate to ML-KEM (FIPS 203) for encryption or ML-DSA (FIPS 204) for signatures",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "AES",
+                "type": "encryption",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Use AES-256 for 128-bit post-quantum security",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "DES",
+                "type": "encryption",
+                "quantumRisk": "VULNERABLE",
+                "severity": "CRITICAL",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Replace immediately with AES-256",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "3DES",
+                "type": "encryption",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Replace with AES-256",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "MD5",
+                "type": "hash",
+                "quantumRisk": "VULNERABLE",
+                "severity": "CRITICAL",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Replace immediately with SHA-256 or SHA-3",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "SHA-1",
+                "type": "hash",
+                "quantumRisk": "VULNERABLE",
+                "severity": "CRITICAL",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Replace immediately with SHA-256 or SHA-3",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "SHA-256",
+                "type": "hash",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "node/package.json",
+                  "line": 1
+                },
+                "remediation": "Consider SHA-384/SHA-512 for stronger post-quantum security",
+                "confidence": "verified",
+                "basis": "verified"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 5,
+              "partial": 2,
+              "safe": 0,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        }
+      ],
+      "summary": {
+        "totalDependencies": 4,
+        "directDependencies": 4,
+        "withCrypto": 3,
+        "quantumVulnerable": 7,
+        "quantumPartial": 3,
+        "notInDatabase": 1,
+        "notExamined": 1
+      }
+    },
+    {
+      "project": "/work/fx/py",
+      "manifest": "/work/fx/py/requirements.txt",
+      "ecosystem": "pypi",
+      "scanDate": "2026-12-03T17:18:50.783699198Z",
+      "dependencies": [
+        {
+          "dependency": {
+            "name": "cryptography",
+            "version": "42.0.5",
+            "ecosystem": "pypi",
+            "direct": true,
+            "line": 1
+          },
+          "analysis": {
+            "package": "cryptography",
+            "version": "",
+            "ecosystem": "pypi",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782982746Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "RSA",
+                "type": "encryption",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "py/requirements.txt",
+                  "line": 1
+                },
+                "remediation": "Migrate to ML-KEM (FIPS 203) for encryption or ML-DSA (FIPS 204) for signatures",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ECDSA",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "py/requirements.txt",
+                  "line": 1
+                },
+                "remediation": "Migrate to ML-DSA (FIPS 204) for signatures",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "Ed25519",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "py/requirements.txt",
+                  "line": 1
+                },
+                "remediation": "Migrate to ML-DSA (FIPS 204) for signatures",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "AES",
+                "type": "encryption",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "py/requirements.txt",
+                  "line": 1
+                },
+                "remediation": "Use AES-256 for 128-bit post-quantum security",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ChaCha20",
+                "type": "encryption",
+                "quantumRisk": "SAFE",
+                "severity": "INFO",
+                "location": {
+                  "file": "py/requirements.txt",
+                  "line": 1
+                },
+                "remediation": "No action needed - quantum safe",
+                "confidence": "verified",
+                "basis": "verified"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 3,
+              "partial": 1,
+              "safe": 1,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        },
+        {
+          "dependency": {
+            "name": "pyjwt",
+            "version": "2.8.0",
+            "ecosystem": "pypi",
+            "direct": true,
+            "line": 2
+          },
+          "analysis": {
+            "package": "PyJWT",
+            "version": "",
+            "ecosystem": "pypi",
+            "analysis": {
+              "date": "2026-12-03T17:18:50.782982794Z",
+              "method": "embedded",
+              "tool": "cryptodeps",
+              "toolVersion": ""
+            },
+            "crypto": [
+              {
+                "algorithm": "RS256",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "py/requirements.txt",
+                  "line": 2
+                },
+                "remediation": "Use HS256/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "ES256",
+                "type": "signature",
+                "quantumRisk": "VULNERABLE",
+                "severity": "HIGH",
+                "location": {
+                  "file": "py/requirements.txt",
+                  "line": 2
+                },
+                "remediation": "Use HS256/HS512 for symmetric signing, or wait for PQ-JWT standards",
+                "confidence": "verified",
+                "basis": "verified"
+              },
+              {
+                "algorithm": "HS256",
+                "type": "signature",
+                "quantumRisk": "PARTIAL",
+                "severity": "INFO",
+                "location": {
+                  "file": "py/requirements.txt",
+                  "line": 2
+                },
+                "remediation": "Consider HS512 for stronger post-quantum security",
+                "confidence": "verified",
+                "basis": "verified"
+              }
+            ],
+            "quantumSummary": {
+              "vulnerable": 2,
+              "partial": 1,
+              "safe": 0,
+              "unknown": 0
+            }
+          },
+          "inDatabase": true
+        },
+        {
+          "dependency": {
+            "name": "requests",
+            "version": "2.31.0",
+            "ecosystem": "pypi",
+            "direct": true,
+            "line": 3
+          },
+          "inDatabase": false
+        }
+      ],
+      "summary": {
+        "totalDependencies": 3,
+        "directDependencies": 3,
+        "withCrypto": 2,
+        "quantumVulnerable": 5,
+        "quantumPartial": 2,
+        "notInDatabase": 1,
+        "notExamined": 1
+      }
+    }
+  ],
+  "totalSummary": {
+    "totalDependencies": 11,
+    "directDependencies": 11,
+    "withCrypto": 9,
+    "quantumVulnerable": 28,
+    "quantumPartial": 9,
+    "notInDatabase": 2,
+    "notExamined": 2,
+    "reachabilityAnalyzed": true,
+    "confirmedCrypto": 3,
+    "availableCrypto": 11
+  }
+}

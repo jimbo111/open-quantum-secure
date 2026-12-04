@@ -193,8 +193,8 @@ func complianceVerdict(violations []compliance.Violation, strict bool) (pass boo
 // printComplianceResult writes one framework's verdict and grouped
 // violations to stderr, each line prefixed with prefix, and reports whether
 // the framework passed.
-func printComplianceResult(prefix string, fw compliance.Framework, results []findings.UnifiedFinding, strict bool) bool {
-	pass, detail, errs, warns := complianceVerdict(fw.Evaluate(results), strict)
+func printComplianceResult(prefix string, fw compliance.Framework, inventory, results []findings.UnifiedFinding, strict bool) bool {
+	pass, detail, errs, warns := complianceVerdict(compliance.EvaluateScoped(fw, inventory, results), strict)
 	status := "PASS"
 	if !pass {
 		status = "FAIL"
@@ -212,6 +212,39 @@ func printComplianceResult(prefix string, fw compliance.Framework, results []fin
 	return pass
 }
 
+// policyInputs returns what the policy gates are evaluated on: the findings
+// in production code, and the per-risk counts over those findings.
+//
+// Findings in test, fixture, example and generated files are reported and
+// marked, but a private key in x_test.go is not a reason to fail a build:
+// --fail-on, blocked/allowed algorithms, maxQuantumVulnerable and requirePQC
+// ignore them. A scan run with --include-tests counts them like any other
+// finding (findings.IsNonProduction is then false for all of them).
+func policyInputs(results []findings.UnifiedFinding, scanResult output.ScanResult) ([]findings.UnifiedFinding, policy.ScanSummary) {
+	summary := policy.ScanSummary{
+		QuantumVulnerable: scanResult.Summary.QuantumVulnerable,
+		QuantumSafe:       scanResult.Summary.QuantumSafe,
+		QuantumResistant:  scanResult.Summary.QuantumResistant,
+	}
+	for i := range results {
+		if !findings.IsNonProduction(&results[i]) {
+			continue
+		}
+		switch results[i].QuantumRisk {
+		case findings.QRVulnerable:
+			summary.QuantumVulnerable--
+		case findings.QRSafe:
+			summary.QuantumSafe--
+		case findings.QRResistant:
+			summary.QuantumResistant--
+		}
+	}
+	summary.QuantumVulnerable = max(summary.QuantumVulnerable, 0)
+	summary.QuantumSafe = max(summary.QuantumSafe, 0)
+	summary.QuantumResistant = max(summary.QuantumResistant, 0)
+	return findings.ProductionOnly(results), summary
+}
+
 // evaluatePolicy runs policy evaluation and returns errFailOn if violations are found.
 func evaluatePolicy(cfg config.Config, failOn string, results []findings.UnifiedFinding, scanResult output.ScanResult) error {
 	// Normalise the threshold so messages show the canonical value and an
@@ -227,6 +260,7 @@ func evaluatePolicy(cfg config.Config, failOn string, results []findings.Unified
 		RequirePQC:           cfg.Policy.RequirePQC,
 		MaxQuantumVulnerable: cfg.Policy.MaxQuantumVulnerable,
 		MinQRS:               cfg.Policy.MinQRS,
+		MinAgility:           cfg.Policy.MinAgility,
 	}
 	// Reject MinQRS out of [0,100] and negative MaxQuantumVulnerable BEFORE
 	// running Evaluate — otherwise a typo'd `policy.minQRS: 200` silently
@@ -235,19 +269,24 @@ func evaluatePolicy(cfg config.Config, failOn string, results []findings.Unified
 	if err := pol.Validate(); err != nil {
 		return err
 	}
-	summary := policy.ScanSummary{
-		QuantumVulnerable: scanResult.Summary.QuantumVulnerable,
-		QuantumSafe:       scanResult.Summary.QuantumSafe,
-		QuantumResistant:  scanResult.Summary.QuantumResistant,
-	}
+	results, summary := policyInputs(results, scanResult)
+	setAgilitySummary(&summary, scanResult)
 	policyResult := policy.Evaluate(pol, results, scanResult.QRS, summary)
 	if !policyResult.Pass {
-		for _, v := range policyResult.Violations {
-			fmt.Fprintf(os.Stderr, "Policy violation [%s]: %s\n", v.Rule, v.Message)
-		}
+		printPolicyViolations(os.Stderr, "", policyResult.Violations, failOn, scanResult.Target)
 		return errFailOn
 	}
 	return nil
+}
+
+// complianceInputs returns what a compliance framework is evaluated on: the
+// findings in production code, like the policy gates (see policyInputs).
+// Test, fixture, example and generated files are left out unless the scan
+// ran with --include-tests. So are uses the code itself declares
+// non-security (Python hashlib usedforsecurity=False): a framework's
+// algorithm requirements apply to cryptographic protection, not checksums.
+func complianceInputs(results []findings.UnifiedFinding) []findings.UnifiedFinding {
+	return findings.SecurityUseOnly(findings.ProductionOnly(results))
 }
 
 // evaluateCompliance runs compliance evaluation for each requested framework
@@ -255,10 +294,15 @@ func evaluatePolicy(cfg config.Config, failOn string, results []findings.Unified
 // errFailOn if any framework has error-level violations (or any violation at
 // all in strict mode). Warn-level advisories are printed but do not fail the
 // run. It is a no-op when standards is empty.
-func evaluateCompliance(standards []string, results []findings.UnifiedFinding) error {
+//
+// results are the findings to evaluate (with --baseline, the new ones);
+// inventory is everything the scan found, which is what the frameworks'
+// "did the scan produce an inventory" rules look at.
+func evaluateCompliance(standards []string, inventory, results []findings.UnifiedFinding) error {
 	if len(standards) == 0 {
 		return nil
 	}
+	results = complianceInputs(results)
 	strict := complianceStrictEnabled()
 	failed := false
 	for _, id := range standards {
@@ -267,7 +311,7 @@ func evaluateCompliance(standards []string, results []findings.UnifiedFinding) e
 			return fmt.Errorf("--compliance: unsupported standard %q (supported: %s)",
 				id, strings.Join(compliance.SupportedIDs(), ", "))
 		}
-		if !printComplianceResult("", fw, results, strict) {
+		if !printComplianceResult("", fw, inventory, results, strict) {
 			failed = true
 		}
 	}
@@ -355,28 +399,25 @@ func evaluatePolicyAdvisory(cfg config.Config, failOn string, results []findings
 		RequirePQC:           cfg.Policy.RequirePQC,
 		MaxQuantumVulnerable: cfg.Policy.MaxQuantumVulnerable,
 		MinQRS:               cfg.Policy.MinQRS,
+		MinAgility:           cfg.Policy.MinAgility,
 	}
 	// Advisory mode never exits non-zero — surface validation errors as
 	// warnings instead of blocking the scan.
 	if err := pol.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "WARNING: [ADVISORY] policy validation: %s\n", err)
 	}
-	summary := policy.ScanSummary{
-		QuantumVulnerable: scanResult.Summary.QuantumVulnerable,
-		QuantumSafe:       scanResult.Summary.QuantumSafe,
-		QuantumResistant:  scanResult.Summary.QuantumResistant,
-	}
+	results, summary := policyInputs(results, scanResult)
+	setAgilitySummary(&summary, scanResult)
 	policyResult := policy.Evaluate(pol, results, scanResult.QRS, summary)
 	if !policyResult.Pass {
-		for _, v := range policyResult.Violations {
-			fmt.Fprintf(os.Stderr, "[ADVISORY] Policy violation [%s]: %s\n", v.Rule, v.Message)
-		}
+		printPolicyViolations(os.Stderr, "[ADVISORY] ", policyResult.Violations, failOn, scanResult.Target)
 	}
 }
 
 // evaluateComplianceAdvisory runs compliance evaluation in advisory mode: violations
 // are printed to stderr with an [ADVISORY] prefix but always exit 0.
-func evaluateComplianceAdvisory(standards []string, results []findings.UnifiedFinding) {
+func evaluateComplianceAdvisory(standards []string, inventory, results []findings.UnifiedFinding) {
+	results = complianceInputs(results)
 	strict := complianceStrictEnabled()
 	for _, id := range standards {
 		fw, ok := compliance.Get(id)
@@ -385,6 +426,18 @@ func evaluateComplianceAdvisory(standards []string, results []findings.UnifiedFi
 				id, strings.Join(compliance.SupportedIDs(), ", "))
 			continue
 		}
-		printComplianceResult("[ADVISORY] ", fw, results, strict)
+		printComplianceResult("[ADVISORY] ", fw, inventory, results, strict)
 	}
+}
+
+// setAgilitySummary copies the crypto-agility verdict into the policy
+// summary for the minAgility rule.
+func setAgilitySummary(summary *policy.ScanSummary, scanResult output.ScanResult) {
+	a := scanResult.Agility
+	if a == nil || !a.Assessed || a.Score == nil {
+		return
+	}
+	summary.AgilityAssessed = true
+	summary.AgilityScore = *a.Score
+	summary.AgilityGrade = a.Grade
 }

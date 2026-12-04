@@ -83,11 +83,32 @@ rules:
       algorithm: RSA
       primitive: pke
 
-  - id: crypto-openssl-evp-pkey-keygen-cpp
+  # EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL): the key-type constant is the
+  # algorithm (EVP_PKEY_RSA, EVP_PKEY_EC, EVP_PKEY_ED25519, NID_X25519, ...).
+  # For RSA, the size set by EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, bits) in
+  # the same function is captured as $BITS. The generic EVP_PKEY_keygen call
+  # is not reported on its own: it names no algorithm, and the context it
+  # takes is reported where it is created (here or by
+  # crypto-openssl-evp-pkey-ctx-new-from-name).
+  - id: crypto-openssl-evp-pkey-ctx-new-id-cpp
     language: cpp
     rule:
-      pattern: EVP_PKEY_keygen($CTX, $PKEY)
-    message: "OpenSSL EVP_PKEY_keygen usage"
+      pattern: EVP_PKEY_CTX_new_id($ALGO, $ENGINE)
+      any:
+        - all:
+            - has:
+                field: arguments
+                has:
+                  nthChild: 1
+                  regex: "RSA"
+            - inside:
+                stopBy: end
+                kind: function_definition
+                has:
+                  stopBy: end
+                  pattern: EVP_PKEY_CTX_set_rsa_keygen_bits($_CTX, $BITS)
+        - kind: call_expression
+    message: "OpenSSL EVP_PKEY_CTX_new_id: $ALGO"
     severity: warning
     metadata:
       primitive: pke
@@ -121,11 +142,26 @@ rules:
       primitive: mac
 
   # EVP_PKEY_CTX_new_from_name(libctx, "ML-KEM-768", propq) - OpenSSL 3.x
-  # name-based key contexts; the name string is the algorithm.
+  # name-based key contexts; the name string is the algorithm. RSA key size
+  # as in crypto-openssl-evp-pkey-ctx-new-id.
   - id: crypto-openssl-evp-pkey-ctx-new-from-name-cpp
     language: cpp
     rule:
       pattern: EVP_PKEY_CTX_new_from_name($LIB, $ALGO, $PROPS)
+      any:
+        - all:
+            - has:
+                field: arguments
+                has:
+                  nthChild: 2
+                  regex: "RSA"
+            - inside:
+                stopBy: end
+                kind: function_definition
+                has:
+                  stopBy: end
+                  pattern: EVP_PKEY_CTX_set_rsa_keygen_bits($_CTX, $BITS)
+        - kind: call_expression
     message: "OpenSSL EVP_PKEY_CTX_new_from_name: $ALGO"
     severity: warning
     metadata:

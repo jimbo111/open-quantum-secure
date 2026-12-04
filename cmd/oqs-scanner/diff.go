@@ -64,6 +64,11 @@ func diffCmd() *cobra.Command {
 		zeekSSLPath       string
 		zeekX509Path      string
 		suricataEvePath   string
+		ci                ciFlagVars
+		staged            bool
+		changedLinesOnly  bool
+		changedFilesFrom  string
+		quick             bool
 	)
 
 	cmd := &cobra.Command{
@@ -74,10 +79,25 @@ This is designed for CI/CD pull request checks where only
 modified files need to be scanned. Only Tier 1 (fast AST)
 engines are used for speed.
 
-Example:
-  oqs-scanner diff --path . --base main --format sarif`,
-		Args: cobra.MaximumNArgs(1),
+The set of files comes from one of:
+  --base <ref>            files changed between <ref> and HEAD
+  --staged                files staged for commit (pre-commit hooks)
+  --changed-files <file>  a newline-delimited list of paths, relative to the
+                          scanned directory (no git needed)
+
+--changed-lines-only further restricts the result to findings on lines the
+change added or modified (not available with --changed-files). --baseline
+restricts gating to findings that are not in an earlier report.
+
+Examples:
+  oqs-scanner diff --path . --base main --format sarif
+  oqs-scanner diff --base origin/main --changed-lines-only --fail-on high
+  oqs-scanner diff --staged --fail-on high          # pre-commit`,
+		Args:    cobra.MaximumNArgs(1),
+		PreRunE: preflightScanFlags,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			progress := progressWriter(cmd)
+			configureTableWriter(cmd, "", cmd.Flags().Changed("compliance"), nil)
 			var pathErr error
 			targetPath, pathErr = resolveTargetPath(cmd, targetPath, args)
 			if pathErr != nil {
@@ -86,8 +106,21 @@ Example:
 			if err := validateLifetimeAndProbeFlags(cmd, dataLifetimeYears, tlsDetectPref, tlsEnumGroups, tlsDeepProbe); err != nil {
 				return err
 			}
-			if diffBase == "" {
-				return fmt.Errorf("--base is required (e.g. main, origin/main, a commit SHA)")
+			_ = quick // diff mode always runs the quick (Tier 1) engine set
+			sources := 0
+			for _, set := range []bool{diffBase != "", staged, changedFilesFrom != ""} {
+				if set {
+					sources++
+				}
+			}
+			if sources == 0 {
+				return fmt.Errorf("--base is required (e.g. main, origin/main, a commit SHA); or use --staged or --changed-files")
+			}
+			if sources > 1 {
+				return fmt.Errorf("--base, --staged and --changed-files are mutually exclusive; use one")
+			}
+			if changedLinesOnly && changedFilesFrom != "" {
+				return fmt.Errorf("--changed-lines-only needs git line information and cannot be combined with --changed-files")
 			}
 
 			absPath, err := filepath.Abs(targetPath)
@@ -121,6 +154,20 @@ Example:
 			if err := validateCIMode(ciMode); err != nil {
 				return err
 			}
+			if _, ok := output.LookupWriter(format); !ok {
+				return fmt.Errorf("unknown format: %s (supported: %v)", format, output.SupportedFormats())
+			}
+			extraOutputs, err := parseExtraOutputs(ci.extraOutputs)
+			if err != nil {
+				return err
+			}
+			if err := checkOutputCollision(outputFile, extraOutputs); err != nil {
+				return err
+			}
+			scanBaseline, err := loadBaseline(ci.baselinePath)
+			if err != nil {
+				return err
+			}
 
 			ctx := cmdContext(cmd)
 			if timeout > 0 {
@@ -129,26 +176,61 @@ Example:
 				defer cancel()
 			}
 
-			// Get changed files from git
-			if !gitutil.IsGitRepo(ctx, absPath) {
-				return fmt.Errorf("%s is not a git repository — diff mode requires git", absPath)
-			}
-
-			changedFiles, err := gitutil.ChangedFiles(ctx, absPath, diffBase)
-			if err != nil {
-				return fmt.Errorf("get changed files: %w", err)
+			// Get the changed files: from a manifest, the index, or a git ref.
+			var (
+				changedFiles []string
+				changedLines gitutil.ChangedLineSet
+				changeDesc   string
+			)
+			if changedFilesFrom != "" {
+				changeDesc = "listed in " + changedFilesFrom
+				changedFiles, err = gitutil.ChangedFilesFromManifest(changedFilesFrom)
+				if err != nil {
+					return fmt.Errorf("get changed files: %w", err)
+				}
+				changedFiles = existingRelativeFiles(absPath, changedFiles)
+			} else {
+				if !gitutil.IsGitRepo(ctx, absPath) {
+					return fmt.Errorf("%s is not a git repository — diff mode requires git (or --changed-files)", absPath)
+				}
+				if staged {
+					changeDesc = "staged for commit"
+					changedFiles, err = gitutil.StagedFiles(ctx, absPath)
+				} else {
+					changeDesc = fmt.Sprintf("changed between %s and HEAD", diffBase)
+					changedFiles, err = gitutil.ChangedFiles(ctx, absPath, diffBase)
+				}
+				if err != nil {
+					if !staged && gitutil.IsShallow(ctx, absPath) {
+						return fmt.Errorf("get changed files: %w\nThis is a shallow clone and %q is not available in it: fetch it (git fetch origin <branch>) or check out with full history (actions/checkout: fetch-depth: 0)", err, diffBase)
+					}
+					return fmt.Errorf("get changed files: %w", err)
+				}
+				if changedLinesOnly && len(changedFiles) > 0 {
+					if staged {
+						changedLines, err = gitutil.StagedLines(ctx, absPath)
+					} else {
+						changedLines, err = gitutil.ChangedLines(ctx, absPath, diffBase)
+					}
+					if err != nil {
+						return fmt.Errorf("get changed lines: %w", err)
+					}
+				}
 			}
 
 			if len(changedFiles) == 0 {
-				fmt.Fprintf(os.Stderr, "No files changed between %s and HEAD — nothing to scan.\n", diffBase)
+				fmt.Fprintf(os.Stderr, "No files %s — nothing to scan.\n", changeDesc)
 				// Still produce empty output
-				scanResult := output.BuildResult(version, absPath, nil, nil)
-				return writeOutput(cmd, format, outputFile, scanResult, false)
+				scanResult := output.BuildResult(version, absPath, nil, nil, identityOptions(cmd, absPath, scanBaseline, failOn)...)
+				if err := writeOutput(cmd, format, outputFile, scanResult, false); err != nil {
+					return err
+				}
+				return writeExtraOutputs(cmd, extraOutputs, scanResult, false)
 			}
 
-			fmt.Fprintf(os.Stderr, "Diff mode: %d files changed between %s and HEAD\n", len(changedFiles), diffBase)
+			fmt.Fprintf(progress, "Diff mode: %d files %s\n", len(changedFiles), changeDesc)
 			for _, f := range changedFiles {
-				fmt.Fprintf(os.Stderr, "  • %s\n", f)
+				fmt.Fprintf(progress, "  • %s\n", f)
 			}
 
 			// Apply config fallback for remote cache.
@@ -170,7 +252,7 @@ Example:
 			platformAvailable := isPlatformAvailable(cfg)
 			projInfo, _ := gitutil.InferProject(cmdContext(cmd), absPath)
 
-			orch, err := buildOrchestratorWithProgress(absPath, os.Stderr)
+			orch, err := buildOrchestratorWithProgress(absPath, progress)
 			if err != nil {
 				return err
 			}
@@ -240,10 +322,13 @@ Example:
 				ZeekSSLPath:            zeekSSLPath,
 				ZeekX509Path:           zeekX509Path,
 				SuricataEvePath:        suricataEvePath,
+				SkipFiles:              reportSkipFiles(outputFile, extraOutputs, ci.baselinePath),
 			}
 			// --no-config means "do not trust repo-supplied scanner settings";
 			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
 			applyNoConfigSuppressionPolicy(&opts, noConfig)
+
+			applyScopeFlags(&opts)
 
 			selected := orch.EffectiveEngines(opts)
 			if len(selected) == 0 {
@@ -256,8 +341,8 @@ Example:
 				}
 			}
 
-			fmt.Fprintf(os.Stderr, "Running %d Tier 1 engine(s) on changed files...\n", len(selected))
-			printUnavailableEnginesNote(os.Stderr, orch.Engines())
+			fmt.Fprintf(progress, "Running %d Tier 1 engine(s) on changed files...\n", len(selected))
+			printUnavailableEnginesNote(progress, orch.Engines())
 
 			// Remote cache pre-scan: download cache if authenticated and enabled.
 			var (
@@ -285,7 +370,7 @@ Example:
 			results, err := orch.Scan(ctx, opts)
 			scanDuration := time.Since(scanStart)
 			if err != nil {
-				return fmt.Errorf("scan failed: %w", err)
+				return scanFailure(err, timeout)
 			}
 
 			var usedEngineNames []string
@@ -293,23 +378,35 @@ Example:
 				usedEngineNames = append(usedEngineNames, e.Name())
 			}
 
-			fmt.Fprintf(os.Stderr, "Diff scan completed in %s — %d findings in changed files\n",
+			fmt.Fprintf(progress, "Diff scan completed in %s — %d findings in changed files\n",
 				scanDuration.Round(time.Millisecond), len(results))
+			if changedLinesOnly {
+				inFiles := len(results)
+				results = filterChangedLines(results, absPath, changedLines)
+				fmt.Fprintf(progress, "Changed lines only: %d of %d finding(s) are on added or modified lines\n", len(results), inFiles)
+			}
 
 			// Data lifetime: log and compute multiplier before building the result.
 			diffLifetimeMult := quantum.DataLifetimeMultiplier(dataLifetimeYears)
 			if dataLifetimeYears > 0 {
-				fmt.Fprintf(os.Stderr, "Data lifetime: %d years (QRS multiplier: %.2f)\n", dataLifetimeYears, diffLifetimeMult)
+				fmt.Fprintf(progress, "Data lifetime: %d years (QRS multiplier: %.2f)\n", dataLifetimeYears, diffLifetimeMult)
 			}
 
 			scanResult := output.BuildResult(version, absPath, usedEngineNames, results,
-				output.WithDuration(scanDuration),
-				output.WithLifetimeMultiplier(diffLifetimeMult),
+				append(identityOptions(cmd, absPath, scanBaseline, failOn),
+					output.WithDuration(scanDuration),
+					output.WithLifetimeMultiplier(diffLifetimeMult),
+				)...,
 			)
 
 			if err := writeOutput(cmd, format, outputFile, scanResult, false); err != nil {
 				return err
 			}
+			if err := writeExtraOutputs(cmd, extraOutputs, scanResult, false); err != nil {
+				return err
+			}
+			printBaselineSummary(os.Stderr, scanResult)
+			emitGitHubAnnotations(os.Stderr, scanResult, ciMode, format, outputFile)
 
 			// Remote cache post-scan: upload updated cache (non-fatal).
 			if remoteCache && !noCache && rcClient != nil {
@@ -320,7 +417,7 @@ Example:
 			diffComplianceViolations := 0
 			for _, fwID := range complianceFlags {
 				if fw, ok := compliance.Get(fwID); ok {
-					diffComplianceViolations += len(fw.Evaluate(results))
+					diffComplianceViolations += len(compliance.EvaluateScoped(fw, results, complianceInputs(results)))
 				}
 			}
 
@@ -339,15 +436,17 @@ Example:
 
 			// Run both evaluations — compliance violations are always printed
 			// even if policy also fails (both produce exit code 1).
+			// With --baseline only the new findings are evaluated.
+			gated, gatedResult := gatedView(results, scanResult)
 			switch ciMode {
 			case "silent":
 				// Skip policy and compliance output; findings saved to history only.
 			case "advisory":
-				evaluatePolicyAdvisory(cfg, failOn, results, scanResult)
-				evaluateComplianceAdvisory(complianceFlags, results)
+				evaluatePolicyAdvisory(cfg, failOn, gated, gatedResult)
+				evaluateComplianceAdvisory(complianceFlags, results, gated)
 			default: // "blocking"
-				policyErr := evaluatePolicy(cfg, failOn, results, scanResult)
-				complianceErr := evaluateCompliance(complianceFlags, results)
+				policyErr := evaluatePolicy(cfg, failOn, gated, gatedResult)
+				complianceErr := evaluateCompliance(complianceFlags, results, gated)
 				if policyErr != nil {
 					return policyErr
 				}
@@ -357,19 +456,26 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVar(&targetPath, "path", ".", "Directory to scan (must be a git repository; default: current directory; may also be given as the [path] argument)")
+	cmd.Flags().StringVar(&targetPath, "path", ".", "Directory to scan (must be a git repository); may also be given as the [path] argument")
 	cmd.Flags().BoolVar(&requireSourceEng, "require-source-engine", false, "Exit 2 when changed source files are present but no source-code engine (ast-grep, semgrep, cipherscope, cryptoscan) is available")
 	cmd.Flags().StringVar(&diffBase, "base", "", "Git ref to diff against (e.g. main, origin/main, a commit SHA)")
-	cmd.Flags().StringVar(&format, "format", "table", "Output format: json, table, sarif, cbom, html, csv")
+	cmd.Flags().BoolVar(&staged, "staged", false, "Scan the files staged for commit (git diff --cached) instead of a ref range; for pre-commit hooks. The working-tree content of those files is scanned")
+	cmd.Flags().StringVar(&changedFilesFrom, "changed-files", "", "Read the files to scan from this newline-delimited list (paths relative to the scanned directory) instead of asking git")
+	cmd.Flags().BoolVar(&changedLinesOnly, "changed-lines-only", false, "Report only findings on lines added or modified by the change (git diff -U0 hunks); findings elsewhere in a changed file are left out")
+	cmd.Flags().BoolVar(&quick, "quick", false, "Accepted for symmetry with scan: diff always runs only the Tier 1 pattern/AST engines")
+	cmd.Flags().StringVar(&format, "format", "table", "Output format: "+output.FormatHelp())
+	addCIFlags(cmd, &ci)
+	addDisplayFlags(cmd)
+	addScopeFlags(cmd)
 	cmd.Flags().IntVar(&timeout, "timeout", 120, "Scan timeout in seconds")
 	cmd.Flags().IntVar(&maxFileMB, "max-file-mb", 50, "Skip files larger than this (MB)")
 	cmd.Flags().StringSliceVar(&engineNames, "engine", nil, "Engines to use (default: all available Tier 1)")
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit code 1 if findings at this severity or above")
-	cmd.Flags().StringVar(&outputFile, "output", "", "Write output to file instead of stdout")
+	cmd.Flags().StringVar(&outputFile, "output", "", "Write output to file instead of stdout (see --output-format for additional reports from the same scan)")
 	cmd.Flags().StringSliceVar(&excludePatterns, "exclude", nil, "Glob patterns to exclude")
 	cmd.Flags().BoolVar(&noConfig, "no-config", false, "Skip loading .oqs-scanner.yaml config (use in CI to prevent policy bypass)")
 	cmd.Flags().BoolVar(&incremental, "incremental", false, "Enable incremental mode: cache scan results and skip unchanged files on repeat runs")
-	cmd.Flags().StringVar(&cachePath, "cache-path", "", "Override the cache file path (default: <path>/.oqs-scanner-cache.json)")
+	cmd.Flags().StringVar(&cachePath, "cache-path", "", cachePathFlagHelp)
 	cmd.Flags().BoolVar(&noCache, "no-cache", false, "Force full diff scan, ignore and do not update the incremental cache")
 	cmd.Flags().BoolVar(&remoteCache, "remote-cache", false, "Enable remote cache: download before scan and upload after (requires authentication)")
 	cmd.Flags().StringVar(&remoteCacheBranch, "remote-cache-branch", "", "Branch for remote cache key (default: auto-detect from git)")
@@ -409,4 +515,26 @@ financial/banking=7, legal/contracts=10, web sessions/ephemeral=1.
 	})
 
 	return cmd
+}
+
+// existingRelativeFiles normalises a changed-files manifest: paths are made
+// relative to root (absolute entries under root are accepted), entries
+// outside root or no longer on disk are dropped.
+func existingRelativeFiles(root string, files []string) []string {
+	var out []string
+	for _, f := range files {
+		p := f
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(root, p)
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if fi, err := os.Stat(p); err != nil || fi.IsDir() {
+			continue
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	return out
 }

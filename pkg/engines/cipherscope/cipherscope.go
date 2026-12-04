@@ -69,20 +69,27 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 	}
 
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, e.binaryPath, args...)
-	cmd.Stderr = &stderr
-	// Bound ctx-cancel cleanup. Critical with StdoutPipe+bufio.Scanner —
-	// a grand-child holding stdout open would hang scanner.Scan() past
-	// ctx cancel. See audit F1.
-	cmd.WaitDelay = 2 * time.Second
-
-	stdout, err := cmd.StdoutPipe()
+	var stdout io.ReadCloser
+	cmd, err := engines.StartRetrying(ctx, func() (*exec.Cmd, error) {
+		stderr.Reset()
+		cmd := exec.CommandContext(ctx, e.binaryPath, args...)
+		cmd.Stderr = &stderr
+		// Bound ctx-cancel cleanup. Critical with StdoutPipe+bufio.Scanner —
+		// a grand-child holding stdout open would hang scanner.Scan() past
+		// ctx cancel. See audit F1.
+		cmd.WaitDelay = 2 * time.Second
+		pipe, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, fmt.Errorf("cipherscope stdout pipe: %w", err)
+		}
+		stdout = pipe
+		return cmd, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("cipherscope stdout pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("cipherscope start: %w", err)
+		if cmd != nil {
+			return nil, fmt.Errorf("cipherscope start: %w", err)
+		}
+		return nil, err
 	}
 
 	var result []findings.UnifiedFinding
@@ -152,7 +159,7 @@ func normalize(raw rawFinding) findings.UnifiedFinding {
 			var meta rawMetadata
 			if json.Unmarshal(raw.Metadata, &meta) == nil {
 				if meta.Primitive != "" {
-					alg.Primitive = meta.Primitive
+					alg.Primitive = mapPrimitive(meta.Primitive)
 				}
 				if meta.Mode != "" {
 					alg.Mode = meta.Mode
@@ -170,6 +177,24 @@ func normalize(raw rawFinding) findings.UnifiedFinding {
 	}
 
 	return uf
+}
+
+// mapPrimitive normalizes cipherscope's primitive names (patterns.toml) to the
+// ones the other engines use. cipherscope 0.3.0 writes "keyexchange",
+// "pke" and "password_hash" where this scanner says "key-exchange",
+// "asymmetric" and "kdf"; the rest ("symmetric", "asymmetric", "signature",
+// "hash", "mac", "kdf", "hybrid") pass through lower-cased.
+func mapPrimitive(p string) string {
+	switch l := strings.ToLower(p); l {
+	case "keyexchange", "key_exchange":
+		return "key-exchange"
+	case "pke":
+		return "asymmetric"
+	case "password_hash":
+		return "kdf"
+	default:
+		return l
+	}
 }
 
 // parseAlgorithm parses an identifier like "AES-256-GCM" into structured fields.

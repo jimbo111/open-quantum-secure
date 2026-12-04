@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -109,68 +111,133 @@ func flattenYAMLNodeRec(node *yaml.Node, prefix string, out *[]KeyValue, seen ma
 	}
 }
 
-// parseJSON flattens a JSON object into dotted key-value pairs. Only string
-// and numeric leaf values are captured. Line numbers are not available from
-// the standard library decoder so they are left as 0.
+// parseJSON flattens a JSON document into dotted key-value pairs, in
+// document order. String, number and boolean leaves are captured, each with
+// the line its value is on (the decoder's byte offset after the value,
+// mapped to a line), so findings in JSON files point at a line like those
+// in every other format.
+//
+// Only the first JSON value in data is read; a document that is not valid
+// JSON yields an error and no pairs.
 func parseJSON(data []byte) ([]KeyValue, error) {
-	var raw interface{}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber() // preserve numeric precision
-	if err := dec.Decode(&raw); err != nil {
+	p := jsonFlattener{dec: dec, lines: newLineIndex(data)}
+	if err := p.value("", 0); err != nil {
 		return nil, fmt.Errorf("json parse: %w", err)
 	}
-	var kvs []KeyValue
-	flattenJSONValue(raw, "", &kvs)
-	return kvs, nil
+	return p.out, nil
 }
 
-// maxJSONDepth limits recursion depth to prevent stack overflow from deeply nested JSON.
+// maxJSONDepth limits how deep values are captured; deeper ones are still
+// consumed (the decoder is iterative) but not recorded.
 const maxJSONDepth = 64
 
 // maxJSONEntries limits total output entries (same bound as YAML).
 const maxJSONEntries = 100_000
 
-// flattenJSONValue recursively walks a decoded JSON value with depth and entry limits.
-func flattenJSONValue(v interface{}, prefix string, out *[]KeyValue) {
-	flattenJSONValueRec(v, prefix, out, 0)
+// lineIndex maps a byte offset to a 1-based line number.
+type lineIndex struct{ newlines []int }
+
+func newLineIndex(data []byte) lineIndex {
+	var idx lineIndex
+	for i, c := range data {
+		if c == '\n' {
+			idx.newlines = append(idx.newlines, i)
+		}
+	}
+	return idx
 }
 
-func flattenJSONValueRec(v interface{}, prefix string, out *[]KeyValue, depth int) {
-	if depth > maxJSONDepth || len(*out) >= maxJSONEntries {
+// line returns the line of the byte just before offset (the last byte of
+// the token the decoder has consumed).
+func (idx lineIndex) line(offset int64) int {
+	pos := int(offset) - 1
+	return sort.SearchInts(idx.newlines, pos) + 1
+}
+
+// jsonFlattener walks a JSON token stream.
+type jsonFlattener struct {
+	dec   *json.Decoder
+	lines lineIndex
+	out   []KeyValue
+}
+
+func (p *jsonFlattener) emit(key, value string, depth int) {
+	if key == "" || depth > maxJSONDepth || len(p.out) >= maxJSONEntries {
 		return
 	}
-	switch val := v.(type) {
-	case map[string]interface{}:
-		for k, child := range val {
-			key := k
-			if prefix != "" {
-				key = prefix + "." + k
-			}
-			flattenJSONValueRec(child, key, out, depth+1)
+	p.out = append(p.out, KeyValue{Key: key, Value: value, Line: p.lines.line(p.dec.InputOffset())})
+}
+
+// maxJSONNesting is the nesting depth at which a document is rejected, as
+// encoding/json's own Unmarshal does: the walk below recurses once per
+// level, and a file of nothing but "[" must not be able to exhaust the
+// stack.
+const maxJSONNesting = 10000
+
+// value consumes one JSON value whose key path is prefix.
+func (p *jsonFlattener) value(prefix string, depth int) error {
+	if depth > maxJSONNesting {
+		return errors.New("exceeded max depth")
+	}
+	tok, err := p.dec.Token()
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return io.ErrUnexpectedEOF
 		}
-	case []interface{}:
-		for i, child := range val {
-			key := fmt.Sprintf("%s[%d]", prefix, i)
-			flattenJSONValueRec(child, key, out, depth+1)
+		return err
+	}
+	switch v := tok.(type) {
+	case json.Delim:
+		switch v {
+		case '{':
+			for p.dec.More() {
+				keyTok, err := p.dec.Token()
+				if err != nil {
+					return err
+				}
+				k, ok := keyTok.(string)
+				if !ok {
+					return fmt.Errorf("unexpected object key %v", keyTok)
+				}
+				key := k
+				if prefix != "" {
+					key = prefix + "." + k
+				}
+				if depth >= maxJSONDepth {
+					key = "" // too deep to record: do not build the path
+				}
+				if err := p.value(key, depth+1); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for i := 0; p.dec.More(); i++ {
+				key := ""
+				if depth < maxJSONDepth {
+					key = prefix + "[" + strconv.Itoa(i) + "]"
+				}
+				if err := p.value(key, depth+1); err != nil {
+					return err
+				}
+			}
+		default:
+			return fmt.Errorf("unexpected delimiter %q", v)
+		}
+		// The closing delimiter.
+		if _, err := p.dec.Token(); err != nil {
+			return err
 		}
 	case string:
-		if prefix != "" {
-			*out = append(*out, KeyValue{Key: prefix, Value: val, Line: 0})
-		}
+		p.emit(prefix, v, depth)
 	case json.Number:
-		if prefix != "" {
-			*out = append(*out, KeyValue{Key: prefix, Value: val.String(), Line: 0})
-		}
+		p.emit(prefix, v.String(), depth)
 	case bool:
-		if prefix != "" {
-			s := "false"
-			if val {
-				s = "true"
-			}
-			*out = append(*out, KeyValue{Key: prefix, Value: s, Line: 0})
-		}
-		// nil / other types: skip
+		p.emit(prefix, strconv.FormatBool(v), depth)
 	}
+	// null: nothing to record.
+	return nil
 }
 
 // parseProperties parses a Java-style .properties file. Supported syntax:

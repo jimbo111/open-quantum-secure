@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,9 +59,14 @@ func configShowCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("load config: %w", err)
 			}
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(cfg)
+			// YAML with the same keys the config files use, so the output
+			// can be pasted back into .oqs-scanner.yaml.
+			data, err := yaml.Marshal(cfg)
+			if err != nil {
+				return err
+			}
+			_, err = cmd.OutOrStdout().Write(data)
+			return err
 		},
 	}
 }
@@ -155,33 +159,7 @@ func configInitCmd() *cobra.Command {
 				return fmt.Errorf("%s already exists", path)
 			}
 
-			defaultConfig := `# OQS Scanner configuration
-# See: https://github.com/jimbo111/open-quantum-secure
-
-scan:
-  timeout: 300          # seconds
-  # engines: []         # empty = all available
-  # exclude:
-  #   - "vendor/**"
-  #   - "node_modules/**"
-
-output:
-  format: table         # json, table, sarif, cbom, html
-
-policy:
-  # failOn: critical    # critical, high, medium, low
-  # blockedAlgorithms:
-  #   - "MD5"
-  #   - "SHA-1"
-  # requirePQC: false
-  # minQRS: 0
-
-upload:
-  # autoUpload: false   # auto-upload CBOM after scan
-  # project: ""         # project name (default: inferred from git remote)
-`
-
-			if err := os.WriteFile(path, []byte(defaultConfig), 0644); err != nil {
+			if err := os.WriteFile(path, []byte(configInitTemplate), 0644); err != nil {
 				return fmt.Errorf("write config: %w", err)
 			}
 
@@ -190,3 +168,50 @@ upload:
 		},
 	}
 }
+
+// configInitTemplate is the file `config init` writes. Every key in it,
+// commented out or not, is one the config loader accepts: lines starting
+// with "# " are examples that become valid YAML when the "# " is removed,
+// and lines starting with "##" are prose.
+const configInitTemplate = `## OQS Scanner configuration (.oqs-scanner.yaml)
+## Command-line flags override these values. Uncomment a line to enable it.
+
+scan:
+  timeout: 300            ## seconds for the whole scan; 0 = no limit (--timeout)
+  # maxFileMB: 50         ## skip files larger than this (--max-file-mb)
+  # engines:              ## default: every available engine (--engine)
+  #   - astgrep
+  #   - config-scanner
+  # exclude:              ## glob patterns left out of the scan (--exclude)
+  #   - "vendor/**"
+  #   - "node_modules/**"
+  #   - "**/testdata/**"
+  #   - "**/*_test.go"
+  # scanType: source      ## source, binary or all (--scan-type)
+
+output:
+  format: table           ## table, json, sarif, cbom, html, csv, ... (--format)
+
+policy:
+  # failOn: high          ## exit 1 on findings at or above: critical, high, medium, low (--fail-on)
+  # minAgility: 50        ## exit 1 when the crypto-agility score is below this; 0 = off (--min-agility)
+  # minQRS: 40            ## exit 1 when the Quantum Readiness Score is below this; 0 = off
+  # maxQuantumVulnerable: 0   ## exit 1 when more quantum-vulnerable findings than this
+  # requirePQC: true      ## exit 1 unless at least one PQC or hybrid algorithm is found
+  # blockedAlgorithms:    ## exit 1 when any of these is found; globs allowed
+  #   - "MD5"
+  #   - "SHA-1"
+  #   - "RSA*"
+  # allowedAlgorithms:    ## exit 1 when anything else is found
+  #   - "ML-KEM-*"
+  #   - "AES-256-GCM"
+
+upload:
+  # autoUpload: true      ## upload the CBOM after each scan
+  # project: my-service   ## default: inferred from the git remote
+
+## Not configurable here, pass as flags:
+##   --compliance cnsa-2.0,bsi-tr-02102   compliance frameworks to enforce
+##   --sector finance                     data shelf-life preset for HNDL risk
+##   --data-lifetime-years 30             explicit data retention period
+`

@@ -54,7 +54,7 @@ func TestEvaluateCompliance_WarnOnlyDoesNotFail(t *testing.T) {
 	t.Setenv(complianceStrictEnv, "")
 	var err error
 	out := captureStderr(t, func() {
-		err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM})
+		err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM}, []findings.UnifiedFinding{pureMLKEM})
 	})
 	if err != nil {
 		t.Errorf("warn-only compliance result must return nil, got %v", err)
@@ -74,7 +74,7 @@ func TestEvaluateCompliance_ErrorFails(t *testing.T) {
 	t.Setenv(complianceStrictEnv, "")
 	var err error
 	out := captureStderr(t, func() {
-		err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM, classicalKEX})
+		err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM, classicalKEX}, []findings.UnifiedFinding{pureMLKEM, classicalKEX})
 	})
 	if !errors.Is(err, errFailOn) {
 		t.Errorf("an error-level violation must return errFailOn, got %v", err)
@@ -92,7 +92,7 @@ func TestEvaluateCompliance_CleanPasses(t *testing.T) {
 	hybrid := evalFinding("X25519MLKEM768", "key-agree", findings.QRSafe, "")
 	var err error
 	out := captureStderr(t, func() {
-		err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{hybrid})
+		err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{hybrid}, []findings.UnifiedFinding{hybrid})
 	})
 	if err != nil {
 		t.Errorf("clean result must return nil, got %v", err)
@@ -111,7 +111,7 @@ func TestEvaluateCompliance_StrictFailsOnWarnings(t *testing.T) {
 		defer func() { complianceStrict = false }()
 		var err error
 		out := captureStderr(t, func() {
-			err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM})
+			err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM}, []findings.UnifiedFinding{pureMLKEM})
 		})
 		if !errors.Is(err, errFailOn) {
 			t.Errorf("strict mode: warnings must return errFailOn, got %v", err)
@@ -124,7 +124,7 @@ func TestEvaluateCompliance_StrictFailsOnWarnings(t *testing.T) {
 		t.Setenv(complianceStrictEnv, "1")
 		var err error
 		captureStderr(t, func() {
-			err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM})
+			err = evaluateCompliance([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM}, []findings.UnifiedFinding{pureMLKEM})
 		})
 		if !errors.Is(err, errFailOn) {
 			t.Errorf("%s=1: warnings must return errFailOn, got %v", complianceStrictEnv, err)
@@ -135,7 +135,7 @@ func TestEvaluateCompliance_StrictFailsOnWarnings(t *testing.T) {
 func TestEvaluateComplianceAdvisory_WarnOnlyPrintsPass(t *testing.T) {
 	t.Setenv(complianceStrictEnv, "")
 	out := captureStderr(t, func() {
-		evaluateComplianceAdvisory([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM})
+		evaluateComplianceAdvisory([]string{"bsi-tr-02102"}, []findings.UnifiedFinding{pureMLKEM}, []findings.UnifiedFinding{pureMLKEM})
 	})
 	if !strings.Contains(out, "[ADVISORY] BSI TR-02102 Compliance: PASS (1 warning)") {
 		t.Errorf("expected advisory PASS with a warnings count, got:\n%s", out)
@@ -180,7 +180,7 @@ func TestEvaluatePolicy_FailOnUppercase(t *testing.T) {
 	if !errors.Is(err, errFailOn) {
 		t.Errorf("failOn=HIGH with a high finding must return errFailOn, got %v", err)
 	}
-	if !strings.Contains(out, `threshold "high"`) {
+	if !strings.Contains(out, "at or above high") {
 		t.Errorf("message should show the normalised threshold, got:\n%s", out)
 	}
 }

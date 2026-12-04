@@ -119,9 +119,42 @@ func (e *Engine) Version() string { return "embedded" }
 func (e *Engine) SupportedLanguages() []string { return []string{"(artifacts)"} }
 
 // Scan walks opts.TargetPath and inventories every key/cert file found.
-// Malformed files never fail the scan — they are skipped silently.
+// Malformed files never fail the scan — they are skipped silently. With
+// opts.ChangedFiles set, only those files are considered; they go through
+// the same checks as files met during the walk.
 func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
 	var result []findings.UnifiedFinding
+	exclude := engines.NewExcludeMatcher(opts.TargetPath, opts.ExcludePatterns)
+
+	// scanOne applies the per-file checks and inventories the file.
+	scanOne := func(path string, info os.FileInfo) {
+		// Size guard — skip oversized files and non-regular files (FIFOs, devices).
+		if !info.Mode().IsRegular() || info.Size() > maxKeyFileSize {
+			return
+		}
+		if !isKeyFile(path) || exclude.Match(path) {
+			return
+		}
+		if embeddedExtensions[strings.ToLower(filepath.Ext(path))] && info.Size() > maxEmbeddedFileSize {
+			return
+		}
+		result = append(result, scanKeyFile(path)...)
+	}
+
+	if files, restricted := engines.ChangedTargets(opts); restricted {
+		for _, path := range files {
+			if err := ctx.Err(); err != nil {
+				return result, err
+			}
+			if engines.UnderNamedDir(opts.TargetPath, path, skipDirs) {
+				continue
+			}
+			if info, err := os.Lstat(path); err == nil {
+				scanOne(path, info)
+			}
+		}
+		return result, nil
+	}
 
 	err := filepath.WalkDir(opts.TargetPath, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -136,26 +169,15 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 
 		if d.IsDir() {
 			// The scan root itself is always entered.
-			if path != opts.TargetPath && skipDirs[filepath.Base(path)] {
+			if path != opts.TargetPath && (skipDirs[filepath.Base(path)] || exclude.MatchDir(path)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 
-		// Size guard — skip oversized files and non-regular files (FIFOs, devices).
-		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > maxKeyFileSize {
-			return nil
+		if info, err := d.Info(); err == nil {
+			scanOne(path, info)
 		}
-
-		if !isKeyFile(path) {
-			return nil
-		}
-		if embeddedExtensions[strings.ToLower(filepath.Ext(path))] && info.Size() > maxEmbeddedFileSize {
-			return nil
-		}
-
-		result = append(result, scanKeyFile(path)...)
 		return nil
 	})
 

@@ -2,9 +2,11 @@ package cryptodeps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 
@@ -12,553 +14,367 @@ import (
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
 
-// boolPtr is a helper to create *bool values in test cases.
-func boolPtr(v bool) *bool { return &v }
-
-func TestNormalize(t *testing.T) {
-	tests := []struct {
-		name          string
-		input         rawOutput
-		wantCount     int
-		wantFile      string
-		wantLine      int
-		wantAlg       string
-		wantDepLib    string
-		wantRawID     string
-		wantReachable findings.Reachability
-		wantEngine    string
-		wantConf      findings.Confidence
-	}{
-		{
-			name: "single dep with one RSA usage reachable",
-			input: rawOutput{
-				Dependencies: []rawDependency{
-					{
-						Name:      "golang.org/x/crypto",
-						Version:   "v0.17.0",
-						Ecosystem: "go",
-						CryptoUsages: []rawCryptoUsage{
-							{
-								Algorithm:   "RSA",
-								QuantumRisk: "VULNERABLE",
-								Reachable:   boolPtr(true),
-								File:        "vendor/golang.org/x/crypto/rsa/rsa.go",
-								Line:        42,
-							},
-						},
-					},
-				},
-			},
-			// 1 dep finding + 1 algorithm finding = 2
-			wantCount:     2,
-			wantFile:      "vendor/golang.org/x/crypto/rsa/rsa.go",
-			wantLine:      42,
-			wantAlg:       "RSA",
-			wantDepLib:    "golang.org/x/crypto",
-			wantRawID:     "golang.org/x/crypto@v0.17.0",
-			wantReachable: findings.ReachableYes,
-			wantEngine:    "cryptodeps",
-			wantConf:      findings.ConfidenceMedium,
-		},
-		{
-			name: "dep without file falls back to targetPath",
-			input: rawOutput{
-				Dependencies: []rawDependency{
-					{
-						Name:      "org.bouncycastle:bcprov-jdk15on",
-						Version:   "1.70",
-						Ecosystem: "java",
-						CryptoUsages: []rawCryptoUsage{
-							{
-								Algorithm:   "ECDH",
-								QuantumRisk: "VULNERABLE",
-								Reachable:   boolPtr(false),
-								File:        "",
-								Line:        0,
-							},
-						},
-					},
-				},
-			},
-			wantCount:     2,
-			wantFile:      "/target", // fallback to targetPath
-			wantLine:      0,
-			wantAlg:       "ECDH",
-			wantDepLib:    "org.bouncycastle:bcprov-jdk15on",
-			wantRawID:     "org.bouncycastle:bcprov-jdk15on@1.70",
-			wantReachable: findings.ReachableNo,
-			wantEngine:    "cryptodeps",
-			wantConf:      findings.ConfidenceMedium,
-		},
+// entry builds one dependency with the given usages.
+func entry(eco, name, version string, line int, usages ...rawCryptoUsage) rawEntry {
+	e := rawEntry{Dependency: rawDependency{Name: name, Version: version, Ecosystem: eco, Line: line}}
+	if usages != nil {
+		e.Analysis = &rawAnalysis{Crypto: usages}
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			result := normalize(tc.input, "/target")
-
-			if len(result) != tc.wantCount {
-				t.Fatalf("finding count: got %d, want %d", len(result), tc.wantCount)
-			}
-
-			// First finding is the dependency finding.
-			depF := result[0]
-			if depF.Dependency == nil {
-				t.Fatal("first finding should be a dependency finding")
-			}
-			if depF.Dependency.Library != tc.wantDepLib {
-				t.Errorf("Dependency.Library: got %q, want %q", depF.Dependency.Library, tc.wantDepLib)
-			}
-			if depF.RawIdentifier != tc.wantRawID {
-				t.Errorf("dep RawIdentifier: got %q, want %q", depF.RawIdentifier, tc.wantRawID)
-			}
-			if depF.SourceEngine != tc.wantEngine {
-				t.Errorf("dep SourceEngine: got %q, want %q", depF.SourceEngine, tc.wantEngine)
-			}
-
-			// Second finding is the algorithm finding.
-			algF := result[1]
-			if algF.Algorithm == nil {
-				t.Fatal("second finding should be an algorithm finding")
-			}
-			if algF.Algorithm.Name != tc.wantAlg {
-				t.Errorf("Algorithm.Name: got %q, want %q", algF.Algorithm.Name, tc.wantAlg)
-			}
-			if algF.Location.File != tc.wantFile {
-				t.Errorf("Location.File: got %q, want %q", algF.Location.File, tc.wantFile)
-			}
-			if algF.Location.Line != tc.wantLine {
-				t.Errorf("Location.Line: got %d, want %d", algF.Location.Line, tc.wantLine)
-			}
-			if algF.Reachable != tc.wantReachable {
-				t.Errorf("Reachable: got %q, want %q", algF.Reachable, tc.wantReachable)
-			}
-			if algF.Confidence != tc.wantConf {
-				t.Errorf("Confidence: got %q, want %q", algF.Confidence, tc.wantConf)
-			}
-			if algF.SourceEngine != tc.wantEngine {
-				t.Errorf("SourceEngine: got %q, want %q", algF.SourceEngine, tc.wantEngine)
-			}
-			if algF.RawIdentifier != tc.wantAlg {
-				t.Errorf("alg RawIdentifier: got %q, want %q (algorithm name)", algF.RawIdentifier, tc.wantAlg)
-			}
-		})
-	}
+	return e
 }
 
-func TestNormalize_Reachability(t *testing.T) {
-	makeDep := func(r *bool) rawOutput {
-		return rawOutput{
-			Dependencies: []rawDependency{
-				{
-					Name:      "lib",
-					Version:   "v1.0.0",
-					Ecosystem: "go",
-					CryptoUsages: []rawCryptoUsage{
-						{Algorithm: "RSA", Reachable: r, File: "lib.go", Line: 1},
-					},
-				},
-			},
-		}
-	}
-
-	tests := []struct {
-		name          string
-		reachable     *bool
-		wantReachable findings.Reachability
-	}{
-		{"reachable true", boolPtr(true), findings.ReachableYes},
-		{"reachable false", boolPtr(false), findings.ReachableNo},
-		{"reachable nil/missing", nil, findings.ReachableUnknown},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			result := normalize(makeDep(tc.reachable), "/target")
-			// result[0] = dep finding, result[1] = algorithm finding
-			if len(result) < 2 {
-				t.Fatalf("expected at least 2 findings, got %d", len(result))
-			}
-			algF := result[1]
-			if algF.Reachable != tc.wantReachable {
-				t.Errorf("Reachable: got %q, want %q", algF.Reachable, tc.wantReachable)
-			}
-		})
-	}
+func project(manifest, eco string, entries ...rawEntry) rawOutput {
+	return rawOutput{Projects: []rawProject{{Manifest: manifest, Ecosystem: eco, Dependencies: entries}}}
 }
 
-func TestNormalize_MultipleCryptoUsages(t *testing.T) {
-	input := rawOutput{
-		Dependencies: []rawDependency{
-			{
-				Name:      "golang.org/x/crypto",
-				Version:   "v0.17.0",
-				Ecosystem: "go",
-				CryptoUsages: []rawCryptoUsage{
-					{Algorithm: "RSA", Reachable: boolPtr(true), File: "rsa.go", Line: 10},
-					{Algorithm: "ECDH", Reachable: boolPtr(false), File: "ecdh.go", Line: 20},
-					{Algorithm: "AES-128-GCM", Reachable: nil, File: "aes.go", Line: 30},
-				},
-			},
-		},
-	}
-
-	result := normalize(input, "/target")
-
-	// 1 dep finding + 3 algorithm findings = 4 total
-	if len(result) != 4 {
-		t.Fatalf("expected 4 findings (1 dep + 3 alg), got %d", len(result))
-	}
-
-	// Verify dep finding is first.
-	if result[0].Dependency == nil {
-		t.Error("result[0] should be a dependency finding")
-	}
-
-	// Verify algorithm findings.
-	type wantAlg struct {
-		name      string
-		file      string
-		line      int
-		reachable findings.Reachability
-	}
-	wantAlgs := []wantAlg{
-		{"RSA", "rsa.go", 10, findings.ReachableYes},
-		{"ECDH", "ecdh.go", 20, findings.ReachableNo},
-		{"AES-128-GCM", "aes.go", 30, findings.ReachableUnknown},
-	}
-
-	for i, want := range wantAlgs {
-		f := result[i+1]
-		if f.Algorithm == nil {
-			t.Fatalf("result[%d] should be an algorithm finding", i+1)
+// find returns the algorithm finding for alg provided by library, or nil.
+func find(fs []findings.UnifiedFinding, library, alg string) *findings.UnifiedFinding {
+	for i := range fs {
+		f := &fs[i]
+		if f.Algorithm != nil && f.Algorithm.Name == alg && f.Dependency != nil && f.Dependency.Library == library {
+			return f
 		}
-		if f.Algorithm.Name != want.name {
-			t.Errorf("result[%d] Algorithm.Name: got %q, want %q", i+1, f.Algorithm.Name, want.name)
+	}
+	return nil
+}
+
+// findDep returns the dependency-only finding for library, or nil.
+func findDep(fs []findings.UnifiedFinding, library string) *findings.UnifiedFinding {
+	for i := range fs {
+		f := &fs[i]
+		if f.Algorithm == nil && f.Dependency != nil && f.Dependency.Library == library {
+			return f
 		}
-		if f.Location.File != want.file {
-			t.Errorf("result[%d] Location.File: got %q, want %q", i+1, f.Location.File, want.file)
+	}
+	return nil
+}
+
+// TestNormalize_RealV131Output parses output recorded from cryptodeps 1.3.1
+// (`analyze --format json --fail-on none --offline` over a go.mod, pom.xml,
+// package.json and requirements.txt; only the scan root was rewritten).
+func TestNormalize_RealV131Output(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "cryptodeps-1.3.1-analyze.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw rawOutput
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := normalize(raw, "/work/fx")
+
+	// 9 dependencies with crypto (left-pad and requests have none) + 47 usages.
+	if len(got) != 9+47 {
+		t.Fatalf("findings = %d, want %d", len(got), 9+47)
+	}
+	for _, lib := range []string{"left-pad", "requests"} {
+		if findDep(got, lib) != nil {
+			t.Errorf("dependency %q has no known crypto and must not be reported", lib)
 		}
-		if f.Location.Line != want.line {
-			t.Errorf("result[%d] Location.Line: got %d, want %d", i+1, f.Location.Line, want.line)
+	}
+
+	type want struct {
+		lib, alg, prim, file string
+		line                 int
+		reach                findings.Reachability
+	}
+	for _, w := range []want{
+		// Go: call-graph analysis ran, so reachability is known.
+		{"golang.org/x/crypto", "Ed25519", "signature", "/work/fx/go/go.mod", 7, findings.ReachableYes},
+		{"golang.org/x/crypto", "X25519", "key-exchange", "/work/fx/go/go.mod", 7, findings.ReachableNo},
+		{"golang.org/x/crypto", "bcrypt", "hash", "/work/fx/go/go.mod", 7, findings.ReachableYes},
+		{"github.com/golang-jwt/jwt/v5", "RS256", "signature", "/work/fx/go/go.mod", 6, findings.ReachableNo},
+		// HS256 is an HMAC: cryptodeps says "signature", we must not.
+		{"github.com/golang-jwt/jwt/v5", "HS256", "mac", "/work/fx/go/go.mod", 6, findings.ReachableYes},
+		// Other ecosystems: no call graph, reachability unknown.
+		{"org.bouncycastle:bcprov-jdk18on", "RSA", "asymmetric", "/work/fx/java/pom.xml", 2, findings.ReachableUnknown},
+		{"org.bouncycastle:bcprov-jdk18on", "AES", "symmetric", "/work/fx/java/pom.xml", 2, findings.ReachableUnknown},
+		{"org.bouncycastle:bcprov-jdk18on", "ML-KEM", "key-exchange", "/work/fx/java/pom.xml", 2, findings.ReachableUnknown},
+		{"node-forge", "3DES", "symmetric", "/work/fx/node/package.json", 1, findings.ReachableUnknown},
+		{"node-forge", "MD5", "hash", "/work/fx/node/package.json", 1, findings.ReachableUnknown},
+		{"jsonwebtoken", "ES256", "signature", "/work/fx/node/package.json", 1, findings.ReachableUnknown},
+		{"cryptography", "ECDSA", "signature", "/work/fx/py/requirements.txt", 1, findings.ReachableUnknown},
+		{"pyjwt", "HS256", "mac", "/work/fx/py/requirements.txt", 2, findings.ReachableUnknown},
+	} {
+		f := find(got, w.lib, w.alg)
+		if f == nil {
+			t.Errorf("%s / %s: finding missing", w.lib, w.alg)
+			continue
 		}
-		if f.Reachable != want.reachable {
-			t.Errorf("result[%d] Reachable: got %q, want %q", i+1, f.Reachable, want.reachable)
+		if f.Algorithm.Primitive != w.prim {
+			t.Errorf("%s / %s: primitive = %q, want %q", w.lib, w.alg, f.Algorithm.Primitive, w.prim)
+		}
+		if f.Location.File != w.file || f.Location.Line != w.line {
+			t.Errorf("%s / %s: location = %s:%d, want %s:%d", w.lib, w.alg, f.Location.File, f.Location.Line, w.file, w.line)
+		}
+		if f.Reachable != w.reach {
+			t.Errorf("%s / %s: reachable = %q, want %q", w.lib, w.alg, f.Reachable, w.reach)
+		}
+		if f.SourceEngine != "cryptodeps" || f.RawIdentifier != w.alg || f.Confidence != findings.ConfidenceMedium {
+			t.Errorf("%s / %s: engine=%q rawID=%q confidence=%q", w.lib, w.alg, f.SourceEngine, f.RawIdentifier, f.Confidence)
+		}
+	}
+
+	for lib, wantID := range map[string]string{
+		"golang.org/x/crypto":             "pkg:golang/golang.org/x/crypto@v0.31.0",
+		"org.bouncycastle:bcprov-jdk18on": "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.78",
+		"node-forge":                      "pkg:npm/node-forge@1.3.1",
+		"cryptography":                    "pkg:pypi/cryptography@42.0.5",
+	} {
+		d := findDep(got, lib)
+		if d == nil {
+			t.Errorf("dependency finding for %q missing", lib)
+			continue
+		}
+		if d.RawIdentifier != wantID {
+			t.Errorf("%s: RawIdentifier = %q, want %q", lib, d.RawIdentifier, wantID)
 		}
 	}
 }
 
-func TestNormalize_EmptyDependencies(t *testing.T) {
-	input := rawOutput{Dependencies: []rawDependency{}}
-	result := normalize(input, "/target")
-	if len(result) != 0 {
-		t.Errorf("empty dependencies: got %d findings, want 0", len(result))
+// The dependency finding must share a DedupeKey with the same package as
+// syft/cdxgen report it (PURL in RawIdentifier, any file).
+func TestNormalize_DependencyDedupesWithSBOMEngines(t *testing.T) {
+	got := normalize(project("/p/package.json", "npm",
+		entry("npm", "@noble/curves", "1.4.0", 3, rawCryptoUsage{Algorithm: "ECDSA", Type: "signature"})), "/p")
+	dep := findDep(got, "@noble/curves")
+	if dep == nil {
+		t.Fatal("dependency finding missing")
+	}
+	syft := findings.UnifiedFinding{
+		Location:      findings.Location{File: "/p"},
+		RawIdentifier: "pkg:npm/%40noble/curves@1.4.0?foo=bar",
+		Dependency:    &findings.Dependency{Library: "@noble/curves", Version: "1.4.0"},
+		SourceEngine:  "syft",
+	}
+	if dep.DedupeKey() != syft.DedupeKey() {
+		t.Errorf("DedupeKey mismatch: cryptodeps %q vs syft %q", dep.DedupeKey(), syft.DedupeKey())
 	}
 }
 
-func TestNormalize_NilDependencies(t *testing.T) {
-	input := rawOutput{}
-	result := normalize(input, "/target")
-	if len(result) != 0 {
-		t.Errorf("nil dependencies: got %d findings, want 0", len(result))
+func TestNormalize_SkipsDependenciesWithoutCrypto(t *testing.T) {
+	got := normalize(project("/p/go.mod", "go",
+		entry("go", "example.com/nocrypto", "v1.0.0", 5),
+		rawEntry{Dependency: rawDependency{Name: "example.com/empty", Version: "v1"}, Analysis: &rawAnalysis{}},
+		entry("go", "", "v1", 6, rawCryptoUsage{Algorithm: "RSA"}),
+	), "/p")
+	if len(got) != 0 {
+		t.Errorf("expected no findings, got %d: %+v", len(got), got)
 	}
 }
 
-func TestNormalize_MissingFields(t *testing.T) {
-	// Dependency with no version and no crypto usages — should still produce a dep finding.
-	input := rawOutput{
-		Dependencies: []rawDependency{
-			{
-				Name:      "some-lib",
-				Version:   "",
-				Ecosystem: "",
-			},
-		},
+func TestNormalize_EmptyAlgorithmSkipped(t *testing.T) {
+	got := normalize(project("/p/go.mod", "go",
+		entry("go", "lib", "v1.0.0", 4, rawCryptoUsage{Algorithm: ""}, rawCryptoUsage{Algorithm: "RSA", Type: "encryption"})), "/p")
+	if len(got) != 2 {
+		t.Fatalf("expected dep + 1 algorithm finding, got %d", len(got))
 	}
-	result := normalize(input, "/target")
-
-	// Only 1 dep finding; no algorithm findings since CryptoUsages is empty.
-	if len(result) != 1 {
-		t.Fatalf("expected 1 finding, got %d", len(result))
-	}
-	if result[0].Dependency == nil {
-		t.Error("expected dependency finding")
-	}
-	if result[0].Dependency.Library != "some-lib" {
-		t.Errorf("Library: got %q, want %q", result[0].Dependency.Library, "some-lib")
-	}
-	if result[0].RawIdentifier != "some-lib" {
-		t.Errorf("RawIdentifier: got %q, want %q", result[0].RawIdentifier, "some-lib")
+	if got[1].Algorithm == nil || got[1].Algorithm.Name != "RSA" {
+		t.Errorf("expected RSA finding, got %+v", got[1].Algorithm)
 	}
 }
 
-func TestNormalize_DepFindingReachability(t *testing.T) {
-	// Dependency findings always have ReachableUnknown regardless of crypto usage reachability.
-	input := rawOutput{
-		Dependencies: []rawDependency{
-			{
-				Name:    "lib",
-				Version: "v1.0.0",
-				CryptoUsages: []rawCryptoUsage{
-					{Algorithm: "RSA", Reachable: boolPtr(true), File: "lib.go", Line: 1},
-				},
-			},
-		},
+func TestNormalize_Empty(t *testing.T) {
+	if got := normalize(rawOutput{}, "/p"); len(got) != 0 {
+		t.Errorf("expected no findings, got %d", len(got))
 	}
-	result := normalize(input, "/target")
-	depF := result[0]
-	if depF.Reachable != findings.ReachableUnknown {
-		t.Errorf("dep finding Reachable: got %q, want %q", depF.Reachable, findings.ReachableUnknown)
+}
+
+func TestNormalize_MissingManifestFallsBackToTarget(t *testing.T) {
+	got := normalize(project("", "go",
+		entry("", "lib", "", 0, rawCryptoUsage{Algorithm: "RSA"})), "/my/project")
+	if len(got) != 2 {
+		t.Fatalf("got %d findings", len(got))
+	}
+	if got[0].Location.File != "/my/project" {
+		t.Errorf("File = %q, want target path", got[0].Location.File)
+	}
+	// Ecosystem falls back to the project's; no version -> no "@".
+	if got[0].RawIdentifier != "pkg:golang/lib" {
+		t.Errorf("RawIdentifier = %q", got[0].RawIdentifier)
+	}
+}
+
+// Same library at two versions must not collapse into one finding.
+func TestNormalize_DifferentVersionsStayDistinct(t *testing.T) {
+	got := normalize(rawOutput{Projects: []rawProject{
+		{Manifest: "/p/a/go.mod", Ecosystem: "go", Dependencies: []rawEntry{entry("go", "lib", "v1.0.0", 3, rawCryptoUsage{Algorithm: "RSA"})}},
+		{Manifest: "/p/b/go.mod", Ecosystem: "go", Dependencies: []rawEntry{entry("go", "lib", "v2.0.0", 3, rawCryptoUsage{Algorithm: "RSA"})}},
+	}}, "/p")
+	if len(got) != 4 {
+		t.Fatalf("got %d findings, want 4", len(got))
+	}
+	keys := map[string]bool{}
+	for _, f := range got {
+		keys[f.DedupeKey()] = true
+	}
+	if len(keys) != 4 {
+		t.Errorf("DedupeKey collision: %d distinct keys for 4 findings", len(keys))
+	}
+}
+
+// The upstream quantumRisk/severity are not forwarded: classification is
+// pkg/quantum's job.
+func TestNormalize_DoesNotPreclassify(t *testing.T) {
+	var raw rawOutput
+	doc := `{"projects":[{"manifest":"/p/go.mod","ecosystem":"go","dependencies":[{"dependency":{"name":"lib","version":"v1","ecosystem":"go","line":2},
+	  "analysis":{"crypto":[{"algorithm":"ML-KEM","type":"key-exchange","quantumRisk":"SAFE","severity":"INFO"}]}}]}]}`
+	if err := json.Unmarshal([]byte(doc), &raw); err != nil {
+		t.Fatal(err)
+	}
+	got := normalize(raw, "/p")
+	if len(got) != 2 {
+		t.Fatalf("got %d findings", len(got))
+	}
+	if got[1].QuantumRisk != "" || got[1].Severity != "" {
+		t.Errorf("risk/severity set by adapter: %q / %q", got[1].QuantumRisk, got[1].Severity)
+	}
+}
+
+func TestPackageID(t *testing.T) {
+	for _, tc := range []struct{ eco, name, version, want string }{
+		{"go", "golang.org/x/crypto", "v0.31.0", "pkg:golang/golang.org/x/crypto@v0.31.0"},
+		{"npm", "jsonwebtoken", "9.0.2", "pkg:npm/jsonwebtoken@9.0.2"},
+		{"npm", "@noble/curves", "1.4.0", "pkg:npm/%40noble/curves@1.4.0"},
+		{"pypi", "cryptography", "42.0.5", "pkg:pypi/cryptography@42.0.5"},
+		{"maven", "org.bouncycastle:bcprov-jdk18on", "1.78", "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.78"},
+		{"maven", "org.bouncycastle:bcprov-jdk18on", "", "pkg:maven/org.bouncycastle/bcprov-jdk18on"},
+		{"cargo", "ring", "0.17", "ring@0.17"},
+		{"", "lib", "", "lib"},
+	} {
+		if got := packageID(tc.eco, tc.name, tc.version); got != tc.want {
+			t.Errorf("packageID(%q,%q,%q) = %q, want %q", tc.eco, tc.name, tc.version, got, tc.want)
+		}
+	}
+}
+
+func TestPrimitiveFrom(t *testing.T) {
+	for _, tc := range []struct{ typ, alg, want string }{
+		{"signature", "RS256", "signature"},
+		{"signature", "Ed25519", "signature"},
+		{"signature", "HS256", "mac"},
+		{"signature", "HS512", "mac"},
+		{"signature", "HMAC-SHA256", "mac"},
+		{"encryption", "RSA", "asymmetric"},
+		{"encryption", "RSA-OAEP", "asymmetric"},
+		{"encryption", "AES", "symmetric"},
+		{"encryption", "ChaCha20-Poly1305", "symmetric"},
+		{"encryption", "3DES", "symmetric"},
+		{"hash", "SHA-256", "hash"},
+		{"key-exchange", "X25519", "key-exchange"},
+		{"KEY-EXCHANGE", "ML-KEM", "key-exchange"},
+		{"", "RSA", ""},
+		{"something-new", "RSA", ""},
+	} {
+		if got := primitiveFrom(tc.typ, tc.alg); got != tc.want {
+			t.Errorf("primitiveFrom(%q,%q) = %q, want %q", tc.typ, tc.alg, got, tc.want)
+		}
 	}
 }
 
 func TestReachabilityFrom(t *testing.T) {
-	tests := []struct {
-		name  string
-		input *bool
-		want  findings.Reachability
-	}{
-		{"nil pointer", nil, findings.ReachableUnknown},
-		{"true pointer", boolPtr(true), findings.ReachableYes},
-		{"false pointer", boolPtr(false), findings.ReachableNo},
+	for in, want := range map[string]findings.Reachability{
+		"CONFIRMED": findings.ReachableYes,
+		"REACHABLE": findings.ReachableYes,
+		"confirmed": findings.ReachableYes,
+		"AVAILABLE": findings.ReachableNo,
+		"UNKNOWN":   findings.ReachableUnknown,
+		"":          findings.ReachableUnknown,
+		"bogus":     findings.ReachableUnknown,
+	} {
+		if got := reachabilityFrom(in); got != want {
+			t.Errorf("reachabilityFrom(%q) = %q, want %q", in, got, want)
+		}
 	}
+}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := reachabilityFrom(tc.input)
-			if got != tc.want {
-				t.Errorf("reachabilityFrom: got %q, want %q", got, tc.want)
-			}
-		})
+func TestConfidenceFrom(t *testing.T) {
+	for _, tc := range []struct {
+		basis, conf string
+		want        findings.Confidence
+	}{
+		{"verified", "verified", findings.ConfidenceMedium},
+		{"source", "high", findings.ConfidenceMedium},
+		{"", "", findings.ConfidenceMedium},
+		{"inferred", "high", findings.ConfidenceLow},
+		{"source", "low", findings.ConfidenceLow},
+	} {
+		if got := confidenceFrom(rawCryptoUsage{Basis: tc.basis, Confidence: tc.conf}); got != tc.want {
+			t.Errorf("confidenceFrom(basis=%q, confidence=%q) = %q, want %q", tc.basis, tc.conf, got, tc.want)
+		}
+	}
+}
+
+// cryptodeps 1.x takes the target as a positional argument; `--path` and
+// `--output` (what this adapter passed before) are unknown flags there.
+func TestScanArgs(t *testing.T) {
+	got := scanArgs("/some/dir")
+	want := []string{"analyze", "--format", "json", "--fail-on", "none", "--offline", "--", "/some/dir"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("scanArgs = %v, want %v", got, want)
 	}
 }
 
 func TestFindBinary_NotFound(t *testing.T) {
 	e := &Engine{}
-	result := e.findBinary([]string{"/nonexistent/path/that/does/not/exist"})
-	// We can only check it does not panic; cryptodeps is unlikely on PATH in CI.
-	_ = result
-}
-
-func TestAvailableFalseWhenNoBinary(t *testing.T) {
-	e := &Engine{binaryPath: ""}
-	if e.Available() {
-		t.Error("Available() should return false when binaryPath is empty")
+	if got := e.findBinary([]string{t.TempDir()}); got != "" && filepath.Base(got) != "cryptodeps" {
+		t.Errorf("findBinary = %q", got)
 	}
 }
 
-func TestAvailableTrueWhenBinarySet(t *testing.T) {
-	e := &Engine{binaryPath: "/usr/bin/cryptodeps"}
-	if !e.Available() {
-		t.Error("Available() should return true when binaryPath is set")
+func TestAvailable(t *testing.T) {
+	if (&Engine{}).Available() {
+		t.Error("Available() = true with no binary")
+	}
+	if !(&Engine{binaryPath: "/usr/local/bin/cryptodeps"}).Available() {
+		t.Error("Available() = false with a binary path")
 	}
 }
 
 func TestEngineMetadata(t *testing.T) {
 	e := &Engine{}
-
 	if e.Name() != "cryptodeps" {
-		t.Errorf("Name(): got %q, want %q", e.Name(), "cryptodeps")
+		t.Errorf("Name() = %q", e.Name())
 	}
 	if e.Tier() != engines.Tier3SCA {
-		t.Errorf("Tier(): got %d, want %d (Tier3SCA)", e.Tier(), engines.Tier3SCA)
+		t.Errorf("Tier() = %v", e.Tier())
 	}
-
-	langs := e.SupportedLanguages()
-	if len(langs) == 0 {
-		t.Error("SupportedLanguages() returned empty slice")
+	langs := map[string]bool{}
+	for _, l := range e.SupportedLanguages() {
+		langs[l] = true
 	}
-
-	langSet := make(map[string]bool, len(langs))
-	for _, l := range langs {
-		langSet[l] = true
-	}
-
-	for _, expected := range []string{"go", "java", "python", "javascript", "rust", "ruby", "dotnet", "php"} {
-		if !langSet[expected] {
-			t.Errorf("SupportedLanguages() missing %q", expected)
+	for _, l := range []string{"go", "java", "python", "javascript"} {
+		if !langs[l] {
+			t.Errorf("SupportedLanguages() missing %q", l)
 		}
 	}
-}
-
-func TestNormalize_MultipleDepsSameEngine(t *testing.T) {
-	input := rawOutput{
-		Dependencies: []rawDependency{
-			{
-				Name:    "lib-a",
-				Version: "v1.0.0",
-				CryptoUsages: []rawCryptoUsage{
-					{Algorithm: "RSA", Reachable: boolPtr(true), File: "a.go", Line: 5},
-				},
-			},
-			{
-				Name:    "lib-b",
-				Version: "v2.3.1",
-				CryptoUsages: []rawCryptoUsage{
-					{Algorithm: "ECDSA", Reachable: boolPtr(false), File: "b.go", Line: 12},
-					{Algorithm: "SHA-256", Reachable: nil, File: "b.go", Line: 20},
-				},
-			},
-		},
-	}
-
-	result := normalize(input, "/target")
-
-	// lib-a: 1 dep + 1 alg = 2
-	// lib-b: 1 dep + 2 alg = 3
-	// total = 5
-	if len(result) != 5 {
-		t.Fatalf("expected 5 findings, got %d", len(result))
-	}
-
-	// Verify engine and raw IDs.
-	for i, f := range result {
-		if f.SourceEngine != "cryptodeps" {
-			t.Errorf("result[%d] SourceEngine: got %q, want %q", i, f.SourceEngine, "cryptodeps")
+	// cryptodeps 1.x has no parser for these manifests.
+	for _, l := range []string{"rust", "ruby", "dotnet", "php"} {
+		if langs[l] {
+			t.Errorf("SupportedLanguages() lists %q, which cryptodeps 1.x cannot read", l)
 		}
-	}
-
-	// result[0] = lib-a dep
-	if result[0].Dependency == nil || result[0].Dependency.Library != "lib-a" {
-		t.Error("result[0] should be lib-a dependency finding")
-	}
-	// result[1] = lib-a RSA
-	if result[1].Algorithm == nil || result[1].Algorithm.Name != "RSA" {
-		t.Error("result[1] should be RSA algorithm finding")
-	}
-	// result[2] = lib-b dep
-	if result[2].Dependency == nil || result[2].Dependency.Library != "lib-b" {
-		t.Error("result[2] should be lib-b dependency finding")
-	}
-	// result[3] = lib-b ECDSA
-	if result[3].Algorithm == nil || result[3].Algorithm.Name != "ECDSA" {
-		t.Error("result[3] should be ECDSA algorithm finding")
-	}
-	// result[4] = lib-b SHA-256
-	if result[4].Algorithm == nil || result[4].Algorithm.Name != "SHA-256" {
-		t.Error("result[4] should be SHA-256 algorithm finding")
-	}
-}
-
-// --- edge case tests added by deep review ---
-
-func TestNormalize_EmptyAlgorithmSkipped(t *testing.T) {
-	input := rawOutput{
-		Dependencies: []rawDependency{
-			{
-				Name:    "lib",
-				Version: "v1.0.0",
-				CryptoUsages: []rawCryptoUsage{
-					{Algorithm: "", Reachable: boolPtr(true), File: "lib.go", Line: 1},
-					{Algorithm: "RSA", Reachable: boolPtr(true), File: "rsa.go", Line: 10},
-				},
-			},
-		},
-	}
-	result := normalize(input, "/target")
-	// Should produce: 1 dep finding + 1 algorithm finding (empty skipped)
-	if len(result) != 2 {
-		t.Fatalf("expected 2 findings (empty alg skipped), got %d", len(result))
-	}
-	if result[1].Algorithm == nil || result[1].Algorithm.Name != "RSA" {
-		t.Error("expected RSA algorithm finding after empty was skipped")
-	}
-}
-
-func TestNormalize_DepLocationIsTargetPath(t *testing.T) {
-	input := rawOutput{
-		Dependencies: []rawDependency{
-			{
-				Name:    "golang.org/x/crypto",
-				Version: "v0.17.0",
-			},
-		},
-	}
-	result := normalize(input, "/my/project")
-	if result[0].Location.File != "/my/project" {
-		t.Errorf("dep Location.File: got %q, want %q", result[0].Location.File, "/my/project")
-	}
-}
-
-func TestNormalize_AlgRawIdentifierIsAlgorithmName(t *testing.T) {
-	input := rawOutput{
-		Dependencies: []rawDependency{
-			{
-				Name:    "lib",
-				Version: "v1.0.0",
-				CryptoUsages: []rawCryptoUsage{
-					{Algorithm: "AES-256", File: "aes.go", Line: 5},
-				},
-			},
-		},
-	}
-	result := normalize(input, "/target")
-	algF := result[1]
-	if algF.RawIdentifier != "AES-256" {
-		t.Errorf("alg RawIdentifier should be algorithm name, got %q", algF.RawIdentifier)
 	}
 }
 
 func TestScan_NotAvailable(t *testing.T) {
 	e := &Engine{binaryPath: ""}
-	_, err := e.Scan(nil, engines.ScanOptions{TargetPath: "/tmp"})
-	if err == nil {
+	if _, err := e.Scan(context.Background(), engines.ScanOptions{TargetPath: "/tmp"}); err == nil {
 		t.Fatal("expected error when engine is not available")
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Context cancellation propagation test
-// ---------------------------------------------------------------------------
-
-// makeSleepBinary writes a tiny shell script (or .bat on Windows) that sleeps
-// for 10 seconds, giving the test enough time to cancel the context before the
-// process produces any output. The binary path is returned.
-func makeSleepBinary(t *testing.T) string {
-	t.Helper()
-
-	dir := t.TempDir()
-
-	if runtime.GOOS == "windows" {
-		bat := filepath.Join(dir, "cryptodeps.bat")
-		if err := os.WriteFile(bat, []byte("@echo off\r\nping -n 11 127.0.0.1 >nul\r\n"), 0o755); err != nil {
-			t.Fatalf("write sleep bat: %v", err)
-		}
-		return bat
-	}
-
-	sh := filepath.Join(dir, "cryptodeps")
-	if err := os.WriteFile(sh, []byte("#!/bin/sh\nsleep 10\n"), 0o755); err != nil {
-		t.Fatalf("write sleep script: %v", err)
-	}
-	return sh
-}
-
-// TestScan_ContextCancelledPropagates verifies that Scan returns context.Canceled
-// (not a JSON parse error or nil) when the context is cancelled while the
-// subprocess is running.
+// TestScan_ContextCancelledPropagates verifies that Scan returns the context
+// error (not a JSON parse error or nil) when the context is cancelled.
 func TestScan_ContextCancelledPropagates(t *testing.T) {
-	binary := makeSleepBinary(t)
-
-	e := &Engine{binaryPath: binary}
-
+	if runtime.GOOS == "windows" {
+		t.Skip("skipping on windows")
+	}
+	e := &Engine{binaryPath: writeFakeBin(t, "cryptodeps", "sleep 10")}
 	ctx, cancel := context.WithCancel(context.Background())
-	// Cancel immediately so the subprocess is killed before it produces output.
 	cancel()
 
 	_, err := e.Scan(ctx, engines.ScanOptions{TargetPath: t.TempDir()})
-	if err == nil {
-		t.Fatal("expected error for cancelled context, got nil")
-	}
-	if !isContextError(err) {
+	if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("expected context cancellation error, got: %v", err)
 	}
-}
-
-// isContextError returns true when err (or any wrapped cause) is context.Canceled
-// or context.DeadlineExceeded.
-func isContextError(err error) bool {
-	if err == nil {
-		return false
-	}
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }

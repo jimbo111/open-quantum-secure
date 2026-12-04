@@ -43,12 +43,56 @@ esac
 # pre-seed it). Overridable for local runs and tests.
 CACHE_PATH="${OQS_CI_CACHE_PATH:-/tmp/oqs-ci-cache.json}"
 
+# New inputs arrive as environment variables (action.yml runs.env) so the
+# positional interface above stays as it was.
+BASE_INPUT="${OQS_BASE:-${DIFF_BASE:-}}"
+EXCLUDE="${OQS_EXCLUDE:-}"
+EXTRA_ARGS="${OQS_EXTRA_ARGS:-}"
+BASELINE="${OQS_BASELINE:-}"
+
+# The checkout belongs to the runner user while the container runs as root;
+# without this git refuses to operate on it ("dubious ownership").
+if command -v git >/dev/null 2>&1; then
+  git config --global --add safe.directory "${GITHUB_WORKSPACE:-$(pwd)}" 2>/dev/null || true
+  git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
+fi
+
 # Select command based on mode
 SCAN_CMD="scan"
 DIFF_BASE_VAL=""
 if [ "$MODE" = "diff" ]; then
   SCAN_CMD="diff"
-  DIFF_BASE_VAL="${DIFF_BASE:-origin/main}"
+  if [ -n "$BASE_INPUT" ]; then
+    DIFF_BASE_VAL="$BASE_INPUT"
+  elif [ -n "${GITHUB_BASE_REF:-}" ]; then
+    # pull_request / pull_request_target: compare against the PR's base branch.
+    DIFF_BASE_VAL="origin/${GITHUB_BASE_REF}"
+  else
+    DIFF_BASE_VAL="origin/main"
+  fi
+
+  if ! command -v git >/dev/null 2>&1; then
+    echo "::error title=OQS Scanner::mode=diff needs git, which is not available in this image"
+    exit 2
+  fi
+  # actions/checkout makes a depth-1 clone by default, which has neither the
+  # base branch nor a merge base. Fetch the tip of the base branch: on a
+  # pull_request checkout HEAD is the merge commit, whose first parent is
+  # that tip, so the comparison is exactly the PR's changes.
+  if ! git -C "$PATH_ARG" rev-parse --verify --quiet "${DIFF_BASE_VAL}^{commit}" >/dev/null 2>&1; then
+    case "$DIFF_BASE_VAL" in
+      origin/*)
+        BASE_BRANCH="${DIFF_BASE_VAL#origin/}"
+        echo "Base ref ${DIFF_BASE_VAL} is not in this checkout — fetching it"
+        git -C "$PATH_ARG" fetch --no-tags --depth=1 origin \
+          "+refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}" >/dev/null 2>&1 || true
+        ;;
+    esac
+    if ! git -C "$PATH_ARG" rev-parse --verify --quiet "${DIFF_BASE_VAL}^{commit}" >/dev/null 2>&1; then
+      echo "::error title=OQS Scanner::Base ref '${DIFF_BASE_VAL}' is not available in this checkout, so mode=diff cannot tell which files changed. Set 'fetch-depth: 0' on actions/checkout (or fetch the base branch before this step), or set the 'base' input to a ref that exists."
+      exit 2
+    fi
+  fi
 fi
 
 # Build --no-config flag if enabled (default: true for CI security)
@@ -67,22 +111,74 @@ if [ "$TLS_STRICT" = "true" ]; then
   TLS_STRICT_FLAG="--tls-strict"
 fi
 
-# Run the scanner with JSON output for metric extraction.
-# All flag values are properly quoted to prevent word-splitting/glob injection.
+# A baseline that is not there yet (first run, expired artifact) must not
+# break the build: scan without it and say so.
+if [ -n "$BASELINE" ] && [ ! -f "$BASELINE" ]; then
+  echo "::warning title=OQS Scanner::baseline '${BASELINE}' not found — all findings are treated as new"
+  BASELINE=""
+fi
+
+# Reports are written to a scratch directory outside the workspace while the
+# scan runs and copied into the workspace afterwards, so the scan never sees
+# a half-written or earlier report of its own. ($RUNNER_TEMP is a host path
+# that does not exist inside a container action, hence the fallbacks.)
+WORK_DIR=""
+for TMP_BASE in "${RUNNER_TEMP:-}" "${TMPDIR:-}" /tmp; do
+  if [ -n "$TMP_BASE" ] && [ -d "$TMP_BASE" ] && [ -w "$TMP_BASE" ]; then
+    WORK_DIR=$(mktemp -d "${TMP_BASE%/}/oqs-scan.XXXXXX" 2>/dev/null) && break
+    WORK_DIR=""
+  fi
+done
+if [ -z "$WORK_DIR" ]; then
+  echo "::error title=OQS Scanner::cannot create a temporary directory for scan reports"
+  exit 2
+fi
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+JSON_TMP="${WORK_DIR}/results.json"
+SARIF_TMP="${WORK_DIR}/results.sarif"
+PRIMARY_TMP="${WORK_DIR}/results.primary"
+SARIF_PATH="${OUTPUT_DIR}.sarif"
+
+WANT_SARIF="false"
+if [ "$UPLOAD_SARIF" = "true" ] || [ "$FORMAT" = "sarif" ]; then
+  WANT_SARIF="true"
+fi
+
+# One scan writes every report: the requested format, the JSON used for the
+# metrics below, and SARIF for code scanning.
+set -- "$SCAN_CMD" --path "$PATH_ARG" --incremental --cache-path "$CACHE_PATH"
+case "$FORMAT" in
+  json)  set -- "$@" --format json --output "$JSON_TMP" ;;
+  sarif) set -- "$@" --format sarif --output "$SARIF_TMP" --output-format "json=${JSON_TMP}" ;;
+  *)     set -- "$@" --format "$FORMAT" --output "$PRIMARY_TMP" --output-format "json=${JSON_TMP}" ;;
+esac
+if [ "$WANT_SARIF" = "true" ] && [ "$FORMAT" != "sarif" ]; then
+  set -- "$@" --output-format "sarif=${SARIF_TMP}"
+fi
+[ -n "$NO_CONFIG_FLAG" ] && set -- "$@" "$NO_CONFIG_FLAG"
+[ -n "$FAIL_ON" ] && set -- "$@" --fail-on "$FAIL_ON"
+[ -n "$DIFF_BASE_VAL" ] && set -- "$@" --base "$DIFF_BASE_VAL"
+[ -n "$COMPLIANCE" ] && set -- "$@" --compliance "$COMPLIANCE"
+[ -n "$CI_MODE" ] && set -- "$@" --ci-mode "$CI_MODE"
+[ -n "$DATA_LIFETIME" ] && set -- "$@" --data-lifetime-years "$DATA_LIFETIME"
+[ -n "$WEBHOOK_URL" ] && set -- "$@" --webhook-url "$WEBHOOK_URL"
+[ -n "$TLS_TARGETS" ] && set -- "$@" --tls-targets "$TLS_TARGETS"
+[ -n "$TLS_INSECURE_FLAG" ] && set -- "$@" "$TLS_INSECURE_FLAG"
+[ -n "$TLS_STRICT_FLAG" ] && set -- "$@" "$TLS_STRICT_FLAG"
+[ -n "$EXCLUDE" ] && set -- "$@" --exclude "$EXCLUDE"
+[ -n "$BASELINE" ] && set -- "$@" --baseline "$BASELINE"
+if [ -n "$EXTRA_ARGS" ]; then
+  # extra-args is split on whitespace; globbing is off so a pattern such as
+  # --exclude=*.min.js reaches the scanner as written.
+  set -f
+  # shellcheck disable=SC2086
+  set -- "$@" $EXTRA_ARGS
+  set +f
+fi
+
 SCAN_EXIT=0
-oqs-scanner "$SCAN_CMD" --path "$PATH_ARG" --format json --output "${OUTPUT_DIR}.json" \
-  --incremental --cache-path "$CACHE_PATH" \
-  ${NO_CONFIG_FLAG:+"$NO_CONFIG_FLAG"} \
-  ${FAIL_ON:+--fail-on "$FAIL_ON"} \
-  ${DIFF_BASE_VAL:+--base "$DIFF_BASE_VAL"} \
-  ${COMPLIANCE:+--compliance "$COMPLIANCE"} \
-  ${CI_MODE:+--ci-mode "$CI_MODE"} \
-  ${DATA_LIFETIME:+--data-lifetime-years "$DATA_LIFETIME"} \
-  ${WEBHOOK_URL:+--webhook-url "$WEBHOOK_URL"} \
-  ${TLS_TARGETS:+--tls-targets "$TLS_TARGETS"} \
-  ${TLS_INSECURE_FLAG:+"$TLS_INSECURE_FLAG"} \
-  ${TLS_STRICT_FLAG:+"$TLS_STRICT_FLAG"} \
-  || SCAN_EXIT=$?
+oqs-scanner "$@" || SCAN_EXIT=$?
 
 # Exit-code contract: 0 = clean, 1 = policy violation (findings at/above
 # --fail-on, or compliance errors in blocking mode), 2+ = scan itself failed.
@@ -95,69 +191,72 @@ elif [ "$SCAN_EXIT" -ge 2 ]; then
   exit "$SCAN_EXIT"
 fi
 
-# Initialize metric variables with sane defaults (used by PR comment even if JSON fails)
-QRS="0"; QRS_GRADE="N/A"; FINDINGS="0"; CRITICAL="0"; DEPRECATED="0"; QUANTUM_SAFE="0"
+# Publish the reports into the workspace: the only directory of a container
+# action that later steps (upload-sarif, upload-artifact) can read.
+publish() {
+  if [ -f "$1" ]; then
+    case "$2" in */*) mkdir -p "$(dirname "$2")" ;; esac
+    cp "$1" "$2"
+  fi
+}
+publish "$JSON_TMP" "${OUTPUT_DIR}.json"
+publish "$SARIF_TMP" "$SARIF_PATH"
+if [ "$FORMAT" = "sarif" ]; then
+  publish "$SARIF_TMP" "$OUTPUT_DIR"
+elif [ "$FORMAT" != "json" ]; then
+  publish "$PRIMARY_TMP" "$OUTPUT_DIR"
+fi
+if [ "$WANT_SARIF" = "true" ] && [ ! -f "$SARIF_PATH" ]; then
+  echo "::warning::SARIF generation failed — Code Scanning upload will be skipped"
+fi
 
-# Parse outputs from JSON result using correct field names
-if [ -f "${OUTPUT_DIR}.json" ]; then
-  QRS=$(python3 -c "import sys,json; d=json.load(sys.stdin); q=d.get('quantumReadinessScore'); print(q.get('score',0) if q else 0)" < "${OUTPUT_DIR}.json" 2>/dev/null || echo "0")
-  QRS_GRADE=$(python3 -c "import sys,json; d=json.load(sys.stdin); q=d.get('quantumReadinessScore'); print(str(q.get('grade','N/A'))[:3] if q else 'N/A')" < "${OUTPUT_DIR}.json" 2>/dev/null || echo "N/A")
-  FINDINGS=$(python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',{}).get('totalFindings',0))" < "${OUTPUT_DIR}.json" 2>/dev/null || echo "0")
-  CRITICAL=$(python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',{}).get('quantumVulnerable',0))" < "${OUTPUT_DIR}.json" 2>/dev/null || echo "0")
-  DEPRECATED=$(python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',{}).get('deprecated',0))" < "${OUTPUT_DIR}.json" 2>/dev/null || echo "0")
-  QUANTUM_SAFE=$(python3 -c "import sys,json; d=json.load(sys.stdin); s=d.get('summary',{}); print(int(s.get('quantumSafe',0))+int(s.get('quantumResistant',0)))" < "${OUTPUT_DIR}.json" 2>/dev/null || echo "0")
+# Initialize metric variables with sane defaults (used by PR comment even if JSON fails)
+QRS="0"; QRS_GRADE="N/A"; FINDINGS="0"; CRITICAL="0"; QVULN="0"; DEPRECATED="0"; QUANTUM_SAFE="0"; NEW_FINDINGS="0"
+
+# Parse the metrics out of the JSON report: one value per line, in a fixed
+# order, restricted to a safe character set.
+if [ -f "$JSON_TMP" ]; then
+  METRICS=$(python3 -c "
+import sys, json, re
+d = json.load(sys.stdin)
+q = d.get('quantumReadinessScore') or {}
+s = d.get('summary') or {}
+ff = d.get('findings') or []
+b = d.get('baseline')
+vals = [
+    q.get('score', 0),
+    str(q.get('grade', 'N/A'))[:3] or 'N/A',
+    s.get('totalFindings', 0),
+    sum(1 for f in ff if f.get('severity') == 'critical'),
+    s.get('quantumVulnerable', 0),
+    s.get('deprecated', 0),
+    int(s.get('quantumSafe', 0)) + int(s.get('quantumResistant', 0)),
+    b.get('new', 0) if b else s.get('totalFindings', 0),
+]
+for v in vals:
+    print(re.sub(r'[^A-Za-z0-9.+/-]', '', str(v)) or '0')
+" < "$JSON_TMP" 2>/dev/null || true)
+  if [ -n "$METRICS" ]; then
+    QRS=$(printf '%s\n' "$METRICS" | sed -n 1p)
+    QRS_GRADE=$(printf '%s\n' "$METRICS" | sed -n 2p)
+    FINDINGS=$(printf '%s\n' "$METRICS" | sed -n 3p)
+    CRITICAL=$(printf '%s\n' "$METRICS" | sed -n 4p)
+    QVULN=$(printf '%s\n' "$METRICS" | sed -n 5p)
+    DEPRECATED=$(printf '%s\n' "$METRICS" | sed -n 6p)
+    QUANTUM_SAFE=$(printf '%s\n' "$METRICS" | sed -n 7p)
+    NEW_FINDINGS=$(printf '%s\n' "$METRICS" | sed -n 8p)
+  fi
 
   # Write outputs for GitHub Actions
   if [ -n "$GITHUB_OUTPUT" ]; then
-    echo "quantum-readiness-score=${QRS}" >> "$GITHUB_OUTPUT"
-    echo "finding-count=${FINDINGS}" >> "$GITHUB_OUTPUT"
-    echo "critical-count=${CRITICAL}" >> "$GITHUB_OUTPUT"
-  fi
-fi
-
-# Generate requested format output if not JSON (reuse scan results, don't rescan).
-# --ci-mode silent: this pass exists only to produce the output file — the primary
-# scan already enforced policy. Without it, a --fail-on violation exits 1 here and
-# is misread as a generation failure. TLS flags are repeated so TLS probe findings
-# appear in the secondary format too.
-if [ "$FORMAT" != "json" ]; then
-  if ! oqs-scanner "$SCAN_CMD" --path "$PATH_ARG" --format "$FORMAT" --output "$OUTPUT_DIR" \
-    --incremental --cache-path "$CACHE_PATH" \
-    ${NO_CONFIG_FLAG:+"$NO_CONFIG_FLAG"} \
-    ${DIFF_BASE_VAL:+--base "$DIFF_BASE_VAL"} \
-    ${COMPLIANCE:+--compliance "$COMPLIANCE"} \
-    --ci-mode silent \
-    ${DATA_LIFETIME:+--data-lifetime-years "$DATA_LIFETIME"} \
-    ${TLS_TARGETS:+--tls-targets "$TLS_TARGETS"} \
-    ${TLS_INSECURE_FLAG:+"$TLS_INSECURE_FLAG"} \
-    ${TLS_STRICT_FLAG:+"$TLS_STRICT_FLAG"} 2>&1; then
-    echo "::warning::Secondary format ($FORMAT) generation failed"
-  fi
-fi
-
-# Always generate SARIF for GitHub Code Scanning upload when upload-sarif=true
-SARIF_PATH="${OUTPUT_DIR}.sarif"
-if [ "$UPLOAD_SARIF" = "true" ] && [ "$FORMAT" != "sarif" ]; then
-  # Generate SARIF for Code Scanning. Use incremental mode to avoid re-scanning.
-  # Errors are logged but don't fail the overall action (SARIF upload is best-effort).
-  # --ci-mode silent keeps a policy-violation exit (1) from masquerading as a
-  # generation failure; TLS flags are repeated so TLS probe findings reach
-  # Code Scanning.
-  if ! oqs-scanner "$SCAN_CMD" --path "$PATH_ARG" --format sarif --output "$SARIF_PATH" \
-    --incremental --cache-path "$CACHE_PATH" \
-    ${NO_CONFIG_FLAG:+"$NO_CONFIG_FLAG"} \
-    ${DIFF_BASE_VAL:+--base "$DIFF_BASE_VAL"} \
-    ${COMPLIANCE:+--compliance "$COMPLIANCE"} \
-    --ci-mode silent \
-    ${TLS_TARGETS:+--tls-targets "$TLS_TARGETS"} \
-    ${TLS_INSECURE_FLAG:+"$TLS_INSECURE_FLAG"} \
-    ${TLS_STRICT_FLAG:+"$TLS_STRICT_FLAG"} 2>&1; then
-    echo "::warning::SARIF generation failed — Code Scanning upload will be skipped"
-  fi
-elif [ "$FORMAT" = "sarif" ]; then
-  # SARIF was already generated as the primary format — copy/rename to .sarif extension
-  if [ -f "$OUTPUT_DIR" ]; then
-    cp "$OUTPUT_DIR" "$SARIF_PATH"
+    {
+      echo "quantum-readiness-score=${QRS}"
+      echo "finding-count=${FINDINGS}"
+      echo "critical-count=${CRITICAL}"
+      echo "quantum-vulnerable-count=${QVULN}"
+      echo "new-finding-count=${NEW_FINDINGS}"
+      echo "json-path=${OUTPUT_DIR}.json"
+    } >> "$GITHUB_OUTPUT"
   fi
 fi
 
@@ -171,26 +270,69 @@ if [ -n "$GITHUB_OUTPUT" ] && [ -f "$SARIF_PATH" ]; then
   echo "sarif-path=${SARIF_PATH}" >> "$GITHUB_OUTPUT"
 fi
 
-# Write step summary if available
-if [ -n "$GITHUB_STEP_SUMMARY" ] && [ -f "${OUTPUT_DIR}.json" ]; then
+# Write step summary if available: the headline numbers and the findings
+# most worth acting on (new ones first when a baseline was given).
+if [ -n "$GITHUB_STEP_SUMMARY" ] && [ -f "$JSON_TMP" ]; then
   python3 -c "
 import sys, json
 d = json.load(sys.stdin)
 q = d.get('quantumReadinessScore')
 s = d.get('summary', {})
+b = d.get('baseline')
+ff = d.get('findings') or []
 score = int(q.get('score', 0)) if q else 'N/A'
 grade = str(q.get('grade', 'N/A'))[:3] if q else 'N/A'
 total = int(s.get('totalFindings', 0))
 vuln = int(s.get('quantumVulnerable', 0))
 safe = int(s.get('quantumSafe', 0)) + int(s.get('quantumResistant', 0))
-print(f'## OQS Scanner Results')
-print(f'| Metric | Value |')
-print(f'|--------|-------|')
+crit = sum(1 for f in ff if f.get('severity') == 'critical')
+
+def cell(v):
+    v = str(v).replace('|', chr(92) + '|').replace(chr(10), ' ').replace(chr(13), ' ')
+    v = v.replace('<', '&lt;').replace('>', '&gt;').replace(chr(96), chr(39))
+    return v[:120]
+
+print('## OQS Scanner Results')
+print('| Metric | Value |')
+print('|--------|-------|')
 print(f'| Quantum Readiness Score | **{score}** ({grade}) |')
 print(f'| Total Findings | {total} |')
+print(f'| Critical Severity | {crit} |')
 print(f'| Quantum Vulnerable | {vuln} |')
 print(f'| Quantum Safe/Resistant | {safe} |')
-" < "${OUTPUT_DIR}.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+if b:
+    print(f'| New (not in baseline) | {int(b.get(\"new\", 0))} |')
+    print(f'| Existing (in baseline) | {int(b.get(\"unchanged\", 0))} |')
+
+rank = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
+top = [f for f in ff if f.get('severity') in rank and f.get('quantumRisk') not in ('quantum-safe', 'quantum-resistant')]
+# Test, fixture, example and generated files are neither scored nor gated
+# unless the scan ran with --include-tests; keep them out of the list too.
+if not d.get('includeTests'):
+    top = [f for f in top if not (f.get('testFile') or f.get('generatedFile'))]
+if b:
+    top = [f for f in top if f.get('baselineState') != 'unchanged']
+top.sort(key=lambda f: rank[f.get('severity')])
+limit = 10
+if top:
+    print()
+    print('### Top new findings' if b else '### Top findings')
+    print('| Severity | Algorithm | Location | Recommended target |')
+    print('|----------|-----------|----------|--------------------|')
+    for f in top[:limit]:
+        loc = f.get('location') or {}
+        where = loc.get('file', '')
+        if loc.get('line'):
+            where += ':' + str(loc.get('line'))
+        what = (f.get('algorithm') or {}).get('name') or (f.get('dependency') or {}).get('library') or f.get('rawIdentifier') or f.get('ruleId', '')
+        target = f.get('targetAlgorithm', '')
+        if target and f.get('targetStandard'):
+            target += ' (' + f.get('targetStandard') + ')'
+        print(f'| {cell(f.get(\"severity\"))} | {cell(what)} | {cell(where)} | {cell(target or \"-\")} |')
+    if len(top) > limit:
+        print()
+        print(f'+{len(top) - limit} more — see the SARIF or JSON report.')
+" < "$JSON_TMP" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 fi
 
 # Post PR comment if requested and running on a pull_request event
@@ -220,7 +362,8 @@ if [ "$PR_COMMENT" = "true" ] && [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
 | Metric | Count |
 |--------|-------|
 | Total Findings | ${FINDINGS} |
-| Quantum Vulnerable | ${CRITICAL} |
+| Critical Severity | ${CRITICAL} |
+| Quantum Vulnerable | ${QVULN} |
 | Deprecated | ${DEPRECATED} |
 | Quantum Safe/Resistant | ${QUANTUM_SAFE} |
 

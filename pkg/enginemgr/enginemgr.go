@@ -75,10 +75,10 @@ var registry = []EngineInfo{
 		Name:        "cryptodeps",
 		Description: "Dependency-level cryptographic library detection",
 		Tier:        3,
-		Languages:   []string{"go", "java", "python", "javascript", "rust", "ruby", "dotnet", "php"},
+		Languages:   []string{"go", "java", "python", "javascript", "typescript"},
 		BinaryName:  "cryptodeps",
 		BuildTool:   "go",
-		InstallHint: "go install github.com/csnp/qramm-cryptodeps/cmd/cryptodeps@v1.3.1\n  # or: download a release from https://github.com/csnp/cryptodeps/releases/tag/v1.3.1 (checksums.txt)",
+		InstallHint: "go install github.com/csnp/qramm-cryptodeps/cmd/cryptodeps@v1.3.1\n  # or: download a release from https://github.com/csnp/qramm-cryptodeps/releases/tag/v1.3.1 (checksums.txt)\n  # scans use cryptodeps' built-in package database; run `cryptodeps update` to download the full one",
 	},
 	{
 		Name:        "cdxgen",
@@ -105,7 +105,7 @@ var registry = []EngineInfo{
 		Languages:   []string{"(artifacts)"},
 		BinaryName:  "cbomkit-theia",
 		BuildTool:   "go",
-		InstallHint: "go install github.com/cbomkit/cbomkit-theia@v1.1.2\n  # or: docker build -t cbomkit-theia https://github.com/IBM/cbomkit-theia.git#v1.1.2",
+		InstallHint: "go install github.com/cbomkit/cbomkit-theia@v1.1.2   # needs Go 1.26.1 or newer",
 	},
 	{
 		Name:        "binary-scanner",

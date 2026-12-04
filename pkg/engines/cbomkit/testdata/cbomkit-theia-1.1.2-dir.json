@@ -1,0 +1,174 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "components": [
+    {
+      "bom-ref": "sig-1",
+      "type": "cryptographic-asset",
+      "name": "SHA256-RSA",
+      "evidence": {"occurrences": [{"location": "certs/server.pem"}]},
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "256", "executionEnvironment": "unknown", "implementationPlatform": "unknown", "certificationLevel": ["unknown"], "padding": "pkcs1v15", "cryptoFunctions": ["sign"]},
+        "oid": "1.2.840.113549.1.1.11"
+      }
+    },
+    {
+      "bom-ref": "sig-1-rsa",
+      "type": "cryptographic-asset",
+      "name": "RSA",
+      "evidence": {"occurrences": [{"location": "certs/server.pem"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "signature", "cryptoFunctions": ["sign"]}, "oid": "1.2.840.113549.1.1.1"}
+    },
+    {
+      "bom-ref": "sig-1-sha",
+      "type": "cryptographic-asset",
+      "name": "SHA256",
+      "evidence": {"occurrences": [{"location": "certs/server.pem"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "256", "cryptoFunctions": ["digest"]}, "oid": "2.16.840.1.101.3.4.2.1"}
+    },
+    {
+      "bom-ref": "pkalg-1",
+      "type": "cryptographic-asset",
+      "name": "RSA",
+      "evidence": {"occurrences": [{"location": "certs/server.pem"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "pke", "cryptoFunctions": ["encapsulate", "decapsulate"]}, "oid": "1.2.840.113549.1.1.1"}
+    },
+    {
+      "bom-ref": "pk-1",
+      "type": "cryptographic-asset",
+      "name": "RSA-2048",
+      "evidence": {"occurrences": [{"location": "certs/server.pem"}]},
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {"type": "public-key", "algorithmRef": "pkalg-1", "value": "TUlJQklq", "size": 2048, "format": "PEM"},
+        "oid": "1.2.840.113549.1.1.1"
+      }
+    },
+    {
+      "bom-ref": "cert-1",
+      "type": "cryptographic-asset",
+      "name": "server.example.test",
+      "evidence": {"occurrences": [{"location": "certs/server.pem"}]},
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {"subjectName": "server.example.test", "issuerName": "Example Test CA", "notValidBefore": "2026-01-01T00:00:00Z", "notValidAfter": "2027-01-01T00:00:00Z", "signatureAlgorithmRef": "sig-1", "subjectPublicKeyRef": "pk-1", "certificateFormat": "X.509", "certificateExtension": "pem"}
+      }
+    },
+    {
+      "bom-ref": "sig-2",
+      "type": "cryptographic-asset",
+      "name": "ECDSA-SHA256",
+      "evidence": {"occurrences": [{"location": "certs/selfsigned.crt"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "256", "cryptoFunctions": ["sign"]}, "oid": "1.2.840.10045.4.3.2"}
+    },
+    {
+      "bom-ref": "pkalg-2",
+      "type": "cryptographic-asset",
+      "name": "ECDSA",
+      "evidence": {"occurrences": [{"location": "certs/selfsigned.crt"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "signature", "curve": "P-256", "cryptoFunctions": ["sign"]}, "oid": "1.2.840.10045.2.1"}
+    },
+    {
+      "bom-ref": "pk-2",
+      "type": "cryptographic-asset",
+      "name": "ECDSA",
+      "evidence": {"occurrences": [{"location": "certs/selfsigned.crt"}]},
+      "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "public-key", "algorithmRef": "pkalg-2", "format": "PEM"}, "oid": "1.2.840.10045.2.1"}
+    },
+    {
+      "bom-ref": "cert-2",
+      "type": "cryptographic-asset",
+      "name": "self.example.test",
+      "evidence": {"occurrences": [{"location": "certs/selfsigned.crt"}]},
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {"subjectName": "self.example.test", "issuerName": "self.example.test", "notValidBefore": "2026-01-01T00:00:00Z", "notValidAfter": "2027-01-01T00:00:00Z", "signatureAlgorithmRef": "sig-2", "subjectPublicKeyRef": "pk-2", "certificateFormat": "X.509", "certificateExtension": "crt"}
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "private-key",
+      "description": "Identified a Private Key, which may compromise cryptographic security and sensitive data encryption.",
+      "evidence": {"occurrences": [{"location": "keys/id_rsa.pem", "line": 1}]},
+      "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "private-key"}}
+    },
+    {
+      "bom-ref": "priv-1",
+      "type": "cryptographic-asset",
+      "name": "RSA-4096",
+      "description": "Identified a Private Key, which may compromise cryptographic security and sensitive data encryption.",
+      "evidence": {"occurrences": [{"location": "keys/id_rsa.pem", "line": 1}]},
+      "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "private-key", "size": 4096}, "oid": "1.2.840.113549.1.1.1"}
+    },
+    {
+      "bom-ref": "priv-1-pub",
+      "type": "cryptographic-asset",
+      "name": "RSA-4096",
+      "description": "Identified a Private Key, which may compromise cryptographic security and sensitive data encryption.",
+      "evidence": {"occurrences": [{"location": "keys/id_rsa.pem", "line": 1}]},
+      "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "public-key", "size": 4096}, "oid": "1.2.840.113549.1.1.1"}
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "generic-api-key",
+      "description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+      "evidence": {"occurrences": [{"location": "config/app.env", "line": 3}]},
+      "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "key"}}
+    },
+    {
+      "bom-ref": "file-1",
+      "type": "file",
+      "name": "openssl.cnf",
+      "description": "OpenSSL configuration",
+      "evidence": {"occurrences": [{"location": "etc/ssl/openssl.cnf"}]},
+      "properties": [{"name": "theia:openssl:MinProtocol", "value": "TLSv1.2"}]
+    },
+    {
+      "bom-ref": "alg-ecdhe",
+      "type": "cryptographic-asset",
+      "name": "ECDHE",
+      "evidence": {"occurrences": [{"location": "etc/ssl/openssl.cnf"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {}}
+    },
+    {
+      "bom-ref": "alg-aes",
+      "type": "cryptographic-asset",
+      "name": "AES256 GCM",
+      "evidence": {"occurrences": [{"location": "etc/ssl/openssl.cnf"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "block-cipher", "mode": "gcm"}}
+    },
+    {
+      "bom-ref": "alg-sha",
+      "type": "cryptographic-asset",
+      "name": "SHA384",
+      "evidence": {"occurrences": [{"location": "etc/ssl/openssl.cnf"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "384"}}
+    },
+    {
+      "bom-ref": "alg-ecdsa",
+      "type": "cryptographic-asset",
+      "name": "ECDSA",
+      "evidence": {"occurrences": [{"location": "etc/ssl/openssl.cnf"}]},
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {}}
+    },
+    {
+      "bom-ref": "proto-1",
+      "type": "cryptographic-asset",
+      "name": "TLSv1.2",
+      "evidence": {"occurrences": [{"location": "etc/ssl/openssl.cnf"}]},
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {"type": "tls", "version": "1.2", "cipherSuites": [{"name": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "algorithms": ["alg-ecdhe", "alg-aes", "alg-sha", "alg-ecdsa"], "identifiers": ["0xC0", "0x2C"]}], "cryptoRefArray": ["alg-ecdhe", "alg-aes", "alg-sha", "alg-ecdsa"]}
+      }
+    }
+  ],
+  "dependencies": [
+    {"ref": "sig-1", "dependsOn": ["sig-1-rsa", "sig-1-sha"]},
+    {"ref": "cert-1", "dependsOn": ["sig-1", "pk-1"]},
+    {"ref": "cert-2", "dependsOn": ["sig-2", "pk-2"]},
+    {"ref": "proto-1", "dependsOn": ["alg-ecdhe", "alg-aes", "alg-sha", "alg-ecdsa"]}
+  ]
+}

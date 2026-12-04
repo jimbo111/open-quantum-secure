@@ -202,9 +202,9 @@ func TestCalculateQRS_OnePQCSafe_CapsAt100(t *testing.T) {
 // --------------------------------------------------------------------------
 
 func TestCalculateQRS_CorroboratedMultiplierApplied(t *testing.T) {
-	// Non-corroborated critical vulnerable: penalty 2.0
+	// Corroboration no longer weighs on the score: both carry penalty 2.0,
+	// so the score is the same whichever optional engines are installed.
 	plain := makeVulnerable(findings.SevCritical)
-	// Corroborated critical vulnerable:     penalty 2.0 * 1.5 = 3.0
 	corr := makeCorroborated(makeVulnerable(findings.SevCritical))
 
 	qrsPlain := CalculateQRS([]findings.UnifiedFinding{plain})
@@ -214,26 +214,21 @@ func TestCalculateQRS_CorroboratedMultiplierApplied(t *testing.T) {
 	if qrsPlain.Score != 78 {
 		t.Errorf("plain critical: score = %d, want 78", qrsPlain.Score)
 	}
-	// corroborated: 100·exp(−0.125·3.0) = 68.7
-	if qrsCorr.Score != 69 {
-		t.Errorf("corroborated critical: score = %d, want 69", qrsCorr.Score)
-	}
-	// The corroborated score must be strictly lower.
-	if qrsCorr.Score >= qrsPlain.Score {
-		t.Errorf("corroborated (%d) should be lower than plain (%d)", qrsCorr.Score, qrsPlain.Score)
+	if qrsCorr != qrsPlain {
+		t.Errorf("corroborated (%+v) must equal plain (%+v)", qrsCorr, qrsPlain)
 	}
 }
 
 func TestCalculateQRS_MixedCorroboratedAndPlain(t *testing.T) {
-	// Two units: one corroborated high (1.5*1.5 = 2.25), one plain high (1.5).
-	// 100·exp(−0.125·3.75/√2) = 71.8 → 72.
+	// Two units, 1.5 each whether corroborated or not.
+	// 100·exp(−0.125·3.0/√2) = 76.7 → 77.
 	ff := []findings.UnifiedFinding{
 		makeCorroborated(makeVulnerable(findings.SevHigh)),
 		makeVulnerable(findings.SevHigh),
 	}
 	qrs := CalculateQRS(ff)
-	if qrs.Score != 72 {
-		t.Errorf("mixed corroborated+plain high: score = %d, want 72", qrs.Score)
+	if qrs.Score != 77 {
+		t.Errorf("mixed corroborated+plain high: score = %d, want 77", qrs.Score)
 	}
 	if qrs.Grade != "B" {
 		t.Errorf("grade = %q, want B", qrs.Grade)
@@ -354,13 +349,9 @@ func TestCalculateQRS_CorroboratedDeprecated(t *testing.T) {
 	if qrsPlain.Score != 83 {
 		t.Errorf("plain deprecated: score = %d, want 83", qrsPlain.Score)
 	}
-	// corroborated deprecated: 100·exp(−0.125·2.25) = 75.5
-	if qrsCorr.Score != 75 {
-		t.Errorf("corroborated deprecated: score = %d, want 75", qrsCorr.Score)
-	}
-	// Corroborated must have a strictly lower score than plain.
-	if qrsCorr.Score >= qrsPlain.Score {
-		t.Errorf("corroborated score (%d) should be lower than plain score (%d)", qrsCorr.Score, qrsPlain.Score)
+	// Corroboration does not change the score.
+	if qrsCorr != qrsPlain {
+		t.Errorf("corroborated score (%+v) must equal plain score (%+v)", qrsCorr, qrsPlain)
 	}
 }
 
@@ -370,7 +361,7 @@ func TestCalculateQRS_CorroboratedDeprecated(t *testing.T) {
 
 func TestCalculateQRS_ScoreFloorIsZero(t *testing.T) {
 	// The curve saturates towards 0 instead of clamping at it: 50
-	// corroborated critical findings score 100·exp(−0.125·150/√50) = 7, and
+	// critical findings score 100·exp(−0.125·100/√50) = 17, and
 	// the score keeps falling, never below 0, as more are added.
 	mk := func(n int) []findings.UnifiedFinding {
 		ff := make([]findings.UnifiedFinding, n)
@@ -380,8 +371,8 @@ func TestCalculateQRS_ScoreFloorIsZero(t *testing.T) {
 		return ff
 	}
 	qrs := CalculateQRS(mk(50))
-	if qrs.Score != 7 || qrs.Grade != "F" {
-		t.Errorf("50 corroborated critical: got %d/%s, want 7/F", qrs.Score, qrs.Grade)
+	if qrs.Score != 17 || qrs.Grade != "F" {
+		t.Errorf("50 corroborated critical: got %d/%s, want 17/F", qrs.Score, qrs.Grade)
 	}
 	prev := qrs.Score
 	for _, n := range []int{100, 500, 5000} {

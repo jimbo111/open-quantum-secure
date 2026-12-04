@@ -55,6 +55,15 @@ type Dependency struct {
 	// known. Participates in DedupeKey so two findings for the same library
 	// at different versions don't collapse into one.
 	Version string `json:"version,omitempty"`
+
+	// PQC readiness of the library at this version (crypto-agility
+	// analysis, see pkg/quantum/agility_libs.go). PQCReady is "yes", "no"
+	// or "unknown"; empty when the library is not in the readiness table.
+	// PQCMinVersion is the first release with standardized PQC support and
+	// PQCNote says what that release provides / what to upgrade to.
+	PQCReady      string `json:"pqcReady,omitempty"`
+	PQCMinVersion string `json:"pqcMinVersion,omitempty"`
+	PQCNote       string `json:"pqcNote,omitempty"`
 }
 
 // QuantumRisk represents the quantum computing threat level.
@@ -110,6 +119,23 @@ type UnifiedFinding struct {
 	TargetAlgorithm  string            `json:"targetAlgorithm,omitempty"`  // PQC replacement algorithm
 	TargetStandard   string            `json:"targetStandard,omitempty"`   // NIST standard reference
 	MigrationSnippet *MigrationSnippet `json:"migrationSnippet,omitempty"` // language-specific PQC migration example
+
+	// NonSecurityUse is true when the call site itself declares that the
+	// algorithm is not used as a security control (Python hashlib's
+	// usedforsecurity=False: a checksum or cache key). Such a finding is
+	// reported, rated informational when the algorithm is a deprecated one,
+	// and neither scored nor evaluated for compliance (see SecurityUseOnly).
+	NonSecurityUse bool `json:"nonSecurityUse,omitempty"`
+
+	// CountNonProduction is set on every finding of a scan run with
+	// --include-tests: test/generated findings are then scored and gated
+	// like production code (see IsNonProduction). Never serialized.
+	CountNonProduction bool `json:"-"`
+
+	// AlgorithmSource says where the algorithm choice at this location comes
+	// from, which decides how hard it is to swap (crypto-agility): one of the
+	// AlgSource* constants. Not part of DedupeKey.
+	AlgorithmSource string `json:"algorithmSource,omitempty"`
 
 	// TLS network probe fields (populated by tls-probe engine, Sprint 1).
 	NegotiatedGroup     uint16 `json:"negotiatedGroup,omitempty"`     // IANA TLS SupportedGroup codepoint (0 = none/unknown)

@@ -73,8 +73,9 @@ func TestWriteTable_AlgorithmNameWins_OverRawIdentifier(t *testing.T) {
 
 func TestWriteTable_Legend_ExplainsEffortBadge(t *testing.T) {
 	f := findings.UnifiedFinding{
-		Location:  findings.Location{File: "/repo/x.go", Line: 1},
-		Algorithm: &findings.Algorithm{Name: "RSA"},
+		Location:        findings.Location{File: "/repo/x.go", Line: 1},
+		Algorithm:       &findings.Algorithm{Name: "RSA"},
+		MigrationEffort: findings.EffortComplex,
 	}
 	var buf bytes.Buffer
 	if err := WriteTable(&buf, BuildResult("0.1.0", "/repo", nil, []findings.UnifiedFinding{f})); err != nil {
@@ -84,7 +85,7 @@ func TestWriteTable_Legend_ExplainsEffortBadge(t *testing.T) {
 	if !strings.Contains(out, "[EFFORT:S/M/C]") {
 		t.Errorf("legend must explain the EFFORT badge, got:\n%s", out)
 	}
-	if !strings.Contains(out, "Simple/Moderate/Complex") {
+	if !strings.Contains(out, "simple/moderate/complex") {
 		t.Errorf("legend must expand S/M/C, got:\n%s", out)
 	}
 }
@@ -213,17 +214,16 @@ func TestSARIF_Rule_NoHelp_WithoutRemediation(t *testing.T) {
 	}
 }
 
-// The v1 fingerprint was the raw DedupeKey (absolute path + line), which
-// changed with the checkout path and on any line shift. v2 is a hash of the
-// target-relative location, rule and occurrence index.
+// The fingerprint is a hash of the rule, the relative location, the source
+// line text and the algorithm: it never embeds the checkout path.
 func TestSARIF_PartialFingerprints_V2(t *testing.T) {
 	f := remediatedFinding()
 	log := sarifFor(t, []findings.UnifiedFinding{f})
 	res := log.Runs[0].Results[0]
 
-	fp, ok := res.PartialFingerprints["oqsDedupeKey/v2"]
+	fp, ok := res.PartialFingerprints[FingerprintKey]
 	if !ok || fp == "" {
-		t.Fatalf("partialFingerprints must carry oqsDedupeKey/v2, got %v", res.PartialFingerprints)
+		t.Fatalf("partialFingerprints must carry the finding fingerprint, got %v", res.PartialFingerprints)
 	}
 	if strings.Contains(fp, f.Location.File) {
 		t.Errorf("fingerprint %q must not embed the absolute path", fp)
@@ -232,8 +232,8 @@ func TestSARIF_PartialFingerprints_V2(t *testing.T) {
 
 func TestSARIF_PartialFingerprints_StableAcrossRuns(t *testing.T) {
 	ff := []findings.UnifiedFinding{remediatedFinding()}
-	fp1 := sarifFor(t, ff).Runs[0].Results[0].PartialFingerprints["oqsDedupeKey/v2"]
-	fp2 := sarifFor(t, ff).Runs[0].Results[0].PartialFingerprints["oqsDedupeKey/v2"]
+	fp1 := sarifFor(t, ff).Runs[0].Results[0].PartialFingerprints[FingerprintKey]
+	fp2 := sarifFor(t, ff).Runs[0].Results[0].PartialFingerprints[FingerprintKey]
 	if fp1 == "" || fp1 != fp2 {
 		t.Errorf("fingerprint must be stable, got %q vs %q", fp1, fp2)
 	}

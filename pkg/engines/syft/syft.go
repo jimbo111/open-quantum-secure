@@ -9,6 +9,7 @@ import (
 
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
 // rawBOM mirrors the top-level CycloneDX JSON structure that syft emits.
@@ -140,6 +141,7 @@ func normalize(raw rawBOM, targetPath string) []findings.UnifiedFinding {
 			RawIdentifier: rawID,
 			Dependency: &findings.Dependency{
 				Library: library,
+				Version: componentVersion(comp.Version, comp.PURL),
 			},
 		}
 
@@ -180,4 +182,13 @@ func (e *Engine) findBinary(extraDirs []string) string {
 
 func isExecutable(path string) bool {
 	return engines.IsExecutable(path)
+}
+
+// componentVersion returns the component's version, falling back to the
+// version in its Package URL ("pkg:maven/g/a@1.78?type=jar" -> "1.78").
+func componentVersion(version, purl string) string {
+	if version != "" {
+		return version
+	}
+	return quantum.PURLVersion(purl)
 }

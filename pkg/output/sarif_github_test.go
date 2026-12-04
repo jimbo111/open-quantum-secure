@@ -52,13 +52,13 @@ func TestWriteSARIF_FingerprintStableAcrossRootsAndLineShift(t *testing.T) {
 	a := defaultSARIF(t, "/home/runner/work/r", mk("/home/runner/work/r", 10)).Runs[0].Results
 	b := defaultSARIF(t, "/srv/ci/checkout", mk("/srv/ci/checkout", 17)).Runs[0].Results
 	for i := range a {
-		fa := a[i].PartialFingerprints["oqsDedupeKey/v2"]
-		fb := b[i].PartialFingerprints["oqsDedupeKey/v2"]
+		fa := a[i].PartialFingerprints[FingerprintKey]
+		fb := b[i].PartialFingerprints[FingerprintKey]
 		if fa == "" || fa != fb {
 			t.Errorf("result %d fingerprint differs across roots/line shift: %q vs %q", i, fa, fb)
 		}
 	}
-	if a[0].PartialFingerprints["oqsDedupeKey/v2"] == a[1].PartialFingerprints["oqsDedupeKey/v2"] {
+	if a[0].PartialFingerprints[FingerprintKey] == a[1].PartialFingerprints[FingerprintKey] {
 		t.Error("two occurrences in one file must have distinct fingerprints")
 	}
 }

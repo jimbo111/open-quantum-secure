@@ -37,6 +37,12 @@ type ScanSummary struct {
 	QuantumVulnerable int
 	QuantumSafe       int
 	QuantumResistant  int
+
+	// Crypto-agility verdict for the minAgility rule. AgilityAssessed is
+	// false when the scan found nothing to assess; the rule then passes.
+	AgilityAssessed bool
+	AgilityScore    int
+	AgilityGrade    string
 }
 
 // severityRank maps severity strings to numeric levels for comparison.
@@ -170,6 +176,20 @@ func Evaluate(p Policy, ff []findings.UnifiedFinding, qrs *quantum.QRS, summary 
 				Finding: nil,
 			})
 		}
+	}
+
+	// --- Rule: minAgility ---
+	// An unassessed report (nothing to migrate was found) passes.
+	if p.MinAgility > 0 && summary.AgilityAssessed && summary.AgilityScore < p.MinAgility {
+		violations = append(violations, Violation{
+			Rule:     "min-agility",
+			Severity: "high",
+			Message: fmt.Sprintf(
+				"Crypto-agility score %d is below minimum required %d (grade: %s)",
+				summary.AgilityScore, p.MinAgility, summary.AgilityGrade,
+			),
+			Finding: nil,
+		})
 	}
 
 	return PolicyResult{

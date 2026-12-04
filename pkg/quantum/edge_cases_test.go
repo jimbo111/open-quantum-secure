@@ -467,22 +467,24 @@ func TestQRS_AllVulnerable_FloorIsZero(t *testing.T) {
 	}
 }
 
-// TestQRS_Exact1Point5xCorroborationMath verifies the exact 1.5x multiplier
-// arithmetic for each severity level.
+// TestQRS_Exact1Point5xCorroborationMath pins that corroboration does NOT
+// change the score: the same asset seen by one engine or by two scores the
+// same, so the result does not depend on which optional engines are
+// installed. (It used to apply a 1.5x multiplier.)
 func TestQRS_Exact1Point5xCorroborationMath(t *testing.T) {
 	tests := []struct {
 		name          string
 		sev           findings.Severity
 		basePenalty   float64
 		plainScore    int // 100·exp(−0.125·basePenalty)
-		corrScore     int // 100·exp(−0.125·basePenalty·1.5)
+		corrScore     int // same as plainScore
 	}{
-		// Critical: base penalty 2.0, corroborated 3.0
-		{"critical", findings.SevCritical, 2.0, 78, 69},
-		// High: base penalty 1.5, corroborated 2.25
-		{"high", findings.SevHigh, 1.5, 83, 75},
-		// Medium: base penalty 1.0, corroborated 1.5
-		{"medium", findings.SevMedium, 1.0, 88, 83},
+		// Critical: base penalty 2.0
+		{"critical", findings.SevCritical, 2.0, 78, 78},
+		// High: base penalty 1.5
+		{"high", findings.SevHigh, 1.5, 83, 83},
+		// Medium: base penalty 1.0
+		{"medium", findings.SevMedium, 1.0, 88, 88},
 	}
 
 	for _, tt := range tests {
@@ -504,7 +506,7 @@ func TestQRS_Exact1Point5xCorroborationMath(t *testing.T) {
 					tt.name, qrsPlain.Score, tt.plainScore, tt.basePenalty)
 			}
 			if qrsCorr.Score != tt.corrScore {
-				t.Errorf("%s corroborated: Score = %d, want %d (penalty %.1f*1.5)",
+				t.Errorf("%s corroborated: Score = %d, want %d (penalty %.1f, corroboration must not change it)",
 					tt.name, qrsCorr.Score, tt.corrScore, tt.basePenalty)
 			}
 			// Corroborated must be <= plain (larger penalty → lower or equal score)

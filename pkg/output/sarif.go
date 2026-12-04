@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,11 +23,27 @@ type sarifLog struct {
 }
 
 type sarifRun struct {
-	Tool        sarifTool         `json:"tool"`
-	Invocations []sarifInvocation `json:"invocations,omitempty"`
-	Results     []sarifResult     `json:"results"`
-	Properties  map[string]any    `json:"properties,omitempty"`
+	Tool               sarifTool                        `json:"tool"`
+	AutomationDetails  *sarifAutomationDetails          `json:"automationDetails,omitempty"`
+	OriginalURIBaseIDs map[string]sarifArtifactLocation `json:"originalUriBaseIds,omitempty"`
+	Invocations        []sarifInvocation                `json:"invocations,omitempty"`
+	Results            []sarifResult                    `json:"results"`
+	Properties         map[string]any                   `json:"properties,omitempty"`
 }
+
+// sarifAutomationDetails is a SARIF runAutomationDetails (§3.17). GitHub
+// code scanning reads its id as the analysis category.
+type sarifAutomationDetails struct {
+	ID string `json:"id"`
+}
+
+// OmittedFingerprintsProperty is the run property listing the fingerprints
+// of findings left out of the results (quantum-safe, informational, over
+// the result cap). --baseline reads it.
+const OmittedFingerprintsProperty = "oqs:omittedFingerprints"
+
+// sarifSrcRoot is the uriBaseId every artifact URI is relative to.
+const sarifSrcRoot = "%SRCROOT%"
 
 type sarifInvocation struct {
 	ExecutionSuccessful        bool                `json:"executionSuccessful"`
@@ -73,6 +90,7 @@ type sarifResult struct {
 	Locations           []sarifLocation   `json:"locations,omitempty"`
 	CodeFlows           []sarifCodeFlow   `json:"codeFlows,omitempty"`
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	BaselineState       string            `json:"baselineState,omitempty"`
 	Properties          map[string]any    `json:"properties,omitempty"`
 }
 
@@ -181,14 +199,18 @@ func WriteSARIFWithOptions(w io.Writer, result ScanResult, opts SARIFOptions) er
 		opts.MaxResults = DefaultSARIFMaxResults
 	}
 
-	kept := make([]findings.UnifiedFinding, 0, len(result.Findings))
+	// Entries carry the fingerprint and baseline state computed over the
+	// whole finding list, so dropping or reordering results here never
+	// changes them.
+	all := result.Entries()
+	kept := make([]Entry, 0, len(all))
 	droppedSafe := 0
-	for _, f := range result.Findings {
-		if !opts.IncludeSafe && isSafeOrInfo(f) {
+	for _, e := range all {
+		if !opts.IncludeSafe && isSafeOrInfo(e.Finding) {
 			droppedSafe++
 			continue
 		}
-		kept = append(kept, f)
+		kept = append(kept, e)
 	}
 	droppedCap := 0
 	if opts.MaxResults > 0 && len(kept) > opts.MaxResults {
@@ -205,42 +227,113 @@ func WriteSARIFWithOptions(w io.Writer, result ScanResult, opts SARIFOptions) er
 			return 5
 		}
 		sort.SliceStable(kept, func(i, j int) bool {
-			if a, b := sevRank(kept[i]), sevRank(kept[j]); a != b {
+			if a, b := sevRank(kept[i].Finding), sevRank(kept[j].Finding); a != b {
 				return a < b
 			}
-			return confRank(kept[i]) < confRank(kept[j])
+			return confRank(kept[i].Finding) < confRank(kept[j].Finding)
 		})
 		droppedCap = len(kept) - opts.MaxResults
 		kept = kept[:opts.MaxResults]
 	}
 
-	rules, ruleIndex := buildRules(kept)
-	fingerprints := sarifFingerprints(kept, result.Target)
+	// Fingerprints of the findings this run leaves out, so the SARIF file is
+	// still a complete --baseline (otherwise every quantum-safe or
+	// informational finding would look new against it).
+	emitted := make(map[string]bool, len(kept))
+	for _, e := range kept {
+		emitted[e.Fingerprint] = true
+	}
+	var omitted []string
+	for _, e := range all {
+		if !emitted[e.Fingerprint] {
+			omitted = append(omitted, e.Fingerprint)
+		}
+	}
+
+	keptFindings := make([]findings.UnifiedFinding, len(kept))
+	for i, e := range kept {
+		keptFindings[i] = e.Finding
+	}
+	rules := buildRules(keptFindings)
+	srcRoot := sarifSourceRoot(result)
 
 	results := make([]sarifResult, 0, len(kept))
-	for i, f := range kept {
-		results = append(results, findingToSARIF(f, result.Target, ruleIndex, fingerprints[i]))
+	for _, e := range kept {
+		results = append(results, findingToSARIF(e, srcRoot))
 	}
 
 	run := sarifRun{
 		Tool: sarifTool{
 			Driver: sarifDriver{
-				Name:           "oqs-scanner",
+				Name:           ToolName,
 				Version:        result.Version,
 				InformationURI: "https://github.com/jimbo111/open-quantum-secure",
 				Rules:          rules,
 			},
 		},
-		Results: results,
+		AutomationDetails: &sarifAutomationDetails{ID: sarifAutomationID(result)},
+		Results:           results,
+	}
+	if srcRoot != "" && filepath.IsAbs(srcRoot) {
+		run.OriginalURIBaseIDs = map[string]sarifArtifactLocation{
+			sarifSrcRoot: {URI: fileURI(srcRoot)},
+		}
+	}
+	if a := result.Agility; a != nil {
+		// Crypto-agility report as run properties: overall score plus each
+		// dimension's sub-score ("not-assessed" when the scan could not
+		// observe it) and the recommended actions.
+		run.Properties = map[string]any{}
+		if a.Assessed && a.Score != nil {
+			run.Properties["oqs:agility:score"] = *a.Score
+			run.Properties["oqs:agility:grade"] = a.Grade
+		} else {
+			run.Properties["oqs:agility:score"] = "not-assessed"
+		}
+		for _, d := range a.Dimensions {
+			if d.Assessed && d.Score != nil {
+				run.Properties["oqs:agility:"+d.ID] = *d.Score
+				run.Properties["oqs:agility:"+d.ID+":summary"] = d.Summary
+			} else {
+				run.Properties["oqs:agility:"+d.ID] = "not-assessed"
+				run.Properties["oqs:agility:"+d.ID+":summary"] = d.Reason
+			}
+		}
+		if len(a.Actions) > 0 {
+			actions := make([]string, 0, len(a.Actions))
+			for _, act := range a.Actions {
+				actions = append(actions, act.Action)
+			}
+			run.Properties["oqs:agility:actions"] = actions
+		}
+	}
+	if result.Baseline != nil {
+		// GitHub code scanning does its own new-vs-existing comparison per
+		// branch and treats a result missing from an upload as fixed, so
+		// baseline findings stay in the run, marked baselineState
+		// "unchanged", instead of being removed.
+		n, u := result.BaselineCounts()
+		if run.Properties == nil {
+			run.Properties = map[string]any{}
+		}
+		run.Properties["oqs:baseline:new"] = n
+		run.Properties["oqs:baseline:unchanged"] = u
 	}
 	if droppedSafe > 0 || droppedCap > 0 {
-		run.Properties = map[string]any{
-			"oqs:totalFindings":     len(result.Findings),
-			"oqs:emittedResults":    len(results),
-			"oqs:droppedSafeOrInfo": droppedSafe,
-			"oqs:droppedOverCap":    droppedCap,
-			"oqs:maxResults":        opts.MaxResults,
-			"oqs:fullInventoryHint": "Use --format json, csv or cbom for the complete inventory.",
+		dropped := map[string]any{
+			OmittedFingerprintsProperty: omitted,
+			"oqs:totalFindings":         len(result.Findings),
+			"oqs:emittedResults":        len(results),
+			"oqs:droppedSafeOrInfo":     droppedSafe,
+			"oqs:droppedOverCap":        droppedCap,
+			"oqs:maxResults":            opts.MaxResults,
+			"oqs:fullInventoryHint":     "Use --format json, csv or cbom for the complete inventory.",
+		}
+		if run.Properties == nil {
+			run.Properties = map[string]any{}
+		}
+		for k, v := range dropped {
+			run.Properties[k] = v
 		}
 		msg := fmt.Sprintf("SARIF output contains %d of %d findings: %d quantum-safe or info findings omitted",
 			len(results), len(result.Findings), droppedSafe)
@@ -274,9 +367,20 @@ func WriteSARIFWithOptions(w io.Writer, result ScanResult, opts SARIFOptions) er
 	return enc.Encode(log)
 }
 
-// findingToSARIF converts a UnifiedFinding to a SARIF result.
-func findingToSARIF(f findings.UnifiedFinding, scanTarget string, ruleIndex map[string]string, fingerprint string) sarifResult {
-	ruleID := ruleIndex[ruleKeyForFinding(f)]
+// sarifArtifact returns the artifactLocation of a file, relative to srcRoot.
+func sarifArtifact(file, srcRoot string) sarifArtifactLocation {
+	uri := targetRelativePath(file, srcRoot)
+	if filepath.IsAbs(uri) || srcRoot == "" {
+		// Outside the source root: an absolute path has no base.
+		return sarifArtifactLocation{URI: uri}
+	}
+	return sarifArtifactLocation{URI: uri, URIBaseID: sarifSrcRoot}
+}
+
+// findingToSARIF converts a finding to a SARIF result. srcRoot is the
+// directory artifact URIs are relative to (see sarifSourceRoot).
+func findingToSARIF(e Entry, srcRoot string) sarifResult {
+	f := e.Finding
 	msg := buildMessage(f)
 	// GitHub code scanning renders result.message.text (and rule help) but
 	// NOT the properties bag — append remediation guidance to the message so
@@ -298,9 +402,11 @@ func findingToSARIF(f findings.UnifiedFinding, scanTarget string, ruleIndex map[
 			Kind:               "resource",
 		}}
 	} else {
-		physLoc := &sarifPhysicalLocation{
-			ArtifactLocation: sarifArtifactLocation{URI: sarifURI(f, scanTarget)},
+		art := sarifArtifact(f.Location.File, srcRoot)
+		if f.Location.InnerPath != "" {
+			art.URI += "!" + f.Location.InnerPath
 		}
+		physLoc := &sarifPhysicalLocation{ArtifactLocation: art}
 		// SARIF 2.1.0 spec: startLine must be >= 1; omit region when line is unknown.
 		// startColumn must also be >= 1 when present; omit when column is unknown (0).
 		if f.Location.Line > 0 {
@@ -314,26 +420,25 @@ func findingToSARIF(f findings.UnifiedFinding, scanTarget string, ruleIndex map[
 	}
 
 	result := sarifResult{
-		RuleID:    ruleID,
+		RuleID:    e.RuleID,
 		Level:     level,
 		Message:   sarifMessage{Text: msg},
 		Locations: []sarifLocation{loc},
 		// partialFingerprints keeps GitHub code scanning alerts stable
-		// across scans. v2 is built from the target-relative location, the
-		// rule and the occurrence index within that file, so neither the
-		// checkout path nor line drift changes it (v1 embedded both).
+		// across scans: the fingerprint is built from the finding's content
+		// (rule, path, source line text, algorithm), not its line number.
 		PartialFingerprints: map[string]string{
-			"oqsDedupeKey/v2": fingerprint,
+			FingerprintKey: e.Fingerprint,
 		},
+		BaselineState: e.BaselineState,
 	}
 
 	// Add codeFlows from DataFlowPath (Tier 2 taint analysis)
 	if len(f.DataFlowPath) > 0 {
 		var tflocs []sarifThreadFlowLocation
 		for _, step := range f.DataFlowPath {
-			stepURI := relativePath(step.File, scanTarget)
 			stepPhys := sarifPhysicalLocation{
-				ArtifactLocation: sarifArtifactLocation{URI: stepURI},
+				ArtifactLocation: sarifArtifact(step.File, srcRoot),
 			}
 			if step.Line > 0 {
 				region := &sarifRegion{StartLine: step.Line}
@@ -365,6 +470,29 @@ func findingToSARIF(f findings.UnifiedFinding, scanTarget string, ruleIndex map[
 	emitFindingAnnotations(f, func(a findingAnnotation) {
 		props[a.Name] = a.Value
 	})
+	// The rule is keyed by algorithm family; the parameters of this
+	// occurrence live here (and in the message), so a key-size change
+	// updates an alert instead of closing one and opening another.
+	if a := f.Algorithm; a != nil {
+		if a.Name != "" {
+			props["algorithm"] = a.Name
+		}
+		if a.KeySize > 0 {
+			props["keySize"] = a.KeySize
+		}
+		if a.Mode != "" {
+			props["mode"] = a.Mode
+		}
+		if a.Curve != "" {
+			props["curve"] = a.Curve
+		}
+	}
+	if d := f.Dependency; d != nil {
+		props["library"] = d.Library
+		if d.Version != "" {
+			props["libraryVersion"] = d.Version
+		}
+	}
 	// SARIF-specific annotations: artifactType, sourceType, target*,
 	// migrationSnippet — not emitted by the shared helper.
 	if f.Location.ArtifactType != "" {
@@ -509,21 +637,6 @@ func levelForFinding(f findings.UnifiedFinding) string {
 	default:
 		return "note"
 	}
-}
-
-// ruleKeyForFinding generates a key for deduplicating rules.
-func ruleKeyForFinding(f findings.UnifiedFinding) string {
-	if f.Dependency != nil && f.Dependency.Library != "" {
-		return "dep/" + f.Dependency.Library
-	}
-	if f.Algorithm != nil && f.Algorithm.Name != "" {
-		return "alg/" + f.Algorithm.Name
-	}
-	// Include RawIdentifier to avoid collisions among untyped findings
-	if f.RawIdentifier != "" {
-		return "raw/" + f.RawIdentifier
-	}
-	return "unknown/" + f.SourceEngine
 }
 
 // joinEngines builds a comma-separated list starting with the source engine

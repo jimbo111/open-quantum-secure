@@ -12,11 +12,27 @@ inputs:
     required: false
     default: '.'
   mode:
-    description: 'Scan mode: full or diff'
+    description: 'Scan mode: full or diff (diff scans only the files changed relative to `base`)'
     required: false
     default: 'full'
+  base:
+    description: 'Git ref to compare against in diff mode. Default: origin/<base branch> on pull_request events, origin/main otherwise. With the default shallow checkout the base branch tip is fetched automatically; set fetch-depth: 0 on actions/checkout for refs that cannot be fetched that way.'
+    required: false
+    default: ''
+  baseline:
+    description: 'Path (in the workspace) to an earlier oqs-scanner JSON or SARIF report. Findings already in it are marked unchanged and only new findings are evaluated by fail-on and compliance. A missing file is ignored with a warning.'
+    required: false
+    default: ''
+  exclude:
+    description: 'Comma-separated glob patterns to exclude from the scan (e.g. vendor/**,*.min.js)'
+    required: false
+    default: ''
+  extra-args:
+    description: 'Additional oqs-scanner arguments, split on whitespace (e.g. --quick --changed-lines-only)'
+    required: false
+    default: ''
   format:
-    description: 'Output format: json, table, sarif, cbom, html'
+    description: 'Output format: json, table, sarif, cbom, html, csv, junit, gitlab-sast, gitlab-codequality, github'
     required: false
     default: 'sarif'
   fail-on:
@@ -40,7 +56,7 @@ inputs:
     required: false
     default: 'false'
   compliance:
-    description: 'Compliance framework(s) to enforce, comma-separated: anssi-guide-pqc, asd-ism, bsi-tr-02102, canada-cccs, cnsa-2.0, eu-pqc-roadmap, ncsc-uk, nist-ir-8547, pci-dss-4.0, or all. Empty = disabled.'
+    description: 'Compliance framework(s) to enforce, comma-separated: anssi-guide-pqc, asd-ism, bsi-tr-02102, canada-cccs, cnsa-2.0, eu-pqc-roadmap, ncsc-uk, nist-ir-8547, nsa-pqc-immediate-actions, pci-dss-4.0, us-eo-14412, or all. Empty = disabled.'
     required: false
     default: ''
   ci-mode:
@@ -74,7 +90,13 @@ outputs:
   finding-count:
     description: 'Total number of findings'
   critical-count:
+    description: 'Number of findings with critical severity'
+  quantum-vulnerable-count:
     description: 'Number of quantum-vulnerable findings'
+  new-finding-count:
+    description: 'Number of findings not in the baseline (equals finding-count when no baseline is given)'
+  json-path:
+    description: 'Path to the JSON report'
   cbom-path:
     description: 'Path to the generated CycloneDX CBOM file'
   sarif-path:
@@ -85,6 +107,10 @@ runs:
   image: 'Dockerfile'
   env:
     OQS_API_KEY: ${{ inputs.api-key }}
+    OQS_BASE: ${{ inputs.base }}
+    OQS_BASELINE: ${{ inputs.baseline }}
+    OQS_EXCLUDE: ${{ inputs.exclude }}
+    OQS_EXTRA_ARGS: ${{ inputs.extra-args }}
   args:
     - ${{ inputs.path }}
     - ${{ inputs.mode }}

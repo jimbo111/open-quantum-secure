@@ -44,10 +44,21 @@ func (e *Engine) SupportedLanguages() []string {
 	}
 }
 
-// Scan runs semgrep and normalizes SARIF output into UnifiedFindings.
+// Scan runs semgrep and normalizes SARIF output into UnifiedFindings. With
+// opts.ChangedFiles set, only those files are scanned.
 func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings.UnifiedFinding, error) {
 	if !e.Available() {
 		return nil, fmt.Errorf("semgrep binary not found")
+	}
+
+	// A file named on the command line bypasses semgrep's ignore handling,
+	// so the list is filtered to what a scan of the root would have read.
+	files, restricted := engines.ChangedTargets(opts)
+	if restricted {
+		files = engines.DropGitIgnored(ctx, opts.TargetPath, files, false)
+		if len(files) == 0 {
+			return nil, nil
+		}
 	}
 
 	rulesDir, tmpCleanup, err := e.resolveRulesDir()
@@ -58,7 +69,41 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		defer tmpCleanup()
 	}
 
-	// Create temp file for SARIF output.
+	// Rule metadata comes from the YAML of the rules that were actually run.
+	yamlMeta := embeddedRuleMeta()
+	if e.rulesDir != "" {
+		yamlMeta = loadRuleMetaFromFS(os.DirFS(e.rulesDir), ".")
+	}
+
+	if !restricted {
+		return e.run(ctx, rulesDir, opts, nil, yamlMeta)
+	}
+	var result []findings.UnifiedFinding
+	for _, batch := range engines.BatchFileArgs(files) {
+		ff, err := e.run(ctx, rulesDir, opts, batch, yamlMeta)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, ff...)
+	}
+	return result, nil
+}
+
+// ignoreSemgrepignoreFlag makes semgrep scan every file under the target
+// instead of applying its built-in ignore list. That list silently drops
+// *_test.go, test/, tests/, vendor/, node_modules/, build/ and more
+// (verified against semgrep 1.113.0), so semgrep saw a different set of
+// files than every other engine. What to leave out is decided in one place
+// — the scanner's exclude patterns, passed as --exclude — and test files
+// are reported and marked rather than hidden.
+//
+// The flag is outside semgrep's stable CLI; a build that rejects it is run
+// again without it (see run).
+const ignoreSemgrepignoreFlag = "--x-ignore-semgrepignore-files"
+
+// run executes one semgrep invocation over the scan root (targets empty)
+// or over the given files, and parses its SARIF.
+func (e *Engine) run(ctx context.Context, rulesDir string, opts engines.ScanOptions, targets []string, yamlMeta map[string]ruleMetadata) ([]findings.UnifiedFinding, error) {
 	tmpFile, err := os.CreateTemp("", "oqs-semgrep-sarif-*.json")
 	if err != nil {
 		return nil, fmt.Errorf("semgrep: create temp sarif file: %w", err)
@@ -67,16 +112,39 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 	tmpFile.Close()
 	defer os.Remove(tmpPath)
 
-	args := scanArgs(rulesDir, tmpPath, opts)
+	// A tree scan runs inside the scan root with "." as the target: semgrep
+	// matches --exclude against the path it is given, so with an absolute
+	// target an exclude such as "build/**" also matched a directory ABOVE
+	// the root (a checkout under /home/ci/build/ lost every finding). The
+	// relative paths it then reports are made absolute again below.
+	dir := ""
+	if len(targets) == 0 {
+		if dir = engines.ScanRootDir(opts.TargetPath); dir != "" {
+			opts.TargetPath = "."
+			if abs, err := filepath.Abs(rulesDir); err == nil {
+				rulesDir = abs
+			}
+		}
+	}
+	args := scanArgsFor(rulesDir, tmpPath, opts, targets, true)
 
 	// Semgrep exits 1 when findings are present — tolerate non-zero exit.
 	// But propagate context cancellation and detect real failures.
-	stderrMsg, runErr := engines.RunSubprocessNoStdout(ctx, e.binaryPath, args...)
+	stderrMsg, runErr := engines.RunSubprocessNoStdoutDir(ctx, dir, e.binaryPath, args...)
 	if runErr != nil && ctx.Err() != nil {
 		return nil, fmt.Errorf("semgrep: %w", ctx.Err())
 	}
-
 	data, err := os.ReadFile(tmpPath)
+	if runErr != nil && len(data) == 0 && strings.Contains(stderrMsg, strings.TrimPrefix(ignoreSemgrepignoreFlag, "--")) {
+		// This semgrep does not know the flag: fall back to its default
+		// file selection rather than losing the engine.
+		args = scanArgsFor(rulesDir, tmpPath, opts, targets, false)
+		stderrMsg, runErr = engines.RunSubprocessNoStdoutDir(ctx, dir, e.binaryPath, args...)
+		if runErr != nil && ctx.Err() != nil {
+			return nil, fmt.Errorf("semgrep: %w", ctx.Err())
+		}
+		data, err = os.ReadFile(tmpPath)
+	}
 	if err != nil {
 		if runErr != nil {
 			return nil, fmt.Errorf("semgrep failed (stderr: %s): %w", stderrMsg, runErr)
@@ -90,13 +158,24 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 		}
 		return nil, nil
 	}
-
-	// Rule metadata comes from the YAML of the rules that were actually run.
-	yamlMeta := embeddedRuleMeta()
-	if e.rulesDir != "" {
-		yamlMeta = loadRuleMetaFromFS(os.DirFS(e.rulesDir), ".")
+	ff, err := parseSARIFWithMeta(data, yamlMeta)
+	if dir != "" {
+		for i := range ff {
+			ff[i].Location.File = absUnder(dir, ff[i].Location.File)
+			for j := range ff[i].DataFlowPath {
+				ff[i].DataFlowPath[j].File = absUnder(dir, ff[i].DataFlowPath[j].File)
+			}
+		}
 	}
-	return parseSARIFWithMeta(data, yamlMeta)
+	return ff, err
+}
+
+// absUnder resolves a path semgrep reported relative to dir.
+func absUnder(dir, path string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(dir, filepath.FromSlash(path))
 }
 
 // warnf reports a condition that makes the semgrep result incomplete. A
@@ -147,24 +226,44 @@ const semgrepDefaultMaxTargetBytes int64 = 1_000_000
 //
 // The target path is always the final argument.
 func scanArgs(rulesDir, sarifPath string, opts engines.ScanOptions) []string {
+	return scanArgsFor(rulesDir, sarifPath, opts, nil, false)
+}
+
+// scanArgsFor is scanArgs for an explicit list of target files (empty:
+// opts.TargetPath) and, with ignoreSemgrepignore, with semgrep's built-in
+// ignore list turned off (see ignoreSemgrepignoreFlag). The targets are
+// always the final arguments.
+func scanArgsFor(rulesDir, sarifPath string, opts engines.ScanOptions, targets []string, ignoreSemgrepignore bool) []string {
 	args := []string{
 		"scan",
 		"--metrics=off",
 		"--disable-version-check",
+	}
+	if ignoreSemgrepignore {
+		args = append(args, ignoreSemgrepignoreFlag)
+	}
+	args = append(args,
 		"--config", rulesDir,
 		"--sarif",
 		"--output", sarifPath,
-	}
-	for _, pattern := range opts.ExcludePatterns {
-		if pattern = strings.TrimSpace(pattern); pattern != "" {
-			args = append(args, "--exclude", pattern)
+	)
+	// Files named explicitly are already filtered against the exclude
+	// patterns, and semgrep does not apply --exclude to them.
+	if len(targets) == 0 {
+		for _, pattern := range opts.ExcludePatterns {
+			if pattern = strings.TrimSpace(pattern); pattern != "" {
+				args = append(args, "--exclude", pattern)
+			}
 		}
 	}
 	if opts.MaxFileMB > 0 {
 		limit := min(int64(opts.MaxFileMB)*1024*1024, semgrepDefaultMaxTargetBytes)
 		args = append(args, "--max-target-bytes", strconv.FormatInt(limit, 10))
 	}
-	return append(args, opts.TargetPath)
+	if len(targets) == 0 {
+		return append(args, opts.TargetPath)
+	}
+	return append(args, targets...)
 }
 
 // resolveRulesDir returns the directory of YAML rules to pass to semgrep.
@@ -243,7 +342,7 @@ func normalize(results []sarifInputResult, sarifMeta, yamlMeta map[string]ruleMe
 		uf := findings.UnifiedFinding{
 			SourceEngine:  "semgrep",
 			Reachable:     findings.ReachableUnknown,
-			RawIdentifier: r.RuleID,
+			RawIdentifier: stableRuleID(r.RuleID, yamlMeta),
 		}
 
 		// Location from first entry.

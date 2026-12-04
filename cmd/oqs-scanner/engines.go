@@ -21,6 +21,7 @@ import (
 
 	"github.com/jimbo111/open-quantum-secure/pkg/config"
 	"github.com/jimbo111/open-quantum-secure/pkg/enginemgr"
+	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/orchestrator"
 )
 
@@ -141,6 +142,31 @@ func pathInside(dir, root string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
+// engineFact is what an engine instance says about itself.
+type engineFact struct {
+	tier      string
+	languages string
+}
+
+// liveEngineFacts returns tier and supported languages per engine name as
+// reported by the engine implementations (for ast-grep: the languages of
+// the embedded rule files). Empty when the engines cannot be constructed.
+func liveEngineFacts() map[string]engineFact {
+	facts := map[string]engineFact{}
+	orch, err := buildOrchestrator("")
+	if err != nil {
+		return facts
+	}
+	for _, e := range orch.Engines() {
+		langs := strings.Join(e.SupportedLanguages(), ", ")
+		if langs == "" && e.Tier() == engines.Tier5Network {
+			langs = "(network)"
+		}
+		facts[e.Name()] = engineFact{tier: tierLabel(e.Tier()), languages: langs}
+	}
+	return facts
+}
+
 func enginesListCmd() *cobra.Command {
 	var asJSON bool
 
@@ -170,6 +196,10 @@ func enginesListCmd() *cobra.Command {
 				infoByName[e.Name] = e
 			}
 
+			// Tier and languages come from the engines themselves, the same
+			// source `version` and `scan` print, so the three cannot disagree.
+			live := liveEngineFacts()
+
 			for _, s := range statuses {
 				info := infoByName[s.Name]
 
@@ -180,9 +210,13 @@ func enginesListCmd() *cobra.Command {
 					versionStr = s.Version
 				}
 
+				tier := tierLabel(engines.Tier(info.Tier))
 				langs := strings.Join(info.Languages, ", ")
-				fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n",
-					s.Name, info.Tier, statusStr, versionStr, langs)
+				if fact, ok := live[s.Name]; ok {
+					tier, langs = fact.tier, fact.languages
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+					s.Name, tier, statusStr, versionStr, langs)
 			}
 
 			return w.Flush()
