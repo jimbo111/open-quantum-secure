@@ -488,7 +488,7 @@ findings on added or modified lines.
 | `anssi-guide-pqc` | ANSSI (France) | Hybrid PQC + classical expected for key establishment (warn) |
 | `eu-pqc-roadmap` | NIS Cooperation Group (EU) | Coordinated Implementation Roadmap: inventory and first steps by end-2026, high-risk systems by 2030, the rest by 2035 as far as feasible |
 | `canada-cccs` | CCCS (Canada) | ITSM.40.001: departmental plans by April 2026, high-priority systems by end-2031, remaining systems by end-2035 |
-| `us-eo-14412` | White House / OMB (US federal) | EO 14412 and OMB M-26-15, read for high-value assets: post-quantum key establishment by end-2030, signatures by end-2031, TLS 1.3 by 2030-01-02 |
+| `us-eo-14412` | White House / OMB (US federal) | EO 14412 and OMB M-26-15, read for high-value assets: post-quantum key establishment by end-2030, signatures by end-2031, TLS 1.3 by 2030-01-02. Migrations due on those dates are warnings until the date passes; classically deprecated algorithms and SSL/TLS 1.0–1.1 fail now. |
 | `nsa-pqc-immediate-actions` | NSA | Six-action checklist: inventory, TLS 1.3 with post-quantum or hybrid key exchange, certificate reissue, PQC-capable library versions. Firmware signing and non-upgradable equipment are not evaluated. |
 
 ```bash

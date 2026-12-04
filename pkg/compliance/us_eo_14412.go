@@ -43,10 +43,13 @@ package compliance
 //     TLS 1.2 fallback finding, TLS 1.2-or-earlier sessions seen by the
 //     probe, and TLS-version pins in configuration or code.
 //
-// Severity follows the model the other frameworks use: a required migration
-// is a blocking violation that carries its (possibly future) deadline — the
-// same way cnsa-2.0 and nist-ir-8547 report RSA today with a 2030 date. Once
-// a deadline has passed the message says so.
+// Severity follows the deadline. A violation whose deadline is still ahead
+// (RSA key exchange against 2030-12-31, TLS 1.2 against 2030-01-02) is a
+// warning: it is reported with its date but does not fail the run. Anything
+// due today (classically deprecated algorithms, SSL and TLS 1.0/1.1) blocks,
+// and each future violation starts blocking on its own the day after its
+// date, without a code change (see eoSeverity). This differs from cnsa-2.0 and
+// nist-ir-8547, which block on future deadlines.
 
 import (
 	"regexp"
@@ -135,6 +138,7 @@ func (usEO14412Framework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 					" requires it on high-value assets and high-impact systems by "+deadline, deadline),
 				deadline,
 				"Move to a library release that provides NIST-standardised PQC (ML-KEM, ML-DSA, SLH-DSA) and switch the affected usage to it"); v != nil {
+				v.Severity = eoSeverity(deadline)
 				violations = append(violations, *v)
 			}
 			continue
@@ -183,6 +187,16 @@ func (usEO14412Framework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 	return violations
 }
 
+// eoSeverity is the severity of a migration violation with a future EO
+// deadline: a warning while the date has not passed (the deadline day itself
+// is still in time), blocking from the day after.
+func eoSeverity(deadline string) string {
+	if deadlinePassed(deadline) {
+		return ""
+	}
+	return SeverityWarn
+}
+
 func init() {
 	Register(usEO14412Framework{})
 	RegisterAlias("eo-14412", "us-eo-14412")
@@ -204,6 +218,7 @@ func eoQuantumVulnerable(f *findings.UnifiedFinding) Violation {
 				" requires post-quantum key establishment on high-value assets and high-impact systems by "+d+
 				" (other federal systems: "+eo14412GeneralDate+", "+nsm10Source+" goal)", d),
 			Deadline:    d,
+			Severity:    eoSeverity(d),
 			Remediation: "Migrate to ML-KEM (FIPS 203): a hybrid group such as X25519MLKEM768 or SecP384r1MLKEM1024, or pure ML-KEM",
 		}
 	case findingUse(f) == useSignature || f.HNDLRisk == "deferred":
@@ -215,6 +230,7 @@ func eoQuantumVulnerable(f *findings.UnifiedFinding) Violation {
 				" requires post-quantum signatures on high-value assets and high-impact systems by "+d+
 				" (other federal systems: "+eo14412GeneralDate+", "+nsm10Source+" goal)", d),
 			Deadline:    d,
+			Severity:    eoSeverity(d),
 			Remediation: "Migrate to ML-DSA (FIPS 204) or SLH-DSA (FIPS 205); LMS/XMSS (SP 800-208) for firmware and software signing",
 		}
 	default:
@@ -226,6 +242,7 @@ func eoQuantumVulnerable(f *findings.UnifiedFinding) Violation {
 				eo14412Source+" requires migration on high-value assets and high-impact systems by "+d+
 				" for key establishment and "+eo14412SignatureDate+" for signatures — the earlier date is applied", d),
 			Deadline: d,
+			Severity: eoSeverity(d),
 			Remediation: "Migrate to ML-KEM (FIPS 203) where this is used for key establishment or encryption, " +
 				"and to ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) where it is used for signatures",
 		}
@@ -244,11 +261,16 @@ func eoTLSViolation(f *findings.UnifiedFinding, why string) Violation {
 		msg = why + "; this protocol version is already disallowed on classical grounds (NIST SP 800-52), and " +
 			eo14306Source + " requires TLS 1.3 by " + eo14412TLS13Date
 	}
+	severity := eoSeverity(deadline)
+	if f.QuantumRisk == findings.QRDeprecated {
+		severity = "" // already disallowed: blocks today
+	}
 	return Violation{
 		Algorithm:   violationAlgorithm(f),
 		Rule:        "us-eo14412-tls-below-1.3",
 		Message:     overdueNote(msg, deadline),
 		Deadline:    deadline,
+		Severity:    severity,
 		Remediation: tls13Remediation,
 	}
 }
