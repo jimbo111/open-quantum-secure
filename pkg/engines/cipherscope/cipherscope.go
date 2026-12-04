@@ -69,20 +69,27 @@ func (e *Engine) Scan(ctx context.Context, opts engines.ScanOptions) ([]findings
 	}
 
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, e.binaryPath, args...)
-	cmd.Stderr = &stderr
-	// Bound ctx-cancel cleanup. Critical with StdoutPipe+bufio.Scanner —
-	// a grand-child holding stdout open would hang scanner.Scan() past
-	// ctx cancel. See audit F1.
-	cmd.WaitDelay = 2 * time.Second
-
-	stdout, err := cmd.StdoutPipe()
+	var stdout io.ReadCloser
+	cmd, err := engines.StartRetrying(ctx, func() (*exec.Cmd, error) {
+		stderr.Reset()
+		cmd := exec.CommandContext(ctx, e.binaryPath, args...)
+		cmd.Stderr = &stderr
+		// Bound ctx-cancel cleanup. Critical with StdoutPipe+bufio.Scanner —
+		// a grand-child holding stdout open would hang scanner.Scan() past
+		// ctx cancel. See audit F1.
+		cmd.WaitDelay = 2 * time.Second
+		pipe, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, fmt.Errorf("cipherscope stdout pipe: %w", err)
+		}
+		stdout = pipe
+		return cmd, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("cipherscope stdout pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("cipherscope start: %w", err)
+		if cmd != nil {
+			return nil, fmt.Errorf("cipherscope start: %w", err)
+		}
+		return nil, err
 	}
 
 	var result []findings.UnifiedFinding

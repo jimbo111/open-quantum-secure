@@ -1,6 +1,7 @@
 package engines
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -286,15 +287,18 @@ func runVersionProbe(parent context.Context, binaryPath string, combined bool) s
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, binaryPath, versionProbeArgs(binaryPath)...)
-	cmd.Env = append(os.Environ(), probeEnv...)
-	var out []byte
-	var err error
-	if combined {
-		out, err = cmd.CombinedOutput()
-	} else {
-		out, err = cmd.Output()
-	}
+	var buf bytes.Buffer
+	err := runRetrying(ctx, func() (*exec.Cmd, error) {
+		buf.Reset()
+		cmd := exec.CommandContext(ctx, binaryPath, versionProbeArgs(binaryPath)...)
+		cmd.Env = append(os.Environ(), probeEnv...)
+		cmd.Stdout = &buf
+		if combined {
+			cmd.Stderr = &buf
+		}
+		return cmd, nil
+	})
+	out := buf.Bytes()
 	if err != nil {
 		return "unknown"
 	}

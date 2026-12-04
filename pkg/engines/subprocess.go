@@ -40,7 +40,8 @@ const (
 //     the pipe open would otherwise block cmd.Wait() past SIGKILL);
 //   - stdout is capped at MaxSubprocessStdout and stderr at 64 KB;
 //   - stderr is returned already passed through RedactStderr, safe to embed
-//     in error messages.
+//     in error messages;
+//   - a start that fails with ETXTBSY is retried briefly (see StartRetrying).
 //
 // Exit-code policy, empty-output policy, and error wording stay with the
 // caller: stdout bytes and the raw run error are returned untouched.
@@ -74,14 +75,15 @@ func RunSubprocessDir(ctx context.Context, dir, binary string, args ...string) (
 	stderrBuf := &headTailBuffer{head: stderrHeadBytes, tail: stderrTailBytes}
 	stdoutBuf := &limitedBuffer{limit: MaxSubprocessStdout, onExceed: cancel}
 
-	cmd := exec.CommandContext(ctx, subprocessBinary(dir, binary), args...)
-	cmd.Dir = dir
-	cmd.Stdout = stdoutBuf
-	cmd.Stderr = stderrBuf
-	cmd.WaitDelay = 2 * time.Second
-	configureProcessGroup(cmd)
-
-	runErr := cmd.Run()
+	runErr := runRetrying(ctx, func() (*exec.Cmd, error) {
+		cmd := exec.CommandContext(ctx, subprocessBinary(dir, binary), args...)
+		cmd.Dir = dir
+		cmd.Stdout = stdoutBuf
+		cmd.Stderr = stderrBuf
+		cmd.WaitDelay = 2 * time.Second
+		configureProcessGroup(cmd)
+		return cmd, nil
+	})
 	if stdoutBuf.exceeded {
 		runErr = fmt.Errorf("%w (%d bytes)", ErrSubprocessOutputTooLarge, stdoutBuf.limit)
 	}
@@ -102,12 +104,14 @@ func RunSubprocessNoStdout(ctx context.Context, binary string, args ...string) (
 // RunSubprocessDir.
 func RunSubprocessNoStdoutDir(ctx context.Context, dir, binary string, args ...string) (redactedStderr string, runErr error) {
 	stderrBuf := &headTailBuffer{head: stderrHeadBytes, tail: stderrTailBytes}
-	cmd := exec.CommandContext(ctx, subprocessBinary(dir, binary), args...)
-	cmd.Dir = dir
-	cmd.Stderr = stderrBuf
-	cmd.WaitDelay = 2 * time.Second
-	configureProcessGroup(cmd)
-	runErr = cmd.Run()
+	runErr = runRetrying(ctx, func() (*exec.Cmd, error) {
+		cmd := exec.CommandContext(ctx, subprocessBinary(dir, binary), args...)
+		cmd.Dir = dir
+		cmd.Stderr = stderrBuf
+		cmd.WaitDelay = 2 * time.Second
+		configureProcessGroup(cmd)
+		return cmd, nil
+	})
 	return RedactStderr(stderrBuf.String()), runErr
 }
 
