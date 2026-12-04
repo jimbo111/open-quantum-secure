@@ -28,12 +28,12 @@
 **OQS Scanner** builds a cryptographic inventory of your software and
 infrastructure and tells you what a quantum computer will break. It reads
 config files, checked-in keys and certificates, and source code (through
-ast-grep or semgrep), plus binaries and live TLS/SSH endpoints or
+ast-grep and other source engines), plus binaries and live TLS/SSH endpoints or
 Zeek/Suricata logs when you point it at them. Every finding is classified for
 quantum risk and mapped to a NIST-standardized replacement (ML-KEM, ML-DSA,
 SLH-DSA), with a migration snippet where one applies. The results come out as
 a 0–100 Quantum Readiness Score, a CycloneDX 1.7 CBOM, SARIF for code
-scanning, and checks against seven national and industry compliance
+scanning, and checks against eleven national and industry compliance
 frameworks. It is a single Go binary with no backend. Only the probes you
 enable, and the optional CT lookup, touch the network.
 
@@ -51,7 +51,7 @@ curl -sSL https://raw.githubusercontent.com/jimbo111/open-quantum-secure/main/in
 go install github.com/jimbo111/open-quantum-secure/cmd/oqs-scanner@latest
 git clone https://github.com/jimbo111/open-quantum-secure.git && cd open-quantum-secure && go build -o oqs-scanner ./cmd/oqs-scanner
 
-# 2. Scan a repository (--path is required)
+# 2. Scan a repository (the current directory unless you name one)
 oqs-scanner scan --path .
 
 # 3. See which engines are available and what coverage you are missing
@@ -63,8 +63,11 @@ oqs-scanner engines doctor
 > **config-scanner** for config files and **keyfile** for keys and
 > certificates. To find crypto API calls in **source code**, install
 > [ast-grep](https://ast-grep.github.io/) (`cargo install ast-grep` or
-> `npm i -g @ast-grep/cli`) and/or [semgrep](https://semgrep.dev/)
-> (`pip install semgrep`). The scanner picks them up from `PATH`.
+> `npm i -g @ast-grep/cli`). The scanner picks it up from `PATH`, along with
+> cipherscope and cryptoscan if you have them.
+> [semgrep](https://semgrep.dev/) is opt-in: it runs only when you name it
+> with `--engine`. Without any source engine the scan says so, and
+> `--require-source-engine` turns that into exit code 2.
 > **Binary** scanning needs `--scan-type binary` or `--scan-type all`. The
 > **network** engines run only when you give them targets or logs
 > (`--tls-targets`, `--ssh-targets`, `--ct-lookup-targets`, `--zeek-ssl-log`,
@@ -76,6 +79,7 @@ A few common runs:
 oqs-scanner scan --path . --format html --output report.html          # shareable report
 oqs-scanner scan --path . --format cbom --output cbom.json             # CycloneDX 1.7 CBOM
 oqs-scanner scan --path . --compliance cnsa-2.0,ncsc-uk                # policy check, exit 1 on violations
+oqs-scanner scan --path . --baseline main.json --fail-on high          # fail only on findings not in an earlier report
 oqs-scanner scan --path . --tls-targets api.example.com:443 --deep-probe   # does the server offer ML-KEM?
 oqs-scanner scan --path . --scan-type all --binary-path ./dist/app     # source files + binary artifacts
 ```
@@ -115,11 +119,12 @@ flowchart LR
     subgraph OUT["Outputs (--format)"]
         direction TB
         O1["table · json · csv"]
-        O2["sarif · html"]
+        O2["sarif · html · junit"]
         O3["cbom (CycloneDX 1.7)"]
+        O4["github · gitlab-sast<br/>gitlab-codequality"]
     end
 
-    COMP["Compliance (--compliance)<br/>cnsa-2.0 · nist-ir-8547 · pci-dss-4.0<br/>bsi-tr-02102 · ncsc-uk · asd-ism · anssi-guide-pqc<br/>eu-pqc-roadmap · canada-cccs"] --> EXIT["Exit code<br/>0 clean · 1 policy · 2 error"]
+    COMP["Compliance (--compliance)<br/>cnsa-2.0 · nist-ir-8547 · pci-dss-4.0<br/>bsi-tr-02102 · ncsc-uk · asd-ism · anssi-guide-pqc<br/>eu-pqc-roadmap · canada-cccs<br/>us-eo-14412 · nsa-pqc-immediate-actions"] --> EXIT["Exit code<br/>0 clean · 1 policy · 2 error"]
 ```
 
 The orchestrator runs every selected engine, merges their findings, and
@@ -140,8 +145,8 @@ own licenses. The scanner never bundles them and only discovers them on
 |---|---|---|---|
 | `config-scanner` | embedded | always | YAML, JSON, `.properties`, `.env`, TOML, XML, INI, HCL, plus nginx/Apache/sshd/krb5/IPsec crypto directives |
 | `keyfile` | embedded | always | PEM/DER private keys, public keys, certificates and OpenSSH keys checked into the tree |
-| `astgrep` | external | `ast-grep` on `PATH` | AST pattern rules. The bundled rule packs cover Go, Java, JavaScript/TypeScript, Python and C/OpenSSL. |
-| `semgrep` | external | `semgrep` on `PATH` | Data-flow/taint rules (key sizes, keygen calls) |
+| `astgrep` | external | `ast-grep` on `PATH` | AST pattern rules. The bundled rule packs cover Go, Java, JavaScript/TypeScript, Python, Rust, C#, C and C++ (OpenSSL). |
+| `semgrep` | external | `semgrep` on `PATH` **and** named with `--engine` | Pattern rules (key sizes, keygen calls). Not part of the default engine set. |
 | `cipherscope`, `cryptoscan` | external | binary installed | Pattern scanners for many languages |
 | `cryptodeps`, `syft`, `cdxgen` | external | binary installed | Dependency/SBOM crypto inventory |
 | `cbomkit-theia` | external | binary installed | Certificates, private keys and `openssl.cnf` TLS settings in a directory tree |
@@ -160,7 +165,9 @@ Three things the adapters decide for you:
 - cryptodeps runs with `--offline`, so a scan makes no network requests and uses the package database built into the binary. Run `cryptodeps update` yourself to download the larger one. It reads `go.mod`, `package.json`, `requirements.txt`, `pyproject.toml` and `pom.xml`.
 - cbomkit-theia is run as `cbomkit-theia dir <path>`; it creates `~/.cbomkit-theia/config.yaml` on first use and honours a `.cbomkitignore` in the scanned directory.
 
-Pick a subset with `--engine config-scanner,keyfile`. `oqs-scanner engines list`
+Pick a subset with `--engine config-scanner,keyfile`; the list replaces the
+default set, so to add semgrep name it next to the engines you want
+(`--engine astgrep,semgrep,config-scanner,keyfile`). `oqs-scanner engines list`
 shows what is installed, and `oqs-scanner engines doctor` shows install hints
 for anything missing.
 
@@ -191,7 +198,12 @@ and C#, and for nginx, Apache and HAProxy configs.
 to 0 on large repos. Any critical quantum-vulnerable finding caps the score at
 84 (B), and any vulnerable one at 94 (A); PQC-safe usage earns a small bonus. Set
 `--data-lifetime-years N` or `--sector medical|finance|state|gov|infra|telecom|code|generic`
-to weigh harvest-now-decrypt-later risk for long-lived data.
+to weigh harvest-now-decrypt-later risk for long-lived data. Findings in
+test, fixture, example and generated files are reported and marked
+(`testFile` / `generatedFile`), but by default they are not scored and do not
+fail `--fail-on`, the policy or `--compliance`; `--include-tests` counts them.
+A Python `hashlib` call that passes `usedforsecurity=False` is reported as an
+informational non-security use and is not scored either.
 
 **Crypto-agility.** The QRS says how much quantum-vulnerable cryptography
 you have; the agility report says how hard it is to swap. NIST CSWP 39
@@ -246,7 +258,7 @@ $ echo $?
 ## 📚 Reference
 
 <details>
-<summary><b>📤 Output formats</b> — <code>--format table|json|csv|sarif|cbom|html</code></summary>
+<summary><b>📤 Output formats</b> — <code>--format table|json|csv|sarif|cbom|html|junit|github|gitlab-sast|gitlab-codequality</code></summary>
 
 <br>
 
@@ -257,9 +269,24 @@ oqs-scanner scan --path . --format csv       # RFC 4180, CRLF, formula-injection
 oqs-scanner scan --path . --format sarif     # SARIF 2.1.0 for GitHub code scanning / IDEs
 oqs-scanner scan --path . --format cbom      # CycloneDX 1.7 CBOM
 oqs-scanner scan --path . --format html      # standalone HTML report
+oqs-scanner scan --path . --format junit     # JUnit XML, one test case per finding
+oqs-scanner scan --path . --format github    # GitHub Actions ::error / ::warning annotations
+oqs-scanner scan --path . --format gitlab-sast          # GitLab security report
+oqs-scanner scan --path . --format gitlab-codequality   # GitLab Code Quality report
 ```
 
-- `--output FILE` writes to a file instead of stdout.
+- `--output FILE` writes to a file instead of stdout. `cyclonedx` is an alias
+  for `cbom`.
+- `--output-format format=path` (repeatable) writes more reports from the
+  same scan: `--format sarif --output oqs.sarif --output-format json=oqs.json`.
+- Every finding has a `ruleId` (keyed by algorithm family, for example
+  `OQS-ALG-RSA`) and a `fingerprint` that survives line shifts and does not
+  depend on the checkout path or on which engines ran. `--baseline` matches
+  on it. JSON paths are relative to `target`.
+- The table hides quantum-safe and info findings behind a count; `--all`
+  lists them, `--min-severity` hides lower severities (display only), and
+  `--explain` prints the fix, target algorithm and a migration example under
+  each finding.
 - `--sign-cbom` wraps the CBOM in an envelope signed with an ephemeral
   Ed25519 key. It is an integrity checksum only, not provenance: the public
   key ships inside the envelope, so anyone who edits the CBOM can re-sign it.
@@ -283,12 +310,15 @@ oqs-scanner scan --path . --format html      # standalone HTML report
 
 | Flag | What it does |
 |---|---|
-| `--path DIR` | Directory to scan (required) |
+| `--path DIR` | Directory to scan; also accepted as an argument (`scan ./services/api`). Defaults to the current directory. |
 | `--scan-type source\|binary\|all` | `source` (default) runs the file engines. `binary` runs only the binary scanner, and `all` runs everything. |
 | `--binary-path PATH` | Binary artifacts to scan (repeatable; needs `--scan-type binary` or `all`) |
 | `--quick` | Fast pass: only the Tier 1 pattern/AST engines (skips taint, SBOM, binary engines and the impact graph) |
-| `--engine a,b` | Run only the named engines |
+| `--engine a,b` | Run only the named engines (default: all available ones except semgrep, which runs only when named) |
+| `--require-source-engine` | Exit 2 when source files are present but no source-code engine is available |
 | `--exclude "vendor/**"` | Glob patterns to skip |
+| `--include-vendored` | Also scan the directories skipped by default (`node_modules`, `vendor`, `third_party`, `dist`, `build`, `target`, `__pycache__`, `.git`, `.venv`, `venv`, `*.min.js`) |
+| `--include-tests` | Count findings in test, fixture, example and generated files toward the score, `--fail-on`, policy and `--compliance` (default: reported and marked only) |
 | `--max-file-mb 50` | Skip files larger than this |
 | `--timeout 300` | Scan timeout in seconds (0 = none) |
 | `--incremental` / `--no-cache` / `--cache-path` | Re-scan only changed files using a local cache, or force a full scan |
@@ -296,8 +326,9 @@ oqs-scanner scan --path . --format html      # standalone HTML report
 | `--data-lifetime-years N` | Data shelf life for HNDL and QRS weighting (must be > 0 when set) |
 | `--sector NAME` | Shelf-life preset: `medical`=30y, `finance`=7y, `state`=50y, `gov`=25y, `infra`=20y, `telecom`=10y, `code`=5y, `generic`=10y |
 | `--no-config` | Ignore `.oqs-scanner.yaml` in the scanned repo (use in CI) |
-| `--offline` / `--no-network` | Turn off the TLS probe, SSH probe and CT lookup. `--webhook-url`, `--upload` and `--remote-cache` still connect if you set them. |
-| `--verbose` | Detailed progress on stderr |
+| `--offline` | Turn off the TLS probe, SSH probe and CT lookup. `--webhook-url`, `--upload` and `--remote-cache` still connect if you set them. |
+| `--all` / `--min-severity LEVEL` / `--explain` | Table display: list safe and info findings too, hide findings below a severity, print the recommended fix under each finding |
+| `-q`, `--quiet` / `--verbose` | Print only results, warnings and errors, or more detail (per-engine timings and counts) on stderr |
 
 </details>
 
@@ -359,6 +390,7 @@ needs.
 | Flag | What it does |
 |---|---|
 | `--compliance id[,id]` | Enforce one or more frameworks, or `all` |
+| `--baseline FILE` | An earlier `--format json` or `sarif` report. Findings already in it are marked `unchanged` and are not evaluated by `--fail-on`, policy or `--compliance`; only new findings can fail the run. A report from a version with an older fingerprint format is rejected. |
 | `--ci-mode blocking\|advisory\|silent` | `blocking` (default) exits 1 on violations. `advisory` warns and exits 0. `silent` prints no policy output and exits 0. |
 | `--fail-on critical\|high\|medium\|low` | Exit 1 if any finding is at or above this severity |
 | `--min-agility N` | Exit 1 if the crypto-agility score (0–100) is below `N`; also `policy.minAgility` in the config file |
@@ -368,8 +400,18 @@ needs.
 | Exit code | Meaning |
 |---|---|
 | `0` | Scan completed and no policy violations |
-| `1` | Scan completed, but `--fail-on` or a blocking compliance check failed |
-| `2` | The scan itself failed (bad path or flag, config error, all engines failed) |
+| `1` | Scan completed, but `--fail-on`, the policy, `--min-agility` or a blocking compliance check failed |
+| `2` | The scan itself failed (bad path or flag, config error, all engines failed, or `--require-source-engine` with no source engine) |
+
+Findings in test, fixture, example and generated files, and declared
+non-security uses (`usedforsecurity=False`), do not fail any of these gates;
+`--include-tests` brings the former back in. Inside GitHub Actions a run
+with `--fail-on` also prints `::error` annotations (`::warning` in advisory
+mode) for the findings that fail it.
+
+`oqs-scanner diff` scans only changed files: `--base REF`, `--staged`
+(pre-commit) or `--changed-files FILE`, and `--changed-lines-only` keeps only
+findings on added or modified lines.
 
 </details>
 
@@ -389,6 +431,8 @@ needs.
 | `anssi-guide-pqc` | ANSSI (France) | Hybrid PQC + classical expected for key establishment (warn) |
 | `eu-pqc-roadmap` | NIS Cooperation Group (EU) | Coordinated Implementation Roadmap: inventory and first steps by end-2026, high-risk systems by 2030, the rest by 2035 as far as feasible |
 | `canada-cccs` | CCCS (Canada) | ITSM.40.001: departmental plans by April 2026, high-priority systems by end-2031, remaining systems by end-2035 |
+| `us-eo-14412` | White House / OMB (US federal) | EO 14412 and OMB M-26-15, read for high-value assets: post-quantum key establishment by end-2030, signatures by end-2031, TLS 1.3 by 2030-01-02 |
+| `nsa-pqc-immediate-actions` | NSA | Six-action checklist: inventory, TLS 1.3 with post-quantum or hybrid key exchange, certificate reissue, PQC-capable library versions. Firmware signing and non-upgradable equipment are not evaluated. |
 
 ```bash
 oqs-scanner scan --path . --compliance all
@@ -399,7 +443,8 @@ Violations carry a rule ID and a severity (`error` or `warn`). Frameworks
 often disagree. `X25519MLKEM768` satisfies BSI's and ANSSI's hybrid
 guidance, but fails CNSA 2.0 (`cnsa2-hybrid-sub-1024`) and ASD ISM
 (`asd-hybrid-sub-1024`). `compliance-report` writes one markdown report per
-framework, joined with `---`.
+framework, joined with `---`. Both commands evaluate production code only
+unless you pass `--include-tests`.
 
 </details>
 
@@ -421,16 +466,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0              # required for mode: diff (needs the base ref)
+          fetch-depth: 0              # optional: in diff mode the action fetches the base branch tip itself
       - name: OQS Scanner
         id: scan
         uses: jimbo111/open-quantum-secure@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DIFF_BASE: origin/${{ github.base_ref }}   # diff mode base; defaults to origin/main
         with:
           path: '.'
-          mode: 'diff'                # or 'full'
+          mode: 'diff'                # or 'full'; diff compares against the PR base branch (input 'base' overrides)
           format: 'sarif'
           compliance: 'cnsa-2.0,nist-ir-8547'   # any IDs from the table above, or 'all'
           ci-mode: 'advisory'         # switch to 'blocking' once you are ready to gate merges
@@ -445,12 +489,16 @@ jobs:
           category: oqs-quantum-crypto
 ```
 
-Inputs: `path`, `mode` (`full`/`diff`), `format`, `fail-on`, `no-config`
-(default `true`), `upload-sarif`, `pr-comment`, `compliance`, `ci-mode`,
-`data-lifetime-years`, `webhook-url`, `tls-targets`, `tls-insecure`,
-`tls-strict`, `api-key`. Outputs: `quantum-readiness-score`, `finding-count`,
-`critical-count`, `cbom-path`, `sarif-path`. The action image ships ast-grep
-and semgrep, so CI runs get source-code coverage without extra setup.
+Inputs: `path`, `mode` (`full`/`diff`), `base`, `baseline`, `exclude`,
+`extra-args`, `format`, `fail-on`, `no-config` (default `true`),
+`upload-sarif`, `pr-comment`, `compliance`, `ci-mode`, `data-lifetime-years`,
+`webhook-url`, `tls-targets`, `tls-insecure`, `tls-strict`, `api-key`.
+Outputs: `quantum-readiness-score`, `finding-count`, `critical-count`,
+`quantum-vulnerable-count`, `new-finding-count`, `json-path`, `cbom-path`,
+`sarif-path`. The action image ships ast-grep, so CI runs get source-code
+coverage without extra setup; semgrep is in the image too but runs only when
+`extra-args` names it with `--engine`. The step summary shows the headline
+numbers and the top findings (new ones when `baseline` is set).
 
 **GitLab CI**
 
@@ -466,6 +514,24 @@ oqs-scan:
     OQS_MR_NOTE: "true"     # post a merge-request note
 ```
 
+The template also takes `OQS_MODE`, `OQS_DIFF_BASE`, `OQS_FAIL_ON`,
+`OQS_EXCLUDE` and `OQS_BASELINE`, and writes GitLab SAST and Code Quality
+reports next to the SARIF file.
+
+**pre-commit**
+
+```yaml
+repos:
+  - repo: https://github.com/jimbo111/open-quantum-secure
+    rev: <tag or commit>
+    hooks:
+      - id: oqs-scanner            # builds from source (needs Go); oqs-scanner-system uses the binary on PATH
+```
+
+The hook runs `oqs-scanner diff --staged --quick --fail-on high
+--changed-lines-only`: it fails the commit when a staged line introduces a
+high or critical finding.
+
 </details>
 
 <details>
@@ -475,6 +541,7 @@ oqs-scan:
 
 ```bash
 oqs-scanner diff --path . --base main            # PR mode: scan only files changed since a ref
+oqs-scanner diff --staged --fail-on high         # pre-commit: scan the staged files
 oqs-scanner compliance-report --compliance all   # markdown compliance report
 oqs-scanner dashboard                            # local dashboard on http://127.0.0.1:8899
 oqs-scanner trends  --project my-org/my-repo     # QRS trend over recent scans
@@ -498,7 +565,8 @@ reads local history only and sends no telemetry.
 <br>
 
 **Why did my scan find nothing in my source code?**
-Source analysis needs ast-grep or semgrep on `PATH`. The scan prints a
+Source analysis needs a source engine on `PATH`: ast-grep, cipherscope or
+cryptoscan (semgrep runs only when named with `--engine`). The scan prints a
 `Note:` line listing the missing engines and the coverage you lose. Run
 `oqs-scanner engines doctor`.
 

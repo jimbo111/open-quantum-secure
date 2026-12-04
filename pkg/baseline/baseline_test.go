@@ -9,7 +9,7 @@ import (
 )
 
 func TestParse_JSONReport(t *testing.T) {
-	set, err := Parse([]byte(`{"schemaVersion":"2","findings":[{"fingerprint":"aa"},{"fingerprint":"bb"},{"fingerprint":"aa"}]}`))
+	set, err := Parse([]byte(`{"schemaVersion":"2","fingerprintVersion":"2","findings":[{"fingerprint":"aa"},{"fingerprint":"bb"},{"fingerprint":"aa"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,10 +63,29 @@ func TestParse_Rejects(t *testing.T) {
 	}
 }
 
+// Fingerprints of an earlier format never match a current scan; the report
+// is refused rather than turning every existing finding into a new one.
+func TestParse_RejectsOlderFingerprintFormat(t *testing.T) {
+	for _, doc := range []string{
+		`{"schemaVersion":"2","findings":[{"fingerprint":"aa"}]}`,
+		`{"schemaVersion":"2","fingerprintVersion":"1","findings":[{"fingerprint":"aa"}]}`,
+		`{"runs":[{"results":[{"partialFingerprints":{"oqsFingerprint/v1":"aa"}}]}]}`,
+		`{"runs":[{"results":[{"partialFingerprints":{"oqsFingerprint/v1":"aa"}},{"partialFingerprints":{"` + FingerprintKey + `":"bb"}}]}]}`,
+	} {
+		_, err := Parse([]byte(doc))
+		if !errors.Is(err, ErrOldFingerprints) {
+			t.Errorf("%s: err = %v, want ErrOldFingerprints", doc, err)
+		}
+	}
+	if FingerprintKey != "oqsFingerprint/v2" {
+		t.Errorf("FingerprintKey = %q", FingerprintKey)
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "base.json")
-	if err := os.WriteFile(p, []byte(`{"findings":[{"fingerprint":"aa"}]}`), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(`{"fingerprintVersion":"2","findings":[{"fingerprint":"aa"}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	set, err := Load(p)

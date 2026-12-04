@@ -120,6 +120,13 @@ type UnifiedFinding struct {
 	TargetStandard   string            `json:"targetStandard,omitempty"`   // NIST standard reference
 	MigrationSnippet *MigrationSnippet `json:"migrationSnippet,omitempty"` // language-specific PQC migration example
 
+	// NonSecurityUse is true when the call site itself declares that the
+	// algorithm is not used as a security control (Python hashlib's
+	// usedforsecurity=False: a checksum or cache key). Such a finding is
+	// reported, rated informational when the algorithm is a deprecated one,
+	// and neither scored nor evaluated for compliance (see SecurityUseOnly).
+	NonSecurityUse bool `json:"nonSecurityUse,omitempty"`
+
 	// CountNonProduction is set on every finding of a scan run with
 	// --include-tests: test/generated findings are then scored and gated
 	// like production code (see IsNonProduction). Never serialized.

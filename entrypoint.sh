@@ -306,6 +306,10 @@ if b:
 
 rank = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
 top = [f for f in ff if f.get('severity') in rank and f.get('quantumRisk') not in ('quantum-safe', 'quantum-resistant')]
+# Test, fixture, example and generated files are neither scored nor gated
+# unless the scan ran with --include-tests; keep them out of the list too.
+if not d.get('includeTests'):
+    top = [f for f in top if not (f.get('testFile') or f.get('generatedFile'))]
 if b:
     top = [f for f in top if f.get('baselineState') != 'unchanged']
 top.sort(key=lambda f: rank[f.get('severity')])

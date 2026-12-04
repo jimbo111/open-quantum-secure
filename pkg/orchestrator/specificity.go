@@ -210,7 +210,7 @@ func foldTarget(entries []foldEntry, i int) string {
 	return best.spelling
 }
 
-func isNameSep(c byte) bool { return c == '-' || c == '_' || c == '/' || c == ' ' }
+func isNameSep(c byte) bool { return quantum.IsNameSeparator(c) }
 
 // firstNameToken returns the leading token of an upper-cased algorithm name
 // ("AES-128-GCM" → "AES"). Two names related by nameSpecializes always share
@@ -254,20 +254,6 @@ func nameSpecializes(general, specific string) bool {
 	return true
 }
 
-var modeTokens = map[string]bool{
-	"CBC": true, "GCM": true, "CTR": true, "ECB": true, "CFB": true, "CFB1": true,
-	"CFB8": true, "CFB128": true, "OFB": true, "CCM": true, "CCM8": true, "XTS": true,
-	"SIV": true, "OCB": true, "EAX": true, "CTS": true, "KW": true, "KWP": true, "WRAP": true,
-}
-
-// schemeTokens are padding / encoding scheme and AEAD-construction suffixes
-// that refine an algorithm without naming a second one.
-var schemeTokens = map[string]bool{
-	"PSS": true, "OAEP": true, "PKCS1": true, "PKCS1V15": true, "V1": true, "V15": true,
-	"PKCS5": true, "PKCS7": true, "NOPADDING": true, "POLY1305": true,
-	"SHA": true, "MD5": true,
-}
-
 func isDigits(s string) bool {
 	if s == "" {
 		return false
@@ -280,26 +266,11 @@ func isDigits(s string) bool {
 	return true
 }
 
-// isCurveToken recognises a curve identifier token: "P256", the bare "P" of
-// a "P-256" spelling, or any name the quantum curve catalog knows
-// ("SECP256R1", "PRIME256V1", "BRAINPOOLP384R1", "CURVE25519").
-func isCurveToken(tok string) bool {
-	if tok == "P" || (len(tok) == 4 && tok[0] == 'P' && isDigits(tok[1:])) {
-		return true
-	}
-	_, ok := quantum.CurveBits(tok)
-	return ok
-}
-
-func isQualifierToken(tok string) bool {
-	switch {
-	case isDigits(tok), modeTokens[tok], schemeTokens[tok], isCurveToken(tok):
-		return true
-	case strings.HasPrefix(tok, "SHA") && isDigits(tok[3:]): // SHA1, SHA256, SHA384, ...
-		return true
-	}
-	return false
-}
+// The qualifier vocabulary lives in pkg/quantum (see NameFamily), shared
+// with the report identity so both agree on what "the same algorithm,
+// named less specifically" means.
+func isCurveToken(tok string) bool     { return quantum.IsCurveToken(tok) }
+func isQualifierToken(tok string) bool { return quantum.IsQualifierToken(tok) }
 
 func normCurve(c string) string {
 	return strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToUpper(c))
@@ -320,7 +291,7 @@ func foldFieldsAgree(g, s foldSig) bool {
 			i++
 		case isDigits(tok):
 			sizes = append(sizes, tok)
-		case modeTokens[tok]:
+		case quantum.IsModeToken(tok):
 			modes = append(modes, tok)
 		case isCurveToken(tok):
 			curves = append(curves, tok)

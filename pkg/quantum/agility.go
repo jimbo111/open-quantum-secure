@@ -148,7 +148,9 @@ func ComputeAgility(ff []findings.UnifiedFinding, impactResult *impact.Result, e
 	// it feeds neither the dimensions nor the actions (unless the scan ran
 	// with --include-tests). Coverage is about which engines ran, so it
 	// still sees everything.
-	prod := findings.ProductionOnly(ff)
+	// Declared non-security uses (hashlib usedforsecurity=False) are not
+	// migrated either.
+	prod := findings.SecurityUseOnly(findings.ProductionOnly(ff))
 
 	dims := []AgilityDimension{
 		agilityIndirection(prod, rel, &cands),

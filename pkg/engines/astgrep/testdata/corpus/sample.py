@@ -6,19 +6,26 @@ MODULE_BITS = 1024
 
 h = hashlib.new("sha256")  # want: crypto-python-hashlib-new => SHA-256
 h = hashlib.new("sha3_256", data)  # want: crypto-python-hashlib-new => SHA3-256
-h = hashlib.new("md5", data, usedforsecurity=False)  # want: crypto-python-hashlib-new => MD5
+h = hashlib.new("md5", data, usedforsecurity=False)  # want: crypto-python-hashlib-new => MD5 nonsec
+h = hashlib.new("md5", data, usedforsecurity=True)  # want: crypto-python-hashlib-new => MD5
 names = hashlib.algorithms_available  # nohit: crypto-python-hashlib-new
 h = hashlib.sha256()  # want: crypto-python-hashlib-sha256 => SHA-256
 h = hashlib.sha256(data)  # want: crypto-python-hashlib-sha256 => SHA-256
-h = hashlib.sha256(data, usedforsecurity=False)  # want: crypto-python-hashlib-sha256 => SHA-256
+h = hashlib.sha256(data, usedforsecurity=False)  # want: crypto-python-hashlib-sha256 => SHA-256 nonsec
 f = hashlib.sha256  # nohit: crypto-python-hashlib-sha256
 h = hashlib.sha1()  # want: crypto-python-hashlib-sha1 => SHA-1
 h = hashlib.sha1(data)  # want: crypto-python-hashlib-sha1 => SHA-1
+h = hashlib.sha1(data, usedforsecurity=False)  # want: crypto-python-hashlib-sha1 => SHA-1 nonsec
 f = hashlib.sha1  # nohit: crypto-python-hashlib-sha1
 h = hashlib.md5()  # want: crypto-python-hashlib-md5 => MD5
 h = hashlib.md5(data)  # want: crypto-python-hashlib-md5 => MD5
+h = hashlib.md5(data, usedforsecurity=False)  # want: crypto-python-hashlib-md5 => MD5 nonsec
+h = hashlib.md5(usedforsecurity=False)  # want: crypto-python-hashlib-md5 => MD5 nonsec
+h = hashlib.md5(data, usedforsecurity=flag)  # want: crypto-python-hashlib-md5 => MD5
+h = hashlib.md5(tag(data, usedforsecurity=False))  # want: crypto-python-hashlib-md5 => MD5
 f = hashlib.md5  # nohit: crypto-python-hashlib-md5
 h = hashlib.sha512(data)  # want: crypto-python-hashlib-other => SHA-512
+h = hashlib.sha512(data, usedforsecurity=False)  # want: crypto-python-hashlib-other => SHA-512 nonsec
 h = hashlib.sha3_256()  # want: crypto-python-hashlib-other => SHA3-256
 h = hashlib.blake2b(data, digest_size=32)  # want: crypto-python-hashlib-other => BLAKE2b
 h = hashlib.shake_128(data)  # want: crypto-python-hashlib-other => SHAKE128

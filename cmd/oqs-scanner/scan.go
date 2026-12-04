@@ -457,7 +457,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			complianceViolationCount := 0
 			for _, fwID := range complianceFlags {
 				if fw, ok := compliance.Get(fwID); ok {
-					complianceViolationCount += len(fw.Evaluate(results))
+					complianceViolationCount += len(compliance.EvaluateScoped(fw, results, complianceInputs(results)))
 				}
 			}
 
@@ -498,10 +498,10 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 				// Skip policy and compliance output; findings saved to history only.
 			case "advisory":
 				evaluatePolicyAdvisory(cfg, failOn, gated, gatedResult)
-				evaluateComplianceAdvisory(complianceFlags, gated)
+				evaluateComplianceAdvisory(complianceFlags, results, gated)
 			default: // "blocking"
 				policyErr := evaluatePolicy(cfg, failOn, gated, gatedResult)
-				complianceErr := evaluateCompliance(complianceFlags, gated)
+				complianceErr := evaluateCompliance(complianceFlags, results, gated)
 				if policyErr != nil {
 					return policyErr
 				}

@@ -8,13 +8,28 @@
 #
 # Keyword arguments are located with a `has: kind: keyword_argument`
 # sub-rule so `key_size=2048` is found wherever it appears in the call.
+#
+# hashlib constructors accept `usedforsecurity=False` (Python 3.9+): the
+# caller declares the digest is a checksum or cache key, not a security
+# control. The hashlib rules capture that literal as $NONSEC; the second
+# `any:` branch (`kind: call`) keeps every other call matching unchanged.
 rules:
   - id: crypto-python-hashlib-new
     language: python
     rule:
-      any:
-        - pattern: hashlib.new($ALGO)
-        - pattern: hashlib.new($ALGO, $$$)
+      all:
+        - any:
+            - pattern: hashlib.new($ALGO)
+            - pattern: hashlib.new($ALGO, $$$)
+        - any:
+            - has:
+                field: arguments
+                has:
+                  kind: keyword_argument
+                  all:
+                    - has: {field: name, regex: "^usedforsecurity$"}
+                    - has: {field: value, kind: "false", pattern: $NONSEC}
+            - kind: call
     message: "Python hashlib.new: $ALGO"
     severity: warning
     metadata:
@@ -24,6 +39,15 @@ rules:
     language: python
     rule:
       pattern: hashlib.sha256($$$)
+      any:
+        - has:
+            field: arguments
+            has:
+              kind: keyword_argument
+              all:
+                - has: {field: name, regex: "^usedforsecurity$"}
+                - has: {field: value, kind: "false", pattern: $NONSEC}
+        - kind: call
     message: "Python hashlib.sha256 usage"
     severity: warning
     metadata:
@@ -34,6 +58,15 @@ rules:
     language: python
     rule:
       pattern: hashlib.sha1($$$)
+      any:
+        - has:
+            field: arguments
+            has:
+              kind: keyword_argument
+              all:
+                - has: {field: name, regex: "^usedforsecurity$"}
+                - has: {field: value, kind: "false", pattern: $NONSEC}
+        - kind: call
     message: "Python hashlib.sha1 usage"
     severity: warning
     metadata:
@@ -44,6 +77,15 @@ rules:
     language: python
     rule:
       pattern: hashlib.md5($$$)
+      any:
+        - has:
+            field: arguments
+            has:
+              kind: keyword_argument
+              all:
+                - has: {field: name, regex: "^usedforsecurity$"}
+                - has: {field: value, kind: "false", pattern: $NONSEC}
+        - kind: call
     message: "Python hashlib.md5 usage"
     severity: warning
     metadata:
@@ -55,6 +97,15 @@ rules:
     language: python
     rule:
       pattern: hashlib.$ALGO($$$)
+      any:
+        - has:
+            field: arguments
+            has:
+              kind: keyword_argument
+              all:
+                - has: {field: name, regex: "^usedforsecurity$"}
+                - has: {field: value, kind: "false", pattern: $NONSEC}
+        - kind: call
     constraints:
       ALGO:
         regex: "^(sha224|sha384|sha512|sha3_224|sha3_256|sha3_384|sha3_512|blake2b|blake2s|shake_128|shake_256)$"

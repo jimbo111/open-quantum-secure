@@ -68,3 +68,20 @@ func TestAlgorithmSource_VariableTextIsBounded(t *testing.T) {
 		t.Errorf("got %q %q", src, text)
 	}
 }
+
+// The hashlib rules bind $NONSEC to the literal of usedforsecurity=False.
+func TestNormalize_NonSecurityUse(t *testing.T) {
+	mv := func(text string) rawMetaVars { return rawMetaVars{"NONSEC": {Text: text}} }
+	if f := normalize(rawMatch{RuleID: "crypto-python-hashlib-md5", MetaVars: mv("False")}, nil); !f.NonSecurityUse || f.Algorithm == nil || f.Algorithm.Name != "MD5" {
+		t.Errorf("usedforsecurity=False: %+v", f)
+	}
+	for _, m := range []rawMatch{
+		{RuleID: "crypto-python-hashlib-md5"},
+		{RuleID: "crypto-python-hashlib-md5", MetaVars: mv("True")},
+		{RuleID: "crypto-python-hashlib-md5", MetaVars: mv("flag")},
+	} {
+		if f := normalize(m, nil); f.NonSecurityUse {
+			t.Errorf("%+v marked as a non-security use", m.MetaVars)
+		}
+	}
+}

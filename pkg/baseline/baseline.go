@@ -8,11 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // FingerprintKey is the SARIF partialFingerprints key the scanner writes.
 // It must match output.FingerprintKey (asserted by a test in cmd).
-const FingerprintKey = "oqsFingerprint/v1"
+const FingerprintKey = fingerprintKeyPrefix + FingerprintVersion
+
+// FingerprintVersion is the fingerprint format this scanner computes and
+// the only one a baseline can be matched on. It must match
+// output.FingerprintVersion.
+const FingerprintVersion = "2"
+
+const fingerprintKeyPrefix = "oqsFingerprint/v"
 
 // OmittedFingerprintsProperty is the SARIF run property listing the
 // fingerprints of findings the scanner left out of the results
@@ -35,8 +43,14 @@ type Set struct {
 // another tool) and cannot serve as a baseline.
 var ErrNoFingerprints = errors.New("baseline report has findings but no fingerprints; regenerate it with this version of oqs-scanner (scan --format json or sarif)")
 
+// ErrOldFingerprints is returned for a report whose fingerprints were
+// computed in an earlier format. They can never match a current scan, so
+// using the report would present every existing finding as new.
+var ErrOldFingerprints = errors.New("baseline report carries fingerprints in an older format than this version of oqs-scanner computes (v" + FingerprintVersion + "); regenerate it (scan --format json or sarif)")
+
 type jsonReport struct {
-	Findings *[]struct {
+	FingerprintVersion string `json:"fingerprintVersion"`
+	Findings           *[]struct {
 		Fingerprint string `json:"fingerprint"`
 	} `json:"findings"`
 	Runs *[]struct {
@@ -79,7 +93,7 @@ func Parse(data []byte) (*Set, error) {
 		return nil, fmt.Errorf("not a JSON or SARIF report: %w", err)
 	}
 	set := &Set{Fingerprints: map[string]bool{}}
-	total := 0
+	total, old := 0, 0
 	switch {
 	case doc.Runs != nil:
 		set.Format = "sarif"
@@ -88,6 +102,13 @@ func Parse(data []byte) (*Set, error) {
 				total++
 				if fp := res.PartialFingerprints[FingerprintKey]; fp != "" {
 					set.Fingerprints[fp] = true
+					continue
+				}
+				for k := range res.PartialFingerprints {
+					if strings.HasPrefix(k, fingerprintKeyPrefix) {
+						old++
+						break
+					}
 				}
 			}
 			for _, fp := range run.Properties.Omitted {
@@ -101,12 +122,20 @@ func Parse(data []byte) (*Set, error) {
 		set.Format = "json"
 		for _, f := range *doc.Findings {
 			total++
-			if f.Fingerprint != "" {
-				set.Fingerprints[f.Fingerprint] = true
+			if f.Fingerprint == "" {
+				continue
 			}
+			if doc.FingerprintVersion != FingerprintVersion {
+				old++
+				continue
+			}
+			set.Fingerprints[f.Fingerprint] = true
 		}
 	default:
 		return nil, errors.New(`not an oqs-scanner report: expected a JSON report ("findings") or a SARIF log ("runs")`)
+	}
+	if old > 0 {
+		return nil, ErrOldFingerprints
 	}
 	if total > 0 && len(set.Fingerprints) == 0 {
 		return nil, ErrNoFingerprints

@@ -138,7 +138,20 @@ func TestRuleID_KeyedByFamilyNotParameters(t *testing.T) {
 		// The number is part of the algorithm, not a parameter of it.
 		{findings.Algorithm{Name: "SHA-256"}, "OQS-ALG-SHA-256"},
 		{findings.Algorithm{Name: "SHA-1"}, "OQS-ALG-SHA-1"},
-		{findings.Algorithm{Name: "ML-KEM-768"}, "OQS-ALG-ML-KEM-768"},
+		// ... whether or not the engine also filled in a key size.
+		{findings.Algorithm{Name: "SHA-256", KeySize: 256}, "OQS-ALG-SHA-256"},
+		{findings.Algorithm{Name: "SHA-512/256"}, "OQS-ALG-SHA-512"},
+		{findings.Algorithm{Name: "SHA3-256", KeySize: 256}, "OQS-ALG-SHA3-256"},
+		// The family comes from the name, not from the fields an engine set.
+		{findings.Algorithm{Name: "RSA-2048"}, "OQS-ALG-RSA"},
+		{findings.Algorithm{Name: "RSA-PSS"}, "OQS-ALG-RSA"},
+		{findings.Algorithm{Name: "AES-GCM"}, "OQS-ALG-AES"},
+		{findings.Algorithm{Name: "ML-KEM-768"}, "OQS-ALG-ML-KEM"},
+		{findings.Algorithm{Name: "ML-KEM"}, "OQS-ALG-ML-KEM"},
+		{findings.Algorithm{Name: "X25519MLKEM768"}, "OQS-ALG-X25519MLKEM768"},
+		{findings.Algorithm{Name: "ECDSA-MLDSA65"}, "OQS-ALG-ECDSA-MLDSA65"},
+		{findings.Algorithm{Name: "MD5-RSA"}, "OQS-ALG-MD5-RSA"},
+		{findings.Algorithm{Name: "P-256"}, "OQS-ALG-P-256"},
 		{findings.Algorithm{Name: "2048", KeySize: 2048}, "OQS-ALG-2048"},
 	}
 	for _, c := range cases {
@@ -151,6 +164,128 @@ func TestRuleID_KeyedByFamilyNotParameters(t *testing.T) {
 	other := findings.UnifiedFinding{RawIdentifier: findings.AgilityNoteNoHybridKex + "KexAlgorithms=curve25519-sha256"}
 	if RuleID(note) != RuleID(other) || strings.Contains(RuleID(note), "X25519") {
 		t.Errorf("agility notes must share one rule whatever the directive value: %q vs %q", RuleID(note), RuleID(other))
+	}
+}
+
+// The same line of an unchanged tree must keep its fingerprint whichever
+// engines ran: a merge across engines leaves the finding with the most
+// specific name and the most specific primitive any of them reported.
+func TestFingerprint_IndependentOfEngineSetAndNameSpecificity(t *testing.T) {
+	dir := t.TempDir()
+	file := writeSource(t, dir, "app.js",
+		"const k = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });",
+		"const h = crypto.createHash('sha256');",
+		"const c = crypto.createCipheriv('aes-256-gcm', key, iv);",
+		"const kem = new MlKem768();")
+	alg := func(line int, engine string, a findings.Algorithm) findings.UnifiedFinding {
+		return findings.UnifiedFinding{Location: findings.Location{File: file, Line: line, Column: 1}, Algorithm: &a, SourceEngine: engine}
+	}
+	// What a run with every engine reports, and what ast-grep alone reports.
+	all := []findings.UnifiedFinding{
+		alg(1, "cipherscope", findings.Algorithm{Name: "RSA-2048", Primitive: "asymmetric", KeySize: 2048}),
+		alg(2, "cipherscope", findings.Algorithm{Name: "SHA-256", Primitive: "hash", KeySize: 256}),
+		alg(3, "cipherscope", findings.Algorithm{Name: "AES-256-GCM", Primitive: "ae", KeySize: 256, Mode: "GCM"}),
+		alg(4, "cryptoscan", findings.Algorithm{Name: "ML-KEM", Primitive: "kem"}),
+	}
+	one := []findings.UnifiedFinding{
+		alg(1, "astgrep", findings.Algorithm{Name: "RSA", Primitive: "pke"}),
+		alg(2, "astgrep", findings.Algorithm{Name: "SHA-256", Primitive: "hash"}),
+		alg(3, "astgrep", findings.Algorithm{Name: "AES", Primitive: "symmetric"}),
+		alg(4, "astgrep", findings.Algorithm{Name: "ML-KEM-768"}),
+	}
+	a, b := FindingFingerprints(all, dir, ""), FindingFingerprints(one, dir, "")
+	for i := range a {
+		if a[i] != b[i] {
+			t.Errorf("line %d: %s (%s) and %s (%s) have different fingerprints",
+				all[i].Location.Line, all[i].Algorithm.Name, all[i].SourceEngine, one[i].Algorithm.Name, one[i].SourceEngine)
+		}
+		if RuleID(all[i]) != RuleID(one[i]) {
+			t.Errorf("line %d: rule %s vs %s", all[i].Location.Line, RuleID(all[i]), RuleID(one[i]))
+		}
+	}
+}
+
+// Different algorithms on one line are different findings.
+func TestFingerprint_DistinctAlgorithmsOnOneLine(t *testing.T) {
+	dir := t.TempDir()
+	file := writeSource(t, dir, "tls.conf", "ssl_ciphers ECDHE-ECDSA-AES128-SHA:RSA-SHA256:MD5;")
+	names := []string{"RSA", "ECDSA", "ECDH", "SHA-1", "SHA-256", "MD5", "AES"}
+	var ff []findings.UnifiedFinding
+	for _, n := range names {
+		ff = append(ff, idFinding(file, 1, n, 0, findings.SevHigh))
+	}
+	seen := map[string]string{}
+	for i, fp := range FindingFingerprints(ff, dir, "") {
+		if prev, dup := seen[fp]; dup {
+			t.Errorf("%s and %s on one line share fingerprint %s", prev, names[i], fp)
+		}
+		seen[fp] = names[i]
+	}
+	// A second finding of the same family on the line is told apart by its
+	// order, and does not disturb the first one.
+	alone := FindingFingerprints(ff[:1], dir, "")
+	twice := FindingFingerprints([]findings.UnifiedFinding{ff[0], func() findings.UnifiedFinding {
+		f := idFinding(file, 1, "RSA-PSS", 0, findings.SevHigh)
+		f.Location.Column = 40
+		return f
+	}()}, dir, "")
+	if twice[0] != alone[0] || twice[1] == twice[0] {
+		t.Errorf("same-family findings on one line: %v, alone %v", twice, alone)
+	}
+}
+
+// The number of findings engines report for one use on one line varies with
+// the engines that ran. A second finding of a family the baseline already
+// has on that unchanged line is not new, and does not shift the
+// fingerprints of identical lines further down.
+func TestBaseline_ExtraSameFamilyFindingOnKnownLineIsNotNew(t *testing.T) {
+	dir := t.TempDir()
+	file := writeSource(t, dir, "a.js", "subtle.generateKey({name: 'RSA-OAEP'})", "x()", "subtle.generateKey({name: 'RSA-OAEP'})")
+	at := func(line, col int, name string) findings.UnifiedFinding {
+		f := idFinding(file, line, name, 0, findings.SevHigh)
+		f.Location.Column = col
+		return f
+	}
+	merged := []findings.UnifiedFinding{at(1, 5, "RSA-2048"), at(3, 5, "RSA-2048")}
+	split := []findings.UnifiedFinding{at(1, 9, "RSA"), at(1, 20, "RSA-2048"), at(3, 9, "RSA"), at(3, 20, "RSA-2048")}
+
+	base := map[string]bool{}
+	for _, fp := range FindingFingerprints(merged, dir, "") {
+		base[fp] = true
+	}
+	r := BuildResult("1", dir, nil, split, WithBaseline(&Baseline{Fingerprints: base}))
+	if n, u := r.BaselineCounts(); n != 0 || u != 4 {
+		t.Errorf("split view against merged baseline: %d new, %d unchanged; want 0, 4", n, u)
+	}
+	fps := r.Fingerprints()
+	if len(map[string]bool{fps[0]: true, fps[1]: true, fps[2]: true, fps[3]: true}) != 4 {
+		t.Errorf("fingerprints must stay unique: %v", fps)
+	}
+
+	// The other way round, and a real addition (a third identical line).
+	base = map[string]bool{}
+	for _, fp := range fps {
+		base[fp] = true
+	}
+	writeSource(t, dir, "a.js", "subtle.generateKey({name: 'RSA-OAEP'})", "x()", "subtle.generateKey({name: 'RSA-OAEP'})", "subtle.generateKey({name: 'RSA-OAEP'})")
+	r = BuildResult("1", dir, nil, append(merged, at(4, 5, "RSA-2048")), WithBaseline(&Baseline{Fingerprints: base}))
+	if n, u := r.BaselineCounts(); n != 1 || u != 2 {
+		t.Errorf("merged view plus one added line: %d new, %d unchanged; want 1, 2", n, u)
+	}
+	if got := r.NewFindings(); len(got) != 1 || got[0].Location.Line != 4 {
+		t.Errorf("NewFindings = %+v, want the finding on the added line", got)
+	}
+
+	// Without a source line there is no unchanged line to vouch for it.
+	jar := func(raw string) findings.UnifiedFinding {
+		return findings.UnifiedFinding{Location: findings.Location{File: filepath.Join(dir, "a.jar"), InnerPath: "A.class"},
+			Algorithm: &findings.Algorithm{Name: "RSA"}, RawIdentifier: raw}
+	}
+	one := []findings.UnifiedFinding{jar("x")}
+	r = BuildResult("1", dir, nil, []findings.UnifiedFinding{jar("x"), jar("y")},
+		WithBaseline(&Baseline{Fingerprints: map[string]bool{FindingFingerprints(one, dir, "")[0]: true}}))
+	if n, _ := r.BaselineCounts(); n != 1 {
+		t.Errorf("second finding in an archive entry: %d new, want 1", n)
 	}
 }
 
@@ -718,5 +853,32 @@ func TestEveryReportFormatIsRecognisedAsOwnReport(t *testing.T) {
 				t.Errorf("a compact %s report is not recognised", format)
 			}
 		}
+	}
+}
+
+// A finding in a test or generated file is not gated, so it is not a
+// failing entry (a JUnit failure, a GitHub ::error) — unless the scan
+// counted such files.
+func TestEntries_NonProductionFindingsAreNotFailing(t *testing.T) {
+	mk := func(test, gen, count bool) findings.UnifiedFinding {
+		f := idFinding("/repo/a_test.go", 1, "MD5", 0, findings.SevCritical)
+		f.TestFile, f.GeneratedFile, f.CountNonProduction = test, gen, count
+		return f
+	}
+	r := BuildResult("1", "/repo", nil, []findings.UnifiedFinding{
+		mk(false, false, false), mk(true, false, false), mk(false, true, false), mk(true, false, true),
+	}, WithFailOn("high"))
+	want := []bool{true, false, false, true}
+	for i, e := range r.Entries() {
+		if e.Failing != want[i] {
+			t.Errorf("entry %d: Failing = %v, want %v", i, e.Failing, want[i])
+		}
+	}
+	var buf bytes.Buffer
+	if err := WriteGitHubAnnotationsWithOptions(&buf, r, GitHubAnnotationOptions{FailingOnly: true, Limit: 10, FailingLevel: "error"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(buf.String(), "::error"); n != 2 {
+		t.Errorf("%d ::error annotations, want 2:\n%s", n, buf.String())
 	}
 }

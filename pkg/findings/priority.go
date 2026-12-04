@@ -307,3 +307,25 @@ func ProductionOnly(ff []UnifiedFinding) []UnifiedFinding {
 	}
 	return out
 }
+
+// SecurityUseOnly returns the findings that are not declared non-security
+// uses (NonSecurityUse): what the readiness score, the agility analysis and
+// compliance evaluation look at. The input slice is not modified.
+func SecurityUseOnly(ff []UnifiedFinding) []UnifiedFinding {
+	n := 0
+	for i := range ff {
+		if ff[i].NonSecurityUse {
+			n++
+		}
+	}
+	if n == 0 {
+		return ff
+	}
+	out := make([]UnifiedFinding, 0, len(ff)-n)
+	for i := range ff {
+		if !ff[i].NonSecurityUse {
+			out = append(out, ff[i])
+		}
+	}
+	return out
+}

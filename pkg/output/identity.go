@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
 )
 
 // identity.go holds what every report format needs to agree on about a
@@ -27,7 +28,14 @@ const SchemaVersion = "2"
 // FingerprintKey is the SARIF partialFingerprints key carrying the finding
 // fingerprint. The same value is the "fingerprint" of JSON, CSV, GitLab and
 // JUnit output, and what --baseline matches on.
-const FingerprintKey = "oqsFingerprint/v1"
+const FingerprintKey = "oqsFingerprint/v" + FingerprintVersion
+
+// FingerprintVersion is the version of the fingerprint computation, the
+// "fingerprintVersion" of the JSON report. 2 made fingerprints independent
+// of which engines ran: the algorithm family replaced the full algorithm
+// name. A baseline with version 1 fingerprints cannot be matched and is
+// rejected.
+const FingerprintVersion = "2"
 
 // Baseline states, as in SARIF result.baselineState.
 const (
@@ -63,23 +71,49 @@ func WithFailOn(severity string) BuildOption {
 // fingerprintCache shares one fingerprint computation (which reads source
 // lines from disk) between all the formats written from a ScanResult.
 type fingerprintCache struct {
-	once sync.Once
-	fps  []string
+	once    sync.Once
+	fps     []string
+	anchors []string
+}
+
+// fingerprints returns the fingerprint and the anchor (see
+// findingFingerprints) of each finding, index-aligned with r.Findings.
+func (r ScanResult) fingerprints() (fps, anchors []string) {
+	if r.fpCache == nil {
+		return findingFingerprints(r.Findings, r.Target, r.RepoRoot)
+	}
+	r.fpCache.once.Do(func() {
+		r.fpCache.fps, r.fpCache.anchors = findingFingerprints(r.Findings, r.Target, r.RepoRoot)
+	})
+	if len(r.fpCache.fps) != len(r.Findings) {
+		return findingFingerprints(r.Findings, r.Target, r.RepoRoot)
+	}
+	return r.fpCache.fps, r.fpCache.anchors
 }
 
 // Fingerprints returns the fingerprint of each finding, index-aligned with
 // r.Findings.
 func (r ScanResult) Fingerprints() []string {
-	if r.fpCache == nil {
-		return FindingFingerprints(r.Findings, r.Target, r.RepoRoot)
+	fps, _ := r.fingerprints()
+	return fps
+}
+
+// baselineMatches returns, per finding, whether it is in the baseline. A
+// finding is in the baseline when its fingerprint is, or when its anchor
+// is: the baseline already has a finding of the same algorithm family on
+// that same, unchanged source line. How many findings a set of engines
+// reports for one use on one line varies with the engines that ran, and an
+// unchanged line holds no new use of cryptography.
+func (r ScanResult) baselineMatches() []bool {
+	fps, anchors := r.fingerprints()
+	out := make([]bool, len(fps))
+	if r.Baseline == nil {
+		return out
 	}
-	r.fpCache.once.Do(func() {
-		r.fpCache.fps = FindingFingerprints(r.Findings, r.Target, r.RepoRoot)
-	})
-	if len(r.fpCache.fps) != len(r.Findings) {
-		return FindingFingerprints(r.Findings, r.Target, r.RepoRoot)
+	for i := range fps {
+		out[i] = r.Baseline.Fingerprints[fps[i]] || r.Baseline.Fingerprints[anchors[i]]
 	}
-	return r.fpCache.fps
+	return out
 }
 
 // BaselineCounts returns how many findings are new and how many were
@@ -88,8 +122,8 @@ func (r ScanResult) BaselineCounts() (newCount, unchanged int) {
 	if r.Baseline == nil {
 		return len(r.Findings), 0
 	}
-	for _, fp := range r.Fingerprints() {
-		if r.Baseline.Fingerprints[fp] {
+	for _, known := range r.baselineMatches() {
+		if known {
 			unchanged++
 		} else {
 			newCount++
@@ -104,10 +138,10 @@ func (r ScanResult) NewFindings() []findings.UnifiedFinding {
 	if r.Baseline == nil {
 		return r.Findings
 	}
-	fps := r.Fingerprints()
+	known := r.baselineMatches()
 	out := make([]findings.UnifiedFinding, 0, len(r.Findings))
 	for i, f := range r.Findings {
-		if !r.Baseline.Fingerprints[fps[i]] {
+		if !known[i] {
 			out = append(out, f)
 		}
 	}
@@ -130,7 +164,9 @@ type Entry struct {
 	// BaselineState is "" without a baseline, else "new" or "unchanged".
 	BaselineState string
 	// Failing is true when the finding is gated: at or above the failure
-	// threshold and not already in the baseline.
+	// threshold, not already in the baseline, and not in test, fixture,
+	// example or generated code (unless the scan counted those, see
+	// findings.IsNonProduction).
 	Failing bool
 }
 
@@ -141,6 +177,7 @@ const DefaultFailureSeverity = "high"
 // Entries returns one Entry per finding, index-aligned with r.Findings.
 func (r ScanResult) Entries() []Entry {
 	fps := r.Fingerprints()
+	known := r.baselineMatches()
 	threshold := r.FailOn
 	if threshold == "" {
 		threshold = DefaultFailureSeverity
@@ -164,13 +201,14 @@ func (r ScanResult) Entries() []Entry {
 			}
 		}
 		if r.Baseline != nil {
-			if r.Baseline.Fingerprints[fps[i]] {
+			if known[i] {
 				e.BaselineState = BaselineUnchanged
 			} else {
 				e.BaselineState = BaselineNew
 			}
 		}
-		e.Failing = e.BaselineState != BaselineUnchanged && severityAtLeast(f.Severity, threshold)
+		e.Failing = e.BaselineState != BaselineUnchanged && severityAtLeast(f.Severity, threshold) &&
+			!findings.IsNonProduction(&r.Findings[i])
 		out[i] = e
 	}
 	return out
@@ -216,15 +254,17 @@ func repoRelativePath(file, target, repoRoot string) string {
 }
 
 // algorithmFamily returns the algorithm name without its parameters:
-// "RSA-2048" (keySize 2048) is "RSA", "AES-256-GCM" is "AES". Only a
-// suffix that repeats the finding's own key size, mode or curve is removed,
-// so names whose number is part of the algorithm ("SHA-256", "ML-KEM-768")
-// are left alone.
+// "RSA-2048" is "RSA", "AES-256-GCM" is "AES", "ML-KEM-768" is "ML-KEM".
+// Qualifiers are recognised from the name itself (quantum.NameFamily), so
+// the family does not depend on whether an engine also filled in the key
+// size; a digest keeps its size ("SHA-256"), which names the algorithm. A
+// trailing token that repeats the finding's own mode or curve is removed as
+// well, for spellings the name vocabulary does not know.
 func algorithmFamily(a *findings.Algorithm) string {
-	name := a.Name
+	name := quantum.NameFamily(a.Name)
 	for {
 		before := name
-		for _, param := range []string{a.Mode, a.Curve, keySizeString(a.KeySize)} {
+		for _, param := range []string{a.Mode, a.Curve} {
 			if param == "" || len(name) <= len(param)+1 {
 				continue
 			}
@@ -237,13 +277,6 @@ func algorithmFamily(a *findings.Algorithm) string {
 			return name
 		}
 	}
-}
-
-func keySizeString(n int) string {
-	if n <= 0 {
-		return ""
-	}
-	return strconv.Itoa(n)
 }
 
 // rawRuleName reduces a raw identifier to the part that names the rule.
@@ -278,16 +311,22 @@ func ruleIDForFinding(f findings.UnifiedFinding) string {
 	return "OQS-UNKNOWN"
 }
 
-// fingerprintSubject is the detected thing a fingerprint is about: the full
-// algorithm name, the library, or the raw identifier.
-func fingerprintSubject(f findings.UnifiedFinding) string {
+// fingerprintIdentity is what a fingerprint says was detected. For an
+// algorithm that is its family, taken from the name alone and without the
+// engine-supplied primitive, key size, mode or curve: engines name one use
+// with different precision ("RSA" / "RSA-2048") and tag it differently
+// ("asymmetric" / "pke"), and which of them a merged finding ends up with
+// depends on the engines that ran. Different algorithms on one line (RSA
+// and ECDSA, SHA-1 and SHA-256) have different families. A dependency is
+// identified by its library, anything else by its raw identifier.
+func fingerprintIdentity(f findings.UnifiedFinding) string {
 	switch {
 	case f.Dependency != nil && f.Dependency.Library != "":
-		return f.Dependency.Library
+		return "dep\x00" + f.Dependency.Library
 	case f.Algorithm != nil && f.Algorithm.Name != "":
-		return f.Algorithm.Name
+		return "alg\x00" + sanitizeID(quantum.NameFamily(f.Algorithm.Name))
 	}
-	return f.RawIdentifier
+	return "raw\x00" + f.RawIdentifier
 }
 
 // maxFingerprintSourceBytes bounds the files read for line text. A finding
@@ -341,20 +380,36 @@ func readLines(file string) []string {
 }
 
 // FindingFingerprints computes the fingerprint of each finding: a hash of
-// the rule ID, the repository-relative path, the whitespace-collapsed text
-// of the source line and the detected algorithm or library. The line number
-// is not part of it, so code inserted above a finding does not change its
-// fingerprint, and a new finding elsewhere in the file cannot take over an
-// existing one's. Findings whose content is identical (the same call on two
-// identical lines, or a file that cannot be read) are told apart by their
-// order in the file.
+// what was detected (the algorithm family, the library or the raw
+// identifier), the repository-relative path and the whitespace-collapsed
+// text of the source line. The line number is not part of it, so code
+// inserted above a finding does not change its fingerprint, and a new
+// finding elsewhere in the file cannot take over an existing one's.
+// Identical source lines (the same call twice in a file) are told apart by
+// their order in the file, and several findings of one family on one line
+// by their order on that line. Findings without a source line (a file that
+// cannot be read, an entry inside an archive, a network endpoint) are told
+// apart by their order alone.
 func FindingFingerprints(ff []findings.UnifiedFinding, target, repoRoot string) []string {
+	fps, _ := findingFingerprints(ff, target, repoRoot)
+	return fps
+}
+
+// findingFingerprints returns the fingerprints and, index-aligned, each
+// finding's anchor: the fingerprint of the first finding of its family on
+// its source line (its own fingerprint when it is that finding or has no
+// source line).
+func findingFingerprints(ff []findings.UnifiedFinding, target, repoRoot string) (fps, anchors []string) {
 	type item struct {
 		idx       int
 		line, col int
 	}
+	type group struct {
+		items   []item
+		hasText bool
+	}
 	src := &lineSource{files: map[string][]string{}}
-	groups := map[string][]item{}
+	groups := map[string]*group{}
 	for i, f := range ff {
 		var path, text string
 		if endpoint, frag, ok := splitSyntheticPath(f.Location.File); ok {
@@ -367,23 +422,51 @@ func FindingFingerprints(ff []findings.UnifiedFinding, target, repoRoot string) 
 				text = src.line(f.Location.File, f.Location.Line)
 			}
 		}
-		k := strings.Join([]string{ruleIDForFinding(f), path, text, fingerprintSubject(f)}, "\x00")
-		groups[k] = append(groups[k], item{i, f.Location.Line, f.Location.Column})
+		k := strings.Join([]string{fingerprintIdentity(f), path, text}, "\x00")
+		g := groups[k]
+		if g == nil {
+			g = &group{hasText: text != ""}
+			groups[k] = g
+		}
+		g.items = append(g.items, item{i, f.Location.Line, f.Location.Column})
 	}
-	out := make([]string, len(ff))
-	for k, items := range groups {
+	hash := func(parts ...string) string {
+		sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+		return hex.EncodeToString(sum[:16])
+	}
+	fps = make([]string, len(ff))
+	anchors = make([]string, len(ff))
+	for k, g := range groups {
+		items := g.items
 		sort.SliceStable(items, func(a, b int) bool {
 			if items[a].line != items[b].line {
 				return items[a].line < items[b].line
 			}
 			return items[a].col < items[b].col
 		})
-		for n, it := range items {
-			sum := sha256.Sum256([]byte(k + "\x00" + strconv.Itoa(n)))
-			out[it.idx] = hex.EncodeToString(sum[:16])
+		if !g.hasText {
+			for n, it := range items {
+				fps[it.idx] = hash(k, strconv.Itoa(n))
+				anchors[it.idx] = fps[it.idx]
+			}
+			continue
+		}
+		// n counts the identical lines, sub the findings on one of them.
+		n, sub := -1, 0
+		var anchor string
+		for j, it := range items {
+			if j == 0 || it.line != items[j-1].line {
+				n, sub = n+1, 0
+				anchor = hash(k, strconv.Itoa(n))
+				fps[it.idx] = anchor
+			} else {
+				sub++
+				fps[it.idx] = hash(k, strconv.Itoa(n), strconv.Itoa(sub))
+			}
+			anchors[it.idx] = anchor
 		}
 	}
-	return out
+	return fps, anchors
 }
 
 // scanTimes returns the start and end of the scan for formats that report

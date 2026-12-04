@@ -1189,6 +1189,11 @@ func dedupe(all []findings.UnifiedFinding) []findings.UnifiedFinding {
 			// from (an engine that saw the literal beats a generic default).
 			winner.AlgorithmSource = findings.MoreSpecificAlgSource(winner.AlgorithmSource, f.AlgorithmSource)
 
+			// An engine that saw the call declare a non-security use
+			// (usedforsecurity=False) knows more than one that only saw the
+			// algorithm name on that line.
+			winner.NonSecurityUse = winner.NonSecurityUse || f.NonSecurityUse
+
 			// Propagate reachability: ReachableYes > ReachableUnknown > ReachableNo.
 			// Any engine confirming reachability overrides unknown/no.
 			mergeReachability(winner, f)
@@ -1522,6 +1527,9 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 			// migration effort and the classification below all agree.
 			f.Algorithm.Primitive = quantum.EffectivePrimitive(f.Algorithm.Name, f.Algorithm.Primitive)
 			c := quantum.ClassifyAlgorithm(f.Algorithm.Name, f.Algorithm.Primitive, keySize)
+			if f.NonSecurityUse {
+				c = quantum.ForNonSecurityUse(c, f.Algorithm.Name)
+			}
 			if keepEngineVerdict(f) && f.QuantumRisk != findings.QuantumRisk(c.Risk) {
 				// The engine knows something the generic classifier does not
 				// (an SSH-specific hybrid KEX name, a negotiated PQC group).
@@ -1547,6 +1555,9 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 			f.HNDLRisk = c.HNDLRisk
 			isConfig := f.SourceEngine == "config-scanner" || f.SourceEngine == "tls-probe"
 			f.MigrationEffort = quantum.ClassifyEffort(c, f.Algorithm.Primitive, isConfig)
+			if f.NonSecurityUse && c.Risk == quantum.RiskDeprecated {
+				f.MigrationEffort = "" // nothing to migrate
+			}
 			f.TargetAlgorithm = c.TargetAlgorithm
 			f.TargetStandard = c.TargetStandard
 		} else if f.Dependency != nil {

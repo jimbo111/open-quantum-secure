@@ -92,13 +92,19 @@ type jsonReport struct {
 	SchemaVersion string `json:"schemaVersion"`
 	Tool          string `json:"tool"`
 	Version       string `json:"version"`
+	// FingerprintVersion is the version of the per-finding fingerprints;
+	// --baseline only matches fingerprints of the version it computes.
+	FingerprintVersion string `json:"fingerprintVersion"`
 	// Target is the absolute path that was scanned; finding paths are
 	// relative to it. RepoRoot is the enclosing git toplevel, when any.
-	Target       string                 `json:"target"`
-	RepoRoot     string                 `json:"repoRoot,omitempty"`
-	Engines      []string               `json:"engines"`
-	ScanDuration string                 `json:"scanDuration,omitempty"`
-	Summary      Summary                `json:"summary"`
+	Target       string   `json:"target"`
+	RepoRoot     string   `json:"repoRoot,omitempty"`
+	Engines      []string `json:"engines"`
+	ScanDuration string   `json:"scanDuration,omitempty"`
+	Summary      Summary  `json:"summary"`
+	// IncludeTests is true for a scan run with --include-tests: findings
+	// marked testFile / generatedFile were scored and gated like the rest.
+	IncludeTests bool                   `json:"includeTests,omitempty"`
 	Baseline     *jsonBaseline          `json:"baseline,omitempty"`
 	QRS          *quantum.QRS           `json:"quantumReadinessScore,omitempty"`
 	Agility      *quantum.AgilityReport `json:"agility,omitempty"`
@@ -116,19 +122,26 @@ type jsonReport struct {
 func WriteJSON(w io.Writer, result ScanResult) error {
 	entries := result.Entries()
 	report := jsonReport{
-		SchemaVersion: SchemaVersion,
-		Tool:          ToolName,
-		Version:       result.Version,
-		Target:        result.Target,
-		RepoRoot:      result.RepoRoot,
-		Engines:       result.Engines,
-		ScanDuration:  result.ScanDuration,
-		Summary:       result.Summary,
-		QRS:           result.QRS,
-		Agility:       result.Agility,
-		Findings:      make([]jsonFinding, len(entries)),
-		ImpactResult:  result.ImpactResult,
-		Metrics:       result.Metrics,
+		SchemaVersion:      SchemaVersion,
+		Tool:               ToolName,
+		Version:            result.Version,
+		FingerprintVersion: FingerprintVersion,
+		Target:             result.Target,
+		RepoRoot:           result.RepoRoot,
+		Engines:            result.Engines,
+		ScanDuration:       result.ScanDuration,
+		Summary:            result.Summary,
+		QRS:                result.QRS,
+		Agility:            result.Agility,
+		Findings:           make([]jsonFinding, len(entries)),
+		ImpactResult:       result.ImpactResult,
+		Metrics:            result.Metrics,
+	}
+	for i := range result.Findings {
+		if result.Findings[i].CountNonProduction {
+			report.IncludeTests = true
+			break
+		}
 	}
 	if report.Engines == nil {
 		report.Engines = []string{}

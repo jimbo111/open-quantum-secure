@@ -576,6 +576,9 @@ func TestBaselineFingerprintKeyMatchesOutput(t *testing.T) {
 	if baseline.FingerprintKey != output.FingerprintKey {
 		t.Fatalf("baseline reads %q but SARIF writes %q", baseline.FingerprintKey, output.FingerprintKey)
 	}
+	if baseline.FingerprintVersion != output.FingerprintVersion {
+		t.Fatalf("baseline accepts fingerprint version %q but reports carry %q", baseline.FingerprintVersion, output.FingerprintVersion)
+	}
 	if baseline.OmittedFingerprintsProperty != output.OmittedFingerprintsProperty {
 		t.Fatalf("baseline reads %q but SARIF writes %q", baseline.OmittedFingerprintsProperty, output.OmittedFingerprintsProperty)
 	}
@@ -841,5 +844,103 @@ func TestCIFiles_ParseAndUseNativeWriters(t *testing.T) {
 	}
 	if job.Artifacts.Reports["sast"] == "" || job.Artifacts.Reports["codequality"] == "" {
 		t.Errorf("GitLab report artifacts = %v", job.Artifacts.Reports)
+	}
+}
+
+// Findings in test and fixture files are reported but, like --fail-on and
+// the readiness score, they do not fail --compliance, are not ::error
+// annotations and are not evaluated by compliance-report — unless the run
+// asks for them with --include-tests.
+func TestComplianceAndAnnotationsIgnoreTestFilesByDefault(t *testing.T) {
+	dir := t.TempDir()
+	writeFixture(t, dir, "testdata/nginx.conf", nginxFixture)
+	gha := []string{"GITHUB_ACTIONS=true"}
+	scan := func(extra ...string) (int, string) {
+		args := append([]string{"scan", dir, "--format", "json", "--output", filepath.Join(t.TempDir(), "r.json"),
+			"--compliance", "cnsa-2.0,pci-dss-4.0", "--fail-on", "low"}, configOnly...)
+		code, _, stderr := runScanner(t, dir, gha, append(args, extra...)...)
+		return code, stderr
+	}
+
+	code, stderr := scan()
+	if code != 0 {
+		t.Fatalf("test-only findings failed the run: exit %d\n%s", code, stderr)
+	}
+	if strings.Count(stderr, "Compliance: PASS") != 2 || strings.Contains(stderr, "::error") {
+		t.Errorf("default run must pass compliance without ::error annotations:\n%s", stderr)
+	}
+
+	code, stderr = scan("--include-tests")
+	if code != 1 {
+		t.Fatalf("--include-tests: exit %d, want 1\n%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "Compliance: FAIL") || !strings.Contains(stderr, "::error") {
+		t.Errorf("--include-tests must fail compliance and annotate:\n%s", stderr)
+	}
+
+	report := func(extra ...string) (string, string) {
+		args := append([]string{"compliance-report", "--path", dir, "--engine", "config-scanner", "--no-config"}, extra...)
+		code, stdout, stderr := runScanner(t, dir, nil, args...)
+		if code != 0 {
+			t.Fatalf("compliance-report %v: exit %d\n%s", extra, code, stderr)
+		}
+		return stdout, stderr
+	}
+	_, stderr = report()
+	if !strings.Contains(stderr, "not evaluated (use --include-tests") {
+		t.Errorf("compliance-report did not say it left the test findings out:\n%s", stderr)
+	}
+	withTests, stderr := report("--include-tests")
+	if strings.Contains(stderr, "not evaluated") || !strings.Contains(withTests, "**Status:** FAIL") {
+		t.Errorf("compliance-report --include-tests must evaluate the test findings:\n%s\n%s", stderr, withTests)
+	}
+	without, _ := report()
+	if !strings.Contains(without, "**Status:** PASS") {
+		t.Errorf("compliance-report evaluated a test-file finding by default:\n%s", without)
+	}
+}
+
+// The step summary's "Top findings" lists what the run is gated on: not
+// findings in test files, unless the scan counted them (--include-tests).
+func TestActionEntrypoint_StepSummarySkipsTestFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("entrypoint.sh is a POSIX shell script")
+	}
+	for _, tool := range []string{"sh", "python3"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not available", tool)
+		}
+	}
+	a, repoRoot := loadActionYAML(t)
+	binDir := filepath.Dir(ciScanner(t))
+	args := defaultActionArgs(t, a)
+
+	summaryFor := func(extraArgs string) string {
+		work := entrypointFixture(t)
+		writeFixture(t, work, "testdata/nginx.conf", nginxFixture)
+		home := t.TempDir()
+		ghSum := filepath.Join(t.TempDir(), "summary.md")
+		cmd := exec.Command("sh", append([]string{filepath.Join(repoRoot, "entrypoint.sh")}, args...)...)
+		cmd.Dir = work
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"HOME="+home, "OQS_CI_CACHE_PATH="+filepath.Join(home, "cache.json"),
+			"GITHUB_OUTPUT=", "GITHUB_STEP_SUMMARY="+ghSum, "GITHUB_EVENT_NAME=", "OQS_API_KEY=",
+			"RUNNER_TEMP="+t.TempDir(),
+			"OQS_EXTRA_ARGS=--engine config-scanner --offline"+extraArgs,
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("entrypoint.sh: %v\n%s", err, out)
+		}
+		summary, _ := os.ReadFile(ghSum)
+		return string(summary)
+	}
+
+	summary := summaryFor("")
+	if !strings.Contains(summary, "| nginx.conf:4 |") || strings.Contains(summary, "testdata/") {
+		t.Errorf("default run: top findings must list nginx.conf and no test file:\n%s", summary)
+	}
+	if summary = summaryFor(" --include-tests"); !strings.Contains(summary, "| testdata/nginx.conf:4 |") {
+		t.Errorf("--include-tests: top findings must list the test file:\n%s", summary)
 	}
 }

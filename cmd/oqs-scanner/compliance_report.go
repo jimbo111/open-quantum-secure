@@ -16,6 +16,7 @@ import (
 	"github.com/jimbo111/open-quantum-secure/pkg/compliance"
 	"github.com/jimbo111/open-quantum-secure/pkg/config"
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
+	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
 
 func complianceReportCmd() *cobra.Command {
@@ -100,6 +101,7 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 				ExcludePatterns: excludePatterns,
 				MaxFileMB:       maxFileMB,
 				Timeout:         timeout,
+				IncludeTests:    includeTests,
 			}
 			// --no-config means "do not trust repo-supplied scanner settings";
 			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
@@ -124,6 +126,16 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 				return fmt.Errorf("scan failed: %w", err)
 			}
 			fmt.Fprintf(os.Stderr, "Scan completed in %s — %d findings\n", scanDuration.Round(time.Millisecond), len(ff))
+			// The report covers production code, like the scan gates.
+			inventory := ff
+			prod := findings.ProductionOnly(ff)
+			ff = complianceInputs(ff)
+			if skipped := len(inventory) - len(prod); skipped > 0 {
+				fmt.Fprintf(os.Stderr, "%d finding(s) in test, fixture, example or generated files are not evaluated (use --include-tests to evaluate them)\n", skipped)
+			}
+			if skipped := len(prod) - len(ff); skipped > 0 {
+				fmt.Fprintf(os.Stderr, "%d declared non-security use(s) (usedforsecurity=False) are not evaluated\n", skipped)
+			}
 
 			var w io.Writer = os.Stdout
 			var outFile *os.File
@@ -142,7 +154,7 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 			strict := complianceStrictEnabled()
 			for i, fwID := range reportStandards {
 				fw, _ := compliance.Get(fwID) // already validated above
-				violations := fw.Evaluate(ff)
+				violations := compliance.EvaluateScoped(fw, inventory, ff)
 				data := compliance.BuildReportData(fw, ff, violations, project, version, scanDate).WithStrict(strict)
 				if i > 0 {
 					if _, err := fmt.Fprint(w, "\n---\n\n"); err != nil {
@@ -196,6 +208,8 @@ Supported frameworks: ` + strings.Join(compliance.SupportedIDs(), ", "),
 	cmd.Flags().StringSliceVar(&engineNames, "engine", nil, "Engines to use (default: all available; semgrep only when named). Example: --engine cipherscope,cryptoscan")
 	cmd.Flags().StringSliceVar(&excludePatterns, "exclude", nil, "Glob patterns to exclude from scan (comma-separated)")
 	cmd.Flags().IntVar(&timeout, "timeout", 300, "Scan timeout in seconds (0 = no timeout)")
+	cmd.Flags().BoolVar(&includeTests, "include-tests", false,
+		"Also evaluate findings in test, fixture, example and generated files (default: the report covers production code only)")
 	cmd.Flags().IntVar(&maxFileMB, "max-file-mb", 50, "Skip files larger than this (MB)")
 	cmd.Flags().BoolVar(&noConfig, "no-config", false, "Skip loading .oqs-scanner.yaml config (use in CI to prevent policy bypass)")
 	addComplianceStrictFlag(cmd)

@@ -193,8 +193,8 @@ func complianceVerdict(violations []compliance.Violation, strict bool) (pass boo
 // printComplianceResult writes one framework's verdict and grouped
 // violations to stderr, each line prefixed with prefix, and reports whether
 // the framework passed.
-func printComplianceResult(prefix string, fw compliance.Framework, results []findings.UnifiedFinding, strict bool) bool {
-	pass, detail, errs, warns := complianceVerdict(fw.Evaluate(results), strict)
+func printComplianceResult(prefix string, fw compliance.Framework, inventory, results []findings.UnifiedFinding, strict bool) bool {
+	pass, detail, errs, warns := complianceVerdict(compliance.EvaluateScoped(fw, inventory, results), strict)
 	status := "PASS"
 	if !pass {
 		status = "FAIL"
@@ -279,15 +279,30 @@ func evaluatePolicy(cfg config.Config, failOn string, results []findings.Unified
 	return nil
 }
 
+// complianceInputs returns what a compliance framework is evaluated on: the
+// findings in production code, like the policy gates (see policyInputs).
+// Test, fixture, example and generated files are left out unless the scan
+// ran with --include-tests. So are uses the code itself declares
+// non-security (Python hashlib usedforsecurity=False): a framework's
+// algorithm requirements apply to cryptographic protection, not checksums.
+func complianceInputs(results []findings.UnifiedFinding) []findings.UnifiedFinding {
+	return findings.SecurityUseOnly(findings.ProductionOnly(results))
+}
+
 // evaluateCompliance runs compliance evaluation for each requested framework
 // against scan findings. It prints a per-framework summary to stderr and returns
 // errFailOn if any framework has error-level violations (or any violation at
 // all in strict mode). Warn-level advisories are printed but do not fail the
 // run. It is a no-op when standards is empty.
-func evaluateCompliance(standards []string, results []findings.UnifiedFinding) error {
+//
+// results are the findings to evaluate (with --baseline, the new ones);
+// inventory is everything the scan found, which is what the frameworks'
+// "did the scan produce an inventory" rules look at.
+func evaluateCompliance(standards []string, inventory, results []findings.UnifiedFinding) error {
 	if len(standards) == 0 {
 		return nil
 	}
+	results = complianceInputs(results)
 	strict := complianceStrictEnabled()
 	failed := false
 	for _, id := range standards {
@@ -296,7 +311,7 @@ func evaluateCompliance(standards []string, results []findings.UnifiedFinding) e
 			return fmt.Errorf("--compliance: unsupported standard %q (supported: %s)",
 				id, strings.Join(compliance.SupportedIDs(), ", "))
 		}
-		if !printComplianceResult("", fw, results, strict) {
+		if !printComplianceResult("", fw, inventory, results, strict) {
 			failed = true
 		}
 	}
@@ -401,7 +416,8 @@ func evaluatePolicyAdvisory(cfg config.Config, failOn string, results []findings
 
 // evaluateComplianceAdvisory runs compliance evaluation in advisory mode: violations
 // are printed to stderr with an [ADVISORY] prefix but always exit 0.
-func evaluateComplianceAdvisory(standards []string, results []findings.UnifiedFinding) {
+func evaluateComplianceAdvisory(standards []string, inventory, results []findings.UnifiedFinding) {
+	results = complianceInputs(results)
 	strict := complianceStrictEnabled()
 	for _, id := range standards {
 		fw, ok := compliance.Get(id)
@@ -410,7 +426,7 @@ func evaluateComplianceAdvisory(standards []string, results []findings.UnifiedFi
 				id, strings.Join(compliance.SupportedIDs(), ", "))
 			continue
 		}
-		printComplianceResult("[ADVISORY] ", fw, results, strict)
+		printComplianceResult("[ADVISORY] ", fw, inventory, results, strict)
 	}
 }
 

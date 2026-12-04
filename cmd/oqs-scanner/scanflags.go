@@ -216,7 +216,7 @@ var (
 // addScopeFlags registers --include-tests and --include-vendored on cmd.
 func addScopeFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&includeTests, "include-tests", false,
-		"Count findings in test, fixture, example and generated files toward the readiness score, --fail-on and policy (default: they are reported and marked, but neither scored nor gated)")
+		"Count findings in test, fixture, example and generated files toward the readiness score, --fail-on, policy and --compliance (default: they are reported and marked, but neither scored nor gated)")
 	cmd.Flags().BoolVar(&includeVendored, "include-vendored", false,
 		"Also scan dependency and build-output directories that are skipped by default: "+strings.Join(engines.DefaultExcludePatterns(), ", "))
 }

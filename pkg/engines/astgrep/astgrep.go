@@ -478,6 +478,12 @@ func normalize(m rawMatch, meta map[string]ruleMeta) findings.UnifiedFinding {
 		}
 	}
 
+	// A hashlib call that passes usedforsecurity=False (captured by the
+	// rule as $NONSEC) declares the digest is not a security control.
+	if mv, ok := m.MetaVars[nonSecurityMetaVar]; ok && strings.TrimSpace(mv.Text) == "False" {
+		uf.NonSecurityUse = true
+	}
+
 	// Crypto-agility: say where the algorithm at this call site comes from.
 	var runtimeValue string
 	uf.AlgorithmSource, runtimeValue = algorithmSource(m, algName)
@@ -495,6 +501,10 @@ func normalize(m rawMatch, meta map[string]ruleMeta) findings.UnifiedFinding {
 
 	return uf
 }
+
+// nonSecurityMetaVar is the metavariable a rule binds to the literal that
+// declares a non-security use (Python hashlib's usedforsecurity=False).
+const nonSecurityMetaVar = "NONSEC"
 
 // PinnedProtocolRules are the rules that report a TLS version capped below
 // 1.3 in code. Their findings carry no algorithm: they are crypto-agility

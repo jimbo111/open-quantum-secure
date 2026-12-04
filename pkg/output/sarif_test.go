@@ -921,8 +921,8 @@ func TestWriteSARIF_RuleDeduplication_SameAlgorithm(t *testing.T) {
 	}
 	// All results must reference the same rule ID
 	for i, r := range run.Results {
-		if r.RuleID != "OQS-ALG-RSA-2048" {
-			t.Errorf("result[%d].RuleID = %q, want OQS-ALG-RSA-2048", i, r.RuleID)
+		if r.RuleID != "OQS-ALG-RSA" {
+			t.Errorf("result[%d].RuleID = %q, want OQS-ALG-RSA", i, r.RuleID)
 		}
 	}
 }

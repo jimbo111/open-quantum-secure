@@ -276,6 +276,11 @@ func calculateQRS(ff []findings.UnifiedFinding, impactResult *impact.Result, lif
 		if findings.IsNonProduction(&f) {
 			continue
 		}
+		// A digest the call site declares a non-security use (a checksum, a
+		// cache key) protects nothing an attacker could break.
+		if f.NonSecurityUse {
+			continue
+		}
 		penalty := adjustedPenalty(f, impactResult, lifetimeMult)
 		key, ok := exposureKey(f)
 		i, seen := 0, false

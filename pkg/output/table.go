@@ -226,6 +226,7 @@ var tableLegend = []struct{ key, text string }{
 	{"[EFFORT:", "[EFFORT:S/M/C]=migration effort (simple/moderate/complex)"},
 	{"(test)", "(test)=test or fixture code, not scored or gated unless --include-tests"},
 	{"(generated)", "(generated)=generated code, not scored or gated unless --include-tests"},
+	{"(non-security)", "(non-security)=declared non-security use (usedforsecurity=False), not scored"},
 }
 
 // severityBreakdown renders "69 critical, 42 high, 2 medium" for the
@@ -615,6 +616,9 @@ func (p painter) tableDetails(f *findings.UnifiedFinding, note string) string {
 	}
 	if m := tableNonProdMarker(f); m != "" {
 		add(colorize("2", m))
+	}
+	if f.NonSecurityUse {
+		add(colorize("2", "(non-security)"))
 	}
 	return strings.Join(parts, " ")
 }
