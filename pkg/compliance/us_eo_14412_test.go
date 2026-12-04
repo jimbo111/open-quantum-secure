@@ -86,29 +86,29 @@ func TestEO14412_Rules(t *testing.T) {
 		want ruleWant
 	}{
 		// Key establishment → 2030-12-31.
-		{"ECDH key-agree", algFinding("ECDH", "key-agree", 0, findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-key-establishment", ke, false}},
-		{"X25519 no HNDL field", algFinding("X25519", "key-agree", 0, findings.QRVulnerable, ""), ruleWant{"us-eo14412-key-establishment", ke, false}},
-		{"RSA pke", algFinding("RSA-2048", "pke", 2048, findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-key-establishment", ke, false}},
-		{"RSA-3072 gets no stopgap", algFinding("RSA-3072", "pke", 3072, findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-key-establishment", ke, false}},
-		{"tls-probe TLS 1.3 classical kex", tlsEndpointFinding("ECDHE", "key-exchange", "kex:ECDHE|example.gov:443", findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-key-establishment", ke, false}},
+		{"ECDH key-agree", algFinding("ECDH", "key-agree", 0, findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-key-establishment", ke, true}},
+		{"X25519 no HNDL field", algFinding("X25519", "key-agree", 0, findings.QRVulnerable, ""), ruleWant{"us-eo14412-key-establishment", ke, true}},
+		{"RSA pke", algFinding("RSA-2048", "pke", 2048, findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-key-establishment", ke, true}},
+		{"RSA-3072 gets no stopgap", algFinding("RSA-3072", "pke", 3072, findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-key-establishment", ke, true}},
+		{"tls-probe TLS 1.3 classical kex", tlsEndpointFinding("ECDHE", "key-exchange", "kex:ECDHE|example.gov:443", findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-key-establishment", ke, true}},
 		// Signatures → 2031-12-31.
-		{"ECDSA signature", algFinding("ECDSA", "signature", 0, findings.QRVulnerable, "deferred"), ruleWant{"us-eo14412-signature", sig, false}},
-		{"RSA signature", algFinding("RSA", "signature", 0, findings.QRVulnerable, "deferred"), ruleWant{"us-eo14412-signature", sig, false}},
-		{"Ed25519 by name only", algFinding("Ed25519", "", 0, findings.QRVulnerable, ""), ruleWant{"us-eo14412-signature", sig, false}},
-		{"deferred HNDL, unknown primitive", algFinding("RSA", "asymmetric", 0, findings.QRVulnerable, "deferred"), ruleWant{"us-eo14412-signature", sig, false}},
+		{"ECDSA signature", algFinding("ECDSA", "signature", 0, findings.QRVulnerable, "deferred"), ruleWant{"us-eo14412-signature", sig, true}},
+		{"RSA signature", algFinding("RSA", "signature", 0, findings.QRVulnerable, "deferred"), ruleWant{"us-eo14412-signature", sig, true}},
+		{"Ed25519 by name only", algFinding("Ed25519", "", 0, findings.QRVulnerable, ""), ruleWant{"us-eo14412-signature", sig, true}},
+		{"deferred HNDL, unknown primitive", algFinding("RSA", "asymmetric", 0, findings.QRVulnerable, "deferred"), ruleWant{"us-eo14412-signature", sig, true}},
 		// Use not determinable → earlier date.
-		{"RSA unknown use", algFinding("RSA", "asymmetric", 0, findings.QRVulnerable, ""), ruleWant{"us-eo14412-quantum-vulnerable", ke, false}},
-		{"vulnerable dependency", vulnDep, ruleWant{"us-eo14412-quantum-vulnerable", ke, false}},
-		{"vulnerable dependency, deferred", sigDep, ruleWant{"us-eo14412-quantum-vulnerable", sig, false}},
+		{"RSA unknown use", algFinding("RSA", "asymmetric", 0, findings.QRVulnerable, ""), ruleWant{"us-eo14412-quantum-vulnerable", ke, true}},
+		{"vulnerable dependency", vulnDep, ruleWant{"us-eo14412-quantum-vulnerable", ke, true}},
+		{"vulnerable dependency, deferred", sigDep, ruleWant{"us-eo14412-quantum-vulnerable", sig, true}},
 		// TLS below 1.3 → 2030-01-02 (already-deprecated versions: today).
-		{"TLSv1.2 protocol", algFinding("TLSv1.2", "protocol", 0, findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-tls-below-1.3", tls, false}},
-		{"TLS 1.2 spelling", algFinding("TLS 1.2", "protocol", 0, findings.QRUnknown, ""), ruleWant{"us-eo14412-tls-below-1.3", tls, false}},
+		{"TLSv1.2 protocol", algFinding("TLSv1.2", "protocol", 0, findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-tls-below-1.3", tls, true}},
+		{"TLS 1.2 spelling", algFinding("TLS 1.2", "protocol", 0, findings.QRUnknown, ""), ruleWant{"us-eo14412-tls-below-1.3", tls, true}},
 		{"TLSv1.0 deprecated", algFinding("TLSv1.0", "protocol", 0, findings.QRDeprecated, ""), ruleWant{"us-eo14412-tls-below-1.3", now, false}},
 		{"SSLv3 deprecated", algFinding("SSLv3", "protocol", 0, findings.QRDeprecated, ""), ruleWant{"us-eo14412-tls-below-1.3", now, false}},
-		{"TLS_1.2_Fallback", tlsEndpointFinding("TLS_1.2_Fallback", "key-exchange", "tls12-fallback:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256|example.gov:443", findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-tls-below-1.3", tls, false}},
-		{"tls-probe TLS 1.2 suite kex", tlsEndpointFinding("ECDHE", "key-exchange", "key-exchange:ECDHE|TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256|example.gov:443", findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-tls-below-1.3", tls, false}},
-		{"config TLS pin note", noteFinding(findings.AgilityNoteTLSPinned + "ssl_protocols=TLSv1.2"), ruleWant{"us-eo14412-tls-below-1.3", tls, false}},
-		{"code TLS pin", codePin, ruleWant{"us-eo14412-tls-below-1.3", tls, false}},
+		{"TLS_1.2_Fallback", tlsEndpointFinding("TLS_1.2_Fallback", "key-exchange", "tls12-fallback:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256|example.gov:443", findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-tls-below-1.3", tls, true}},
+		{"tls-probe TLS 1.2 suite kex", tlsEndpointFinding("ECDHE", "key-exchange", "key-exchange:ECDHE|TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256|example.gov:443", findings.QRVulnerable, "immediate"), ruleWant{"us-eo14412-tls-below-1.3", tls, true}},
+		{"config TLS pin note", noteFinding(findings.AgilityNoteTLSPinned + "ssl_protocols=TLSv1.2"), ruleWant{"us-eo14412-tls-below-1.3", tls, true}},
+		{"code TLS pin", codePin, ruleWant{"us-eo14412-tls-below-1.3", tls, true}},
 		// Passes.
 		{"TLSv1.3", algFinding("TLSv1.3", "protocol", 0, findings.QRResistant, ""), ruleWant{}},
 		{"bare TLS (version unknown)", algFinding("TLS", "protocol", 0, findings.QRUnknown, ""), ruleWant{}},
@@ -139,9 +139,9 @@ func TestEO14412_Rules(t *testing.T) {
 	}
 }
 
-// TestEO14412_DeadlineBoundaries: a required migration is a blocking
-// violation before, on and after its date (the model every framework in the
-// package uses); the message marks the deadline as passed from the day after.
+// TestEO14412_DeadlineBoundaries: a migration violation is a warning before
+// and on its date and blocks from the day after, when the message also marks
+// the deadline as passed.
 func TestEO14412_DeadlineBoundaries(t *testing.T) {
 	kex := algFinding("ECDH", "key-agree", 0, findings.QRVulnerable, "immediate")
 	sig := algFinding("ECDSA", "signature", 0, findings.QRVulnerable, "deferred")
@@ -178,8 +178,8 @@ func TestEO14412_DeadlineBoundaries(t *testing.T) {
 			if v.Deadline != tc.deadline {
 				t.Errorf("deadline = %q, want %q", v.Deadline, tc.deadline)
 			}
-			if !v.IsBlocking() {
-				t.Errorf("violation must be blocking, got severity %q", v.Severity)
+			if v.IsBlocking() != tc.wantOverdue {
+				t.Errorf("blocking = %v, want %v (severity %q)", v.IsBlocking(), tc.wantOverdue, v.Severity)
 			}
 			if got := strings.Contains(v.Message, "this deadline has passed"); got != tc.wantOverdue {
 				t.Errorf("overdue marker = %v, want %v; message: %s", got, tc.wantOverdue, v.Message)
@@ -252,14 +252,14 @@ func TestEO14412_AliasesAndMetadata(t *testing.T) {
 
 // TestEO14412_NoRSA3072Stopgap: the single-outlet "RSA-3072 stopgap" claim
 // contradicts NIST IR 8547 (final) and must not be encoded: every RSA size
-// gets the same dates.
+// gets the same date and the same severity (a warning until it passes).
 func TestEO14412_NoRSA3072Stopgap(t *testing.T) {
 	setClock(t, 2026, time.December, 4)
 	for _, size := range []int{2048, 3072, 4096, 8192} {
 		f := algFinding("RSA", "pke", size, findings.QRVulnerable, "immediate")
 		vs := usEO14412Framework{}.Evaluate([]findings.UnifiedFinding{f})
-		if len(vs) != 1 || vs[0].Deadline != "2030-12-31" || !vs[0].IsBlocking() {
-			t.Errorf("RSA-%d: got %+v, want one blocking violation due 2030-12-31", size, vs)
+		if len(vs) != 1 || vs[0].Deadline != "2030-12-31" || vs[0].Severity != SeverityWarn {
+			t.Errorf("RSA-%d: got %+v, want one warning due 2030-12-31", size, vs)
 		}
 	}
 }
