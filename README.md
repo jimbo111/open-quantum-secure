@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="#-whats-new-december-2026"><b>What's new</b></a> ·
   <a href="#-quick-start"><b>Quick start</b></a> ·
   <a href="#-how-it-works"><b>How it works</b></a> ·
   <a href="#-reference"><b>Reference</b></a> ·
@@ -42,6 +43,60 @@ enable, and the optional CT lookup, touch the network.
 </p>
 
 <sub>The animation replays a real capture (<a href="docs/assets/demo-scan.ansi"><code>docs/assets/demo-scan.ansi</code></a>) of a run on a directory holding an <code>nginx.conf</code> and a 2048-bit RSA key. Only the default embedded engines were available.</sub>
+
+## 🆕 What's new (December 2026)
+
+<table>
+<tr><td width="50%" valign="top">
+
+**🔀 Crypto-agility report.** The QRS says how much quantum-vulnerable crypto
+you have; the [agility score](#-what-you-get) says how hard it is to swap.
+Each finding records where its algorithm comes from: hard-coded in a call,
+a library default, or a negotiable config value. Gate on it with
+`--min-agility N`.
+
+</td><td width="50%" valign="top">
+
+**🧷 Stable baselines.** SARIF fingerprints (v2) are built from the algorithm
+family, the repo-relative path and the normalized line text. They survive line
+shifts, checkout paths and a changed engine set, so `--baseline` reports only
+findings that are actually new.
+
+</td></tr>
+<tr><td valign="top">
+
+**🚦 Fits into CI.** JUnit, GitLab SAST and Code Quality, and GitHub
+annotations. `--output-format fmt=path` writes several reports from one scan.
+`oqs-scanner diff` and the Action's `mode: diff` scan only changed files. A
+GitLab CI template and pre-commit hooks ship in the repo.
+
+</td><td valign="top">
+
+**🔇 Less noise.** Test, fixture and generated code is reported but not
+scored or gated (`--include-tests` to count it). Vendored directories are
+skipped (`--include-vendored`). `usedforsecurity=False` hashes are marked
+non-security. The table gains a severity column, `--min-severity`, `--all` and
+`--explain`.
+
+</td></tr>
+<tr><td valign="top">
+
+**🇺🇸 New US guidance.** Two compliance frameworks: `us-eo-14412` (federal
+high-value systems: PQ key establishment by 2030-12-31, PQ signatures by
+2031-12-31, TLS 1.3 by 2030-01-02) and `nsa-pqc-immediate-actions`. The
+[2026-12-02 ONCD/NSA/CISA joint statement](#-pqc-migration-timeline-as-of-2026-12)
+adds no deadlines; it urges agencies to speed up the EO 14412 migration.
+
+</td><td valign="top">
+
+**🔎 Better source coverage.** New ast-grep rules for Go (DES, 3DES, RC4, DSA,
+x509, ECDH), Python (pycryptodome, `cryptography` hazmat, PyJWT) and Node
+(`createCipheriv`, node-forge), with key-size resolution. Adapters for
+cipherscope, cryptoscan, cryptodeps and cbomkit-theia are tested in CI
+against their upstream releases.
+
+</td></tr>
+</table>
 
 ## ⚡ Quick start
 
@@ -80,6 +135,8 @@ oqs-scanner scan --path . --format html --output report.html          # shareabl
 oqs-scanner scan --path . --format cbom --output cbom.json             # CycloneDX 1.7 CBOM
 oqs-scanner scan --path . --compliance cnsa-2.0,ncsc-uk                # policy check, exit 1 on violations
 oqs-scanner scan --path . --baseline main.json --fail-on high          # fail only on findings not in an earlier report
+oqs-scanner diff --staged --fail-on high                               # only the files you are about to commit
+oqs-scanner scan --path . --compliance us-eo-14412 --explain           # federal PQC deadlines, with the fix under each finding
 oqs-scanner scan --path . --tls-targets api.example.com:443 --deep-probe   # does the server offer ML-KEM?
 oqs-scanner scan --path . --scan-type all --binary-path ./dist/app     # source files + binary artifacts
 ```
@@ -606,7 +663,9 @@ code checks today.
 | | SP 800-227, *Recommendations for KEMs*, final [^sp800227] | 2025-09-18 |
 | | IR 8547 final: quantum-vulnerable public-key algorithms (RSA, ECDSA, EdDSA, DH, ECDH) **deprecated after 2030, disallowed after 2035** [^ir8547] | published 2026-10-27 |
 | | FIPS 206 FN-DSA (Falcon) and FIPS 207 HQC-KEM: **pending**, not yet final [^pending] | expected 2026–2027 |
-| **US federal** | EO 14412: PQ key establishment by 2030-12-31 and PQ signatures by 2031-12-31 for high-value systems [^eo] † | signed 2026-06-22 |
+| **US federal** | EO 14412: PQ key establishment by 2030-12-31 and PQ signatures by 2031-12-31 for high-value assets and high-impact systems [^eo] | signed 2026-06-22 |
+| | EO 14412: proposed FAR rule requiring covered contractors to comply with PQC FIPS [^eo] | 2030-12-31 |
+| | ONCD / NSA / CISA joint statement: recent advances "do not present an immediate and widespread threat"; accelerate the EO 14412 transition. No new deadlines or algorithms [^joint] | 2026-12-02 |
 | **NSA CNSA 2.0** (US NSS) | Exclusively CNSA 2.0 for software/firmware signing and traditional networking equipment [^cnsa] | 2030 |
 | | Exclusively CNSA 2.0 for web browsers/servers, cloud services, operating systems, niche equipment, custom and legacy apps [^cnsa] | 2033 |
 | | CNSSP 15: new NSS acquisitions must be CNSA 2.0 compliant [^cnssp] † | from 2027-01-01 |
@@ -627,7 +686,8 @@ code checks today.
 [^sp800227]: NIST, [SP 800-227](https://csrc.nist.gov/pubs/sp/800/227/final).
 [^ir8547]: NIST, [IR 8547, *Transition to Post-Quantum Cryptography Standards*](https://csrc.nist.gov/news/2026/transition-to-pqc-standards-nist-ir-8547) ([PDF](https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf)). The final drops the draft's earlier 2035 cutoff for 128-bit-strength keys, so every strength is deprecated after 2030. That detail comes from secondary summaries ([CSA research note](https://labs.cloudsecurityalliance.org/research/csa-research-note-nist-ir8547-pqc-transition-20261030-csa-st/)).
 [^pending]: NIST, [FIPS 206 FN-DSA presentation](https://csrc.nist.gov/presentations/2025/fips-206-fn-dsa-falcon), [HQC selection (Mar 2025)](https://www.nist.gov/news-events/news/2025/03/nist-selects-hqc-fifth-algorithm-post-quantum-encryption), [FIPS 207 HQC-KEM presentation](https://csrc.nist.gov/Presentations/2025/fips-207-hqc-kem).
-[^eo]: [Federal Register, *Securing the Nation Against Advanced Cryptographic Attacks*](https://www.federalregister.gov/documents/2026/06/25/2026-12909/securing-the-nation-against-advanced-cryptographic-attacks). Deadlines read from secondary summaries ([KPMG](https://kpmg.com/us/en/articles/2026/executive-orders-quantum-innovation-and-protections-reg-alert.html)).
+[^eo]: The White House, [Executive Order 14412, *Securing the Nation Against Advanced Cryptographic Attacks*](https://www.whitehouse.gov/presidential-actions/2026/06/securing-the-nation-against-advanced-cryptographic-attacks/), Sec. 4(b) and 6(c); also in the [Federal Register](https://www.federalregister.gov/documents/2026/06/25/2026-12909/securing-the-nation-against-advanced-cryptographic-attacks). Dates checked against the order's text (2026-12). The order does not mention TLS; the TLS 1.3 date the scanner checks comes from EO 14306.
+[^joint]: The White House, *Joint Statement on Recent Advances in Cryptographic and Cybersecurity Capabilities* (ONCD, NSA, CISA), 2026-12-02. Read from the published PDF.
 [^cnsa]: NSA, [CNSA 2.0 FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF). This replaces the earlier README summary of "key exchange by 2030, signatures by 2035"; the deadlines are set per system category.
 [^cnssp]: Secondary: [postquantum.com, *CNSA 2.0 2027 procurement gate*](https://postquantum.com/cnsa-2-0/2027-procurement-gate/).
 [^ncsc]: NCSC, [*Timelines for migration to post-quantum cryptography*](https://www.ncsc.gov.uk/guidance/pqc-migration-timelines).
