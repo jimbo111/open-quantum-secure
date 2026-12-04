@@ -19,10 +19,16 @@ func alive(pid int) bool {
 		return false
 	}
 	// A killed child that nobody has reaped yet still answers signal 0.
-	if stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
-		if i := strings.LastIndex(string(stat), ") "); i >= 0 && i+2 < len(stat) && stat[i+2] == 'Z' {
-			return false
-		}
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		// No procfs (macOS/BSD): signal 0 is the only evidence we have.
+		// With procfs, a missing entry means the zombie was reaped between
+		// the two checks; reporting that as alive made this test flaky.
+		_, statErr := os.Stat("/proc/self/stat")
+		return statErr != nil
+	}
+	if i := strings.LastIndex(string(stat), ") "); i >= 0 && i+2 < len(stat) && stat[i+2] == 'Z' {
+		return false
 	}
 	return true
 }
