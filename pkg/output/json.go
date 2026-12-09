@@ -50,6 +50,14 @@ type ScanResult struct {
 	FailOn     string    `json:"-"`
 	FinishedAt time.Time `json:"-"`
 
+	// Policy and Compliance are the gate verdicts for this scan, set by the
+	// command once it has evaluated them (see verdicts.go). Policy is nil
+	// when no policy applied; Compliance has one entry per --compliance
+	// framework, in the order given. WriteJSON emits them as the top-level
+	// "policy" and "compliance" keys.
+	Policy     *PolicyVerdict      `json:"policy,omitempty"`
+	Compliance []ComplianceVerdict `json:"compliance,omitempty"`
+
 	duration time.Duration
 	fpCache  *fingerprintCache
 }
@@ -108,9 +116,13 @@ type jsonReport struct {
 	Baseline     *jsonBaseline          `json:"baseline,omitempty"`
 	QRS          *quantum.QRS           `json:"quantumReadinessScore,omitempty"`
 	Agility      *quantum.AgilityReport `json:"agility,omitempty"`
-	Findings     []jsonFinding          `json:"findings"`
-	ImpactResult *impact.Result         `json:"impact,omitempty"`
-	Metrics      json.RawMessage        `json:"metrics,omitempty"`
+	// Policy and Compliance are the gate verdicts; absent when the run
+	// evaluated no policy / no compliance framework.
+	Policy       *PolicyVerdict      `json:"policy,omitempty"`
+	Compliance   []ComplianceVerdict `json:"compliance,omitempty"`
+	Findings     []jsonFinding       `json:"findings"`
+	ImpactResult *impact.Result      `json:"impact,omitempty"`
+	Metrics      json.RawMessage     `json:"metrics,omitempty"`
 }
 
 // WriteJSON writes findings as a structured JSON document.
@@ -133,6 +145,8 @@ func WriteJSON(w io.Writer, result ScanResult) error {
 		Summary:            result.Summary,
 		QRS:                result.QRS,
 		Agility:            result.Agility,
+		Policy:             normalizedPolicyVerdict(result.Policy),
+		Compliance:         normalizedComplianceVerdicts(result.Compliance),
 		Findings:           make([]jsonFinding, len(entries)),
 		ImpactResult:       result.ImpactResult,
 		Metrics:            result.Metrics,

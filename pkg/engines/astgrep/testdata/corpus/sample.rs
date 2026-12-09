@@ -21,4 +21,10 @@ fn main() {
     let e1 = agreement::EphemeralPrivateKey::generate(&agreement::X25519, &rng); // want: crypto-rust-ring-agreement-x25519 => X25519
     let e2 = agreement::EphemeralPrivateKey::generate(&ring::agreement::ECDH_P256, &rng); // want: crypto-rust-ring-agreement-ecdh => ECDH
     let peer = agreement::UnparsedPublicKey::new(alg2, bytes); // nohit: crypto-rust-ring-agreement-x25519
+    let (dk, ek) = MlKem768::generate(&mut rng); // want: crypto-rust-ml-kem => ML-KEM-768 prim=kem
+    let (dk2, ek2) = ml_kem::MlKem1024::generate(&mut rng); // want: crypto-rust-ml-kem => ML-KEM-1024 prim=kem
+    let (ct, shared) = ek.encapsulate(&mut rng).unwrap(); // nohit: crypto-rust-ml-kem
+    let groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768, kx_group::X25519]; // want: crypto-rust-rustls-x25519mlkem768 => X25519MLKEM768 prim=kem
+    let single = [kx_group::X25519MLKEM768]; // want: crypto-rust-rustls-x25519mlkem768 => X25519MLKEM768 prim=kem
+    let classical = vec![kx_group::SECP256R1]; // nohit: crypto-rust-rustls-x25519mlkem768
 }

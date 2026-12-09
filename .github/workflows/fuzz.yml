@@ -1,0 +1,95 @@
+name: Fuzz
+
+# Runs every native Go fuzz target for a bounded time. The parsers under
+# fuzz read attacker-controlled input (class files, binaries, SSH packets,
+# config files, IDS logs), so a crash here is a finding. Targets are
+# discovered from the code: a new Fuzz function is picked up automatically.
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Fuzzing time per target (go test -fuzztime)"
+        required: false
+        default: "2m"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  list:
+    name: List fuzz targets
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      # `go test -list` prints the matching names of a package followed by
+      # its "ok <package>" line; pair each name with its package.
+      - name: List targets
+        id: list
+        run: |
+          set -euo pipefail
+          go test -list '^Fuzz' ./... > "$RUNNER_TEMP/fuzz-list.txt"
+          targets=$(awk '
+            /^Fuzz/      { names[n++] = $1; next }
+            $1 == "ok"   { for (i = 0; i < n; i++) print $2, names[i]; n = 0; next }
+                         { n = 0 }
+          ' "$RUNNER_TEMP/fuzz-list.txt" | jq -Rnc '[inputs | split(" ") | {package: .[0], target: .[1]}]')
+          count=$(jq 'length' <<<"$targets")
+          echo "Found $count fuzz targets"
+          if [ "$count" -eq 0 ]; then
+            echo "no fuzz targets found; the listing is broken" >&2
+            exit 1
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: ${{ matrix.target }}
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Fuzz
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.target }}
+          FUZZTIME: ${{ github.event.inputs.fuzztime || '2m' }}
+        run: go test -run '^$' -fuzz "^${TARGET}\$" -fuzztime "${FUZZTIME}" "${PACKAGE}"
+
+      # go test writes a failing input to testdata/fuzz/<target>/ in the
+      # package directory; commit it as a regression test with the fix.
+      - name: Upload crashers
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashers-${{ matrix.target }}
+          path: "**/testdata/fuzz/${{ matrix.target }}/"
+          if-no-files-found: ignore
+          retention-days: 30

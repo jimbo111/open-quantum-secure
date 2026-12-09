@@ -40,7 +40,7 @@ func tableColorEnabled(w io.Writer) bool {
 type painter bool
 
 func (p painter) colorize(code, s string) string {
-	if !p {
+	if !p || code == "" {
 		return s
 	}
 	return "\033[" + code + "m" + s + "\033[0m"
@@ -165,7 +165,7 @@ var runtimeExprRe = regexp.MustCompile("`([^`]+)`")
 func tableName(f *findings.UnifiedFinding) (name, note string) {
 	switch {
 	case f.IsAgilityNote() || f.IsCodeTLSPin():
-		return strings.TrimPrefix(f.RawIdentifier, findings.AgilityNotePrefix), "agility setting"
+		return agilityNoteName(f), "agility setting"
 	case f.Algorithm != nil && f.Algorithm.Name != "":
 		return f.Algorithm.Name, ""
 	case f.Dependency != nil:
@@ -189,6 +189,29 @@ func tableName(f *findings.UnifiedFinding) (name, note string) {
 		return f.RawIdentifier, "algorithm not resolved"
 	}
 	return "(unknown)", ""
+}
+
+// agilityNoteName is the readable ALGORITHM cell of a synthetic agility
+// finding: "TLS 1.3 disabled (ssl_protocols)" rather than the raw
+// "tls-max-version:ssl_protocols=TLSv1 TLSv1.1 TLSv1.2" identifier. The
+// directive's value is left out; it is on the same line as the finding.
+func agilityNoteName(f *findings.UnifiedFinding) string {
+	directive := func(prefix string) string {
+		key, _, _ := strings.Cut(strings.TrimPrefix(f.RawIdentifier, prefix), "=")
+		if key = strings.TrimSpace(key); key != "" {
+			return " (" + key + ")"
+		}
+		return ""
+	}
+	switch {
+	case f.IsCodeTLSPin():
+		return "TLS capped below 1.3"
+	case strings.HasPrefix(f.RawIdentifier, findings.AgilityNoteTLSPinned):
+		return "TLS 1.3 disabled" + directive(findings.AgilityNoteTLSPinned)
+	case strings.HasPrefix(f.RawIdentifier, findings.AgilityNoteNoHybridKex):
+		return "No hybrid key exchange" + directive(findings.AgilityNoteNoHybridKex)
+	}
+	return strings.TrimPrefix(f.RawIdentifier, findings.AgilityNotePrefix)
 }
 
 func (p painter) severityCell(sev findings.Severity, width int) string {
@@ -330,6 +353,10 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 		if ra, rb := SeverityRank(fa.Severity), SeverityRank(fb.Severity); ra != rb {
 			return ra > rb
 		}
+		// Within a severity band, harvest-now-decrypt-later exposure first.
+		if ia, ib := isHNDLImmediate(fa), isHNDLImmediate(fb); ia != ib {
+			return ia
+		}
 		if pa, pb := tableRelPath(fa.Location.File, base), tableRelPath(fb.Location.File, base); pa != pb {
 			return pa < pb
 		}
@@ -342,16 +369,31 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 	})
 
 	// Header and one-line verdict.
-	fmt.Fprintf(w, "\nOQS Scanner v%s — %s\n", result.Version, result.Target)
+	fmt.Fprintf(w, "\nOQS Scanner v%s — %s\n", strings.TrimPrefix(result.Version, "v"), result.Target)
 	fmt.Fprintf(w, "Engines: %s\n", strings.Join(result.Engines, ", "))
 	verdict := fmt.Sprintf("%s: %s", pluralFindings(len(result.Findings)), severityBreakdown(sevCounts))
 	if result.QRS != nil {
-		verdict += fmt.Sprintf(" · Quantum Readiness %d/100 (%s)", result.QRS.Score, result.QRS.Grade)
+		// The partial marker comes before the grade: a score computed
+		// without source analysis must not be read as a plain "A".
 		if result.QRS.Partial {
-			verdict += " [partial]"
+			verdict += fmt.Sprintf(" · Quantum Readiness %d/100 (partial: %s) grade %s",
+				result.QRS.Score, qrsPartialReason(result.QRS), result.QRS.Grade)
+		} else {
+			verdict += fmt.Sprintf(" · Quantum Readiness %d/100 (%s)", result.QRS.Score, result.QRS.Grade)
 		}
 	}
 	fmt.Fprintln(w, verdict)
+	// "Fix first" honours --min-severity like the rows do.
+	fixable := result.Findings
+	if minRank > 0 {
+		fixable = make([]findings.UnifiedFinding, 0, len(result.Findings))
+		for i := range result.Findings {
+			if SeverityRank(result.Findings[i].Severity) >= minRank {
+				fixable = append(fixable, result.Findings[i])
+			}
+		}
+	}
+	writeFixFirst(w, BuildFixFirst(fixable, base, FixFirstMax), p)
 	fmt.Fprintf(w, "%s\n", strings.Repeat("─", 80))
 
 	type row struct {
@@ -360,15 +402,20 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 	}
 	rows := make([]row, 0, len(shown))
 	const (
-		sevW    = 8
-		nameW   = 22
-		maxLocW = 48
+		sevW     = 8
+		minNameW = 22
+		maxNameW = 34
+		maxLocW  = 48
 	)
+	nameW := minNameW
 	locW := len("LOCATION")
 	for _, i := range shown {
 		f := &result.Findings[i]
 		name, note := tableName(f)
 		loc := tableLocation(f, base)
+		if n := utf8.RuneCountInString(name); n > nameW && n <= maxNameW {
+			nameW = n
+		}
 		if n := utf8.RuneCountInString(loc); n > locW && n <= maxLocW {
 			locW = n
 		}
@@ -391,9 +438,16 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 		if n := utf8.RuneCountInString(r.loc); n < locW {
 			pad = strings.Repeat(" ", locW-n)
 		}
+		// The column widens to fit names up to maxNameW. An agility row's
+		// readable name ("TLS 1.3 disabled (ssl_protocols)") is printed whole
+		// even past that; it pushes only its own row out of alignment.
+		name := r.name
+		if !r.f.IsAgilityNote() && !r.f.IsCodeTLSPin() {
+			name = truncate(name, nameW)
+		}
 		fmt.Fprintf(w, "%s %-*s %s%s %s\n",
 			p.severityCell(r.f.Severity, sevW),
-			nameW, truncate(r.name, nameW),
+			nameW, name,
 			r.loc, pad,
 			r.det,
 		)
@@ -433,7 +487,6 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 		summary += fmt.Sprintf(" — %d shown, %d hidden", len(rows), hidden)
 	}
 	fmt.Fprintln(w, summary)
-	fmt.Fprintf(w, "Severity: %s\n", severityBreakdown(sevCounts))
 	if opts.Suppressed > 0 {
 		fmt.Fprintf(w, "Suppressed: %s (.oqs-ignore or inline oqs:ignore), not counted above\n", pluralFindings(opts.Suppressed))
 	}
@@ -466,28 +519,18 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 
 	// QRS (Quantum Readiness Score)
 	if result.QRS != nil {
-		gradeColor := "0"
-		switch {
-		case result.QRS.Score >= 85:
-			gradeColor = "1;32" // bold green
-		case result.QRS.Score >= 70:
-			gradeColor = "34" // blue
-		case result.QRS.Score >= 50:
-			gradeColor = "33" // yellow
-		case result.QRS.Score >= 30:
-			gradeColor = "1;33" // bold yellow
-		default:
-			gradeColor = "1;31" // bold red
-		}
+		hasCritical := sevCounts[findings.SevCritical] > 0
+		gradeColor := scoreColorCode(result.QRS.Score, hasCritical, result.QRS.Partial)
+		// The partial marker comes before the grade (see the verdict line).
 		partial := ""
 		if result.QRS.Partial {
 			partial = " " + colorize("1;33", "[partial: "+qrsPartialReason(result.QRS)+"]")
 		}
-		fmt.Fprintf(w, "Quantum Readiness Score: %s (Grade: %s)%s\n",
-			colorize(gradeColor, fmt.Sprintf("%d/100", result.QRS.Score)),
-			colorize(gradeColor, result.QRS.Grade), partial)
+		fmt.Fprintf(w, "Quantum Readiness Score: %s%s (Grade: %s)\n",
+			colorize(gradeColor, fmt.Sprintf("%d/100", result.QRS.Score)), partial,
+			colorize(gradeColor, result.QRS.Grade))
 
-		writeAgilitySummary(w, result.Agility, colorize)
+		writeAgilitySummary(w, result.Agility, p, hasCritical)
 
 		var tips []string
 		if !opts.Explain && len(rows) > 0 {
@@ -496,7 +539,7 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 		if result.Summary.QuantumVulnerable > 0 {
 			tips = append(tips, "--format html writes a detailed report")
 			if !opts.ComplianceGiven {
-				tips = append(tips, "--compliance cnsa-2.0 evaluates CNSA 2.0 posture")
+				tips = append(tips, "--compliance us-eo-14412,nsa-pqc-immediate-actions checks the EO 14412 dates and the NSA immediate actions")
 			}
 		}
 		if len(tips) > 0 {
@@ -505,6 +548,42 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 	}
 
 	return nil
+}
+
+// scoreColorCode maps a 0-100 score to the ANSI colour of its grade: green
+// for 85 and above, blue from 70, yellow from 50, bold yellow from 30 and
+// bold red below. A "good" colour (green or blue) is withheld, and the score
+// printed plain (""), when the score is partial or while critical findings
+// exist: neither may read as an all-clear.
+func scoreColorCode(score int, hasCritical, partial bool) string {
+	switch {
+	case score >= 70:
+		if partial || hasCritical {
+			return ""
+		}
+		if score >= 85 {
+			return "1;32"
+		}
+		return "34"
+	case score >= 50:
+		return "33"
+	case score >= 30:
+		return "1;33"
+	}
+	return "1;31"
+}
+
+// writeFixFirst prints the "Fix first" block: the remediation units to
+// start with, two lines each (where and why, then what to change).
+func writeFixFirst(w io.Writer, items []FixFirstItem, p painter) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nFix first:")
+	for i, it := range items {
+		fmt.Fprintf(w, "  %d. %s  %s\n", i+1, p.colorize("1", it.Location), p.colorize("90", "("+it.Summary()+")"))
+		fmt.Fprintf(w, "     %s\n", it.Change(6))
+	}
 }
 
 // qrsPartialReason is the text shown next to a partial score.
@@ -661,15 +740,16 @@ func (p painter) riskBadge(risk string) string {
 	}
 }
 
+// effortBadge renders the migration effort. It is neutral text on every
+// surface: effort is not a severity, so it carries no traffic-light colour.
 func (p painter) effortBadge(effort string) string {
-	colorize := p.colorize
 	switch effort {
 	case "simple":
-		return colorize("32", "[EFFORT:S]")
+		return "[EFFORT:S]"
 	case "moderate":
-		return colorize("33", "[EFFORT:M]")
+		return "[EFFORT:M]"
 	case "complex":
-		return colorize("1;31", "[EFFORT:C]")
+		return "[EFFORT:C]"
 	}
 	return ""
 }
@@ -704,21 +784,12 @@ func isNetworkArtifact(artifactType string) bool {
 // summary: the overall score, one compact line of per-dimension sub-scores
 // ("n/a" = not assessed) and the top three actions. Nothing is printed when
 // no substantive dimension could be assessed.
-func writeAgilitySummary(w io.Writer, a *quantum.AgilityReport, colorize func(code, s string) string) {
+func writeAgilitySummary(w io.Writer, a *quantum.AgilityReport, p painter, hasCritical bool) {
 	if a == nil || !a.Assessed || a.Score == nil {
 		return
 	}
-	color := "1;31"
-	switch {
-	case *a.Score >= 85:
-		color = "1;32"
-	case *a.Score >= 70:
-		color = "34"
-	case *a.Score >= 50:
-		color = "33"
-	case *a.Score >= 30:
-		color = "1;33"
-	}
+	colorize := p.colorize
+	color := scoreColorCode(*a.Score, hasCritical, false)
 	fmt.Fprintf(w, "Crypto-Agility Score:    %s (Grade: %s)\n",
 		colorize(color, fmt.Sprintf("%d/100", *a.Score)), colorize(color, a.Grade))
 	parts := make([]string, 0, len(a.Dimensions))

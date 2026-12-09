@@ -538,3 +538,41 @@ rules:
     metadata:
       algorithm: ML-KEM-1024
       primitive: kem
+
+  # golang-jwt: jwt.SigningMethodRS256, jwt.SigningMethodES384,
+  # jwt.SigningMethodHS512, jwt.SigningMethodEdDSA. The wrapper maps the JWA
+  # token ($JWA) like the Python and Node JWT rules: RS*/PS* -> RSA,
+  # ES* -> ECDSA, EdDSA -> Ed25519, HS* -> HMAC.
+  - id: crypto-go-jwt-signing-method
+    language: go
+    rule:
+      pattern:
+        context: "func _() { _ = jwt.$JWA }"
+        selector: selector_expression
+    constraints:
+      JWA:
+        regex: "^SigningMethod((RS|PS|ES|HS)(256|384|512)|EdDSA)$"
+    message: "Go golang-jwt signing method: $JWA"
+    severity: warning
+    metadata:
+      primitive: signature
+
+  # cloudflare/circl post-quantum packages: mlkem768.GenerateKeyPair(rand),
+  # mldsa65.GenerateKey(rand), kyber768.Scheme(). The package name is the
+  # parameter set and is captured as $ALGO (kyber* is the pre-standard
+  # round-3 scheme and is reported under its own name).
+  - id: crypto-go-circl-pqc
+    language: go
+    rule:
+      pattern:
+        context: "func _() { $ALGO.$FN($$$ARGS) }"
+        selector: call_expression
+    constraints:
+      ALGO:
+        regex: "^(mlkem(512|768|1024)|mldsa(44|65|87)|kyber(512|768|1024))$"
+      FN:
+        regex: "^(GenerateKey|GenerateKeyPair|NewKeyFromSeed|DeriveKeyPair|Scheme)$"
+    message: "Go circl post-quantum package: $ALGO"
+    severity: info
+    metadata:
+      primitive: kem

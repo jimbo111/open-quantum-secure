@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Daily: a vulnerability published against a dependency or the Go standard
+  # library must surface without waiting for the next push. Only the test
+  # and govulncheck jobs run on the schedule.
+  schedule:
+    - cron: "23 5 * * *"
 
 permissions:
   contents: read
@@ -20,6 +25,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # go.mod names the minimum Go; build and test with the newest
+          # patch release of that line so standard-library fixes apply.
+          check-latest: true
 
       - name: Vet
         run: go vet ./...
@@ -30,8 +38,46 @@ jobs:
       - name: Build
         run: go build -o oqs-scanner ./cmd/oqs-scanner/
 
+  govulncheck:
+    # Reports known vulnerabilities in the standard library and in
+    # dependencies that the scanner's code actually reaches.
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: golang/govulncheck-action@v1
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          go-package: ./...
+
+  lint:
+    # Configuration: .golangci.yml. only-new-issues keeps the gate on the
+    # lines a change touches, so existing findings do not block unrelated
+    # pull requests.
+    name: golangci-lint
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read  # only-new-issues reads the pull request diff
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.5
+          only-new-issues: true
+
   action-entrypoint:
     name: Action entrypoint (default inputs)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +86,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # go.mod names the minimum Go; build and test with the newest
+          # patch release of that line so standard-library fixes apply.
+          check-latest: true
 
       # Runs entrypoint.sh with the runs.args list from action.yml, every
       # input at its declared default, against a fixture directory. Exit
@@ -52,8 +101,19 @@ jobs:
       - name: Shellcheck entrypoint.sh
         run: shellcheck --shell=sh --severity=error entrypoint.sh
 
+      # install.sh is a bash script (set -o pipefail), piped from curl by
+      # users; a warning there is worth failing on.
+      - name: Shellcheck install.sh
+        run: shellcheck --shell=bash --severity=warning install.sh
+
+      # Runs install.sh against stubbed release assets: it must refuse to
+      # install when the checksum cannot be verified.
+      - name: install.sh fails closed without a verifiable checksum
+        run: go test -count=1 -v -run 'TestInstallScript' ./cmd/oqs-scanner/
+
   engine-e2e:
     name: Rule packs against real ast-grep and semgrep
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +122,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # go.mod names the minimum Go; build and test with the newest
+          # patch release of that line so standard-library fixes apply.
+          check-latest: true
 
       # The same pinned release `oqs-scanner engines install astgrep` and the
       # Dockerfile use: URL and SHA-256 come from the engine manifest, so the
@@ -147,6 +210,7 @@ jobs:
 
   third-party-engines:
     name: Third-party engines against upstream releases
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -177,6 +241,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # go.mod names the minimum Go; build and test with the newest
+          # patch release of that line so standard-library fixes apply.
+          check-latest: true
 
       # Release tarballs, each checked against the SHA-256 the manifest pins
       # (the value in the release's checksums.txt).
@@ -234,6 +301,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # go.mod names the minimum Go; build and test with the newest
+          # patch release of that line so standard-library fixes apply.
+          check-latest: true
 
       - name: Compare benchmarks against baseline
         run: |

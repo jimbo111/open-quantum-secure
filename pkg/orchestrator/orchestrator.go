@@ -1065,6 +1065,7 @@ func (o *Orchestrator) scanPipeline(ctx context.Context, opts engines.ScanOption
 	// Classify quantum risk for each finding
 	classifyStart := time.Now()
 	classifyFindings(allFindings)
+	capDependencyCapabilities(allFindings)
 	attachMigrationSnippets(allFindings)
 	// Crypto-agility annotations: library PQC readiness and where each
 	// algorithm choice comes from (hardcoded / variable / config / ...).
@@ -1568,6 +1569,75 @@ func classifyFindings(ff []findings.UnifiedFinding) {
 	}
 }
 
+// dependencyCapabilityEngine is the engine whose algorithm findings describe
+// what a dependency can do (its capability list in a package database), not
+// what the scanned project calls.
+const dependencyCapabilityEngine = "cryptodeps"
+
+// isDependencyCapability reports whether f is an algorithm finding taken
+// from a dependency's capability list at its manifest line.
+func isDependencyCapability(f *findings.UnifiedFinding) bool {
+	return f.SourceEngine == dependencyCapabilityEngine && f.Algorithm != nil && f.Dependency != nil
+}
+
+// capDependencyCapabilities rates dependency-capability findings
+// informational unless the scan has evidence the algorithm is used: the
+// dependency scanner's call graph reached it (Reachable yes), or another
+// engine found the same algorithm family in a file of the scanned tree.
+//
+// Without that evidence "pycryptodome can do DES" is a property of the
+// library, not a finding about the project: it must not rate Critical, fail
+// --fail-on, or lower the readiness score. Capped findings are marked
+// CapabilityOnly (not scored, not evaluated for compliance) and keep their
+// quantum risk, migration target and the library's PQC-readiness data.
+//
+// Must run after classifyFindings, where severity becomes final.
+func capDependencyCapabilities(ff []findings.UnifiedFinding) {
+	var used map[string]bool // algorithm families seen outside dependency manifests; built on first need
+	for i := range ff {
+		f := &ff[i]
+		if !isDependencyCapability(f) || f.Reachable == findings.ReachableYes {
+			continue
+		}
+		if used == nil {
+			used = usedAlgorithmFamilies(ff)
+		}
+		if used[algorithmFamilyKey(f.Algorithm.Name)] {
+			continue
+		}
+		f.CapabilityOnly = true
+		f.Severity = findings.SevInfo
+		f.HNDLRisk = ""
+		f.MigrationEffort = ""
+		note := f.Dependency.Library + " is able to perform " + f.Algorithm.Name +
+			", but no use of it was found in the scanned code (dependency capability only; informational)."
+		if f.Recommendation != "" {
+			note += " If the project does use it: " + f.Recommendation
+		}
+		f.Recommendation = note
+	}
+}
+
+// usedAlgorithmFamilies returns the algorithm families reported by anything
+// other than a dependency manifest entry: source, configuration, binary and
+// network findings. Findings that carry a Dependency (cryptodeps, SBOM
+// engines) say what a package contains and corroborate nothing.
+func usedAlgorithmFamilies(ff []findings.UnifiedFinding) map[string]bool {
+	used := make(map[string]bool)
+	for i := range ff {
+		f := &ff[i]
+		if f.Algorithm == nil || f.Dependency != nil || f.SourceEngine == dependencyCapabilityEngine {
+			continue
+		}
+		used[algorithmFamilyKey(f.Algorithm.Name)] = true
+	}
+	return used
+}
+
+func algorithmFamilyKey(name string) string {
+	return strings.ToUpper(quantum.AlgorithmFamily(name))
+}
+
 // networkEngineNames are the Tier-5 engines that classify what they observe
 // on the wire with protocol-specific tables.
 var networkEngineNames = map[string]bool{
@@ -1615,6 +1685,11 @@ func attachMigrationSnippets(ff []findings.UnifiedFinding) {
 	for i := range ff {
 		f := &ff[i]
 		if f.Algorithm == nil || f.TargetAlgorithm == "" {
+			continue
+		}
+		// A dependency-capability finding sits on a manifest line: there is
+		// no call site or setting there to show a before/after for.
+		if isDependencyCapability(f) {
 			continue
 		}
 		snippet := migration.GenerateSnippet(

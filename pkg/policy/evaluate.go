@@ -26,6 +26,10 @@ type Violation struct {
 	// Message is the human-readable description of the violation.
 	Message string
 
+	// Advisory is the advisory reference of the user-defined rule that
+	// raised the violation (Rule.Advisory); empty for the built-in rules.
+	Advisory string
+
 	// Finding is the individual finding that caused the violation, or nil for
 	// aggregate violations (e.g. minQRS, requirePQC, maxQuantumVulnerable).
 	Finding *findings.UnifiedFinding
@@ -43,6 +47,11 @@ type ScanSummary struct {
 	AgilityAssessed bool
 	AgilityScore    int
 	AgilityGrade    string
+
+	// Target is the scanned directory. The path globs of user-defined
+	// rules match a finding's file path relative to it; leave it empty
+	// when finding paths are already relative (a saved report).
+	Target string
 }
 
 // severityRank maps severity strings to numeric levels for comparison.
@@ -79,6 +88,8 @@ func Evaluate(p Policy, ff []findings.UnifiedFinding, qrs *quantum.QRS, summary 
 	// YAML/config without the rule being silently skipped.
 	failOnLevel, hasFailOn := severityRank[findings.Severity(strings.ToLower(p.FailOn))]
 
+	rules := compileRules(p.Rules)
+
 	for i := range ff {
 		f := &ff[i]
 
@@ -91,6 +102,16 @@ func Evaluate(p Policy, ff []findings.UnifiedFinding, qrs *quantum.QRS, summary 
 					Message:  fmt.Sprintf("finding severity %q meets or exceeds fail-on threshold %q", f.Severity, p.FailOn),
 					Finding:  f,
 				})
+			}
+		}
+
+		// --- Rule: rules (user-defined) ---
+		if len(rules) > 0 {
+			rel := relativePath(f.Location.File, summary.Target)
+			for r := range rules {
+				if rules[r].matches(f, rel) {
+					violations = append(violations, rules[r].violation(f))
+				}
 			}
 		}
 

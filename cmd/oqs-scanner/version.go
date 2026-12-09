@@ -4,10 +4,64 @@ package main
 
 import (
 	"fmt"
+	"runtime/debug"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
+
+// devVersion is reported when nothing identifies the build.
+const devVersion = "dev"
+
+// init resolves the package-level version before any command (or test) reads
+// it. Link-time -X assignments are applied before init runs.
+func init() {
+	bi, _ := debug.ReadBuildInfo()
+	version = resolveVersion(version, bi)
+}
+
+// resolveVersion returns the version this binary reports, from the most to
+// the least authoritative source:
+//
+//  1. ldflags: the value injected by a release build (-X main.version=...);
+//  2. the main module version recorded by the Go toolchain (`go install
+//     module@v1.2.3`, or a VCS-stamped build), unless empty or "(devel)";
+//  3. "dev+<12-char commit>", with "-dirty" when the tree had local changes;
+//  4. "dev".
+//
+// bi may be nil (build info unavailable).
+func resolveVersion(ldflags string, bi *debug.BuildInfo) string {
+	if v := strings.TrimSpace(ldflags); v != "" {
+		return v
+	}
+	if bi == nil {
+		return devVersion
+	}
+	if v := bi.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	var revision string
+	var modified bool
+	for _, s := range bi.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			revision = s.Value
+		case "vcs.modified":
+			modified = s.Value == "true"
+		}
+	}
+	if revision == "" {
+		return devVersion
+	}
+	if len(revision) > 12 {
+		revision = revision[:12]
+	}
+	v := devVersion + "+" + revision
+	if modified {
+		v += "-dirty"
+	}
+	return v
+}
 
 func versionCmd() *cobra.Command {
 	return &cobra.Command{

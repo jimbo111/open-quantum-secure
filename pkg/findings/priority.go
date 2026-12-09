@@ -16,11 +16,22 @@ import (
 //	P3 (Medium):   severity=high AND reachable=unknown; OR severity=medium AND reachable=yes
 //	P4 (Low):      severity=low/info; OR severity=medium AND reachable≠yes; OR test/generated file
 //
+// Two findings are P1 whatever their reachability or confidence: a key
+// below the classical minimum (IsClassicallyWeak — breakable today), and a
+// critical harvest-now-decrypt-later exposure (traffic recorded today is
+// what a later quantum computer decrypts, so waiting has a cost).
+//
 // Test-file and generated-file findings are always P4 regardless of other signals.
 func CalculatePriority(f *UnifiedFinding) string {
 	// Test and generated files are always low priority.
 	if f.TestFile || f.GeneratedFile {
 		return "P4"
+	}
+	if IsClassicallyWeak(f) {
+		return "P1"
+	}
+	if f.Severity == SevCritical && f.HNDLRisk == hndlImmediate {
+		return "P1"
 	}
 
 	switch f.Severity {
@@ -45,6 +56,22 @@ func CalculatePriority(f *UnifiedFinding) string {
 	default: // SevLow, SevInfo, ""
 		return "P4"
 	}
+}
+
+// hndlImmediate mirrors quantum.HNDLImmediate (pkg/quantum imports this
+// package, not the other way round).
+const hndlImmediate = "immediate"
+
+// ClassicallyWeakPrefix opens the recommendation of every finding whose key
+// size is below the SP 800-131A minimum (RSA/DSA/DH under 2048 bits, curves
+// under 224 bits). The classifier writes it; IsClassicallyWeak reads it.
+const ClassicallyWeakPrefix = "Classically weak (below SP 800-131A minimum)"
+
+// IsClassicallyWeak reports whether the classifier rated the finding's key
+// size below the classical minimum: breakable or disallowed today, before
+// any quantum computer. These are fixed first.
+func IsClassicallyWeak(f *UnifiedFinding) bool {
+	return f.Severity == SevCritical && strings.HasPrefix(f.Recommendation, ClassicallyWeakPrefix)
 }
 
 // confidenceRank returns a numeric rank for confidence level comparison.
@@ -99,12 +126,16 @@ func severityRank(s Severity) int {
 	}
 }
 
-// SortByPriority sorts findings by priority (P1 first), then severity, then file path.
+// SortByPriority sorts findings by priority (P1 first), then classically
+// weak keys ahead of the rest of their priority, then severity, then file path.
 func SortByPriority(ff []UnifiedFinding) {
 	sort.SliceStable(ff, func(i, j int) bool {
 		pi, pj := priorityRank(ff[i].Priority), priorityRank(ff[j].Priority)
 		if pi != pj {
 			return pi < pj
+		}
+		if wi, wj := IsClassicallyWeak(&ff[i]), IsClassicallyWeak(&ff[j]); wi != wj {
+			return wi
 		}
 		si, sj := severityRank(ff[i].Severity), severityRank(ff[j].Severity)
 		if si != sj {
@@ -308,13 +339,14 @@ func ProductionOnly(ff []UnifiedFinding) []UnifiedFinding {
 	return out
 }
 
-// SecurityUseOnly returns the findings that are not declared non-security
-// uses (NonSecurityUse): what the readiness score, the agility analysis and
+// SecurityUseOnly returns the findings that are neither declared non-security
+// uses (NonSecurityUse) nor unproven dependency capabilities
+// (CapabilityOnly): what the readiness score, the agility analysis and
 // compliance evaluation look at. The input slice is not modified.
 func SecurityUseOnly(ff []UnifiedFinding) []UnifiedFinding {
 	n := 0
 	for i := range ff {
-		if ff[i].NonSecurityUse {
+		if ff[i].NonSecurityUse || ff[i].CapabilityOnly {
 			n++
 		}
 	}
@@ -323,7 +355,7 @@ func SecurityUseOnly(ff []UnifiedFinding) []UnifiedFinding {
 	}
 	out := make([]UnifiedFinding, 0, len(ff)-n)
 	for i := range ff {
-		if !ff[i].NonSecurityUse {
+		if !ff[i].NonSecurityUse && !ff[i].CapabilityOnly {
 			out = append(out, ff[i])
 		}
 	}

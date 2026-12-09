@@ -36,6 +36,7 @@ func scanCmd() *cobra.Command {
 		outputFile        string
 		excludePatterns   []string
 		noConfig          bool
+		policyFile        string
 		quick             bool
 		requireSourceEng  bool
 		uploadFlag        bool
@@ -94,6 +95,7 @@ Examples:
   oqs-scanner scan --format sarif --output oqs.sarif --output-format json=oqs.json
                                           # one scan, several reports
   oqs-scanner scan --baseline main.json --fail-on high      # fail on new findings only
+  oqs-scanner scan --no-config --policy org-policy.yaml     # enforce a central policy file
 
 --quick runs only the Tier 1 pattern/AST engines (ast-grep, cipherscope,
 cryptoscan, config and key-file scanners) and skips taint analysis, SBOM
@@ -142,6 +144,12 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 				if err != nil {
 					return fmt.Errorf("load config: %w", err)
 				}
+			}
+
+			// --policy replaces the repository's policy with a centrally
+			// supplied one, and applies with --no-config too.
+			if err := applyPolicyFile(&cfg, policyFile); err != nil {
+				return err
 			}
 
 			// Apply config file as defaults; CLI flags override when explicitly set.
@@ -324,7 +332,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 				ZeekSSLPath:            zeekSSLPath,
 				ZeekX509Path:           zeekX509Path,
 				SuricataEvePath:        suricataEvePath,
-				SkipFiles:              reportSkipFiles(outputFile, extraOutputs, ci.baselinePath),
+				SkipFiles:              append(reportSkipFiles(outputFile, extraOutputs, ci.baselinePath), policySkipFiles(policyFile)...),
 			}
 			// --no-config means "do not trust repo-supplied scanner settings";
 			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
@@ -425,6 +433,14 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 			markPartialQRS(&scanResult, sourceNotAnalyzed)
 			configureTableWriter(cmd, absPath, len(complianceFlags) > 0, scanMetrics)
 
+			// Evaluate policy and compliance before writing, so the reports
+			// record the verdicts that gate this run. With --baseline only
+			// the new findings are evaluated. Printing and the exit code
+			// follow once the reports are written.
+			gated, gatedResult := gatedView(results, scanResult)
+			gates := computeGates(ciMode, cfg, failOn, complianceFlags, results, gated, gatedResult)
+			gates.attach(&scanResult)
+
 			if sourceNotAnalyzed && len(results) == 0 && format == "table" {
 				// "No findings detected" would be a false all-clear here.
 				if err := writeNoSourceEngineSummary(outputFile, absPath, usedEngineNames); err != nil {
@@ -489,25 +505,10 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 				}
 			}
 
-			// Run both evaluations — compliance violations are always printed
-			// even if policy also fails (both produce exit code 1). With
-			// --baseline only the new findings are evaluated.
-			gated, gatedResult := gatedView(results, scanResult)
-			switch ciMode {
-			case "silent":
-				// Skip policy and compliance output; findings saved to history only.
-			case "advisory":
-				evaluatePolicyAdvisory(cfg, failOn, gated, gatedResult)
-				evaluateComplianceAdvisory(complianceFlags, results, gated)
-			default: // "blocking"
-				policyErr := evaluatePolicy(cfg, failOn, gated, gatedResult)
-				complianceErr := evaluateCompliance(complianceFlags, results, gated)
-				if policyErr != nil {
-					return policyErr
-				}
-				return complianceErr
-			}
-			return nil
+			// Print the verdicts computed above and gate on them. Compliance
+			// violations are always printed, even if the policy also fails
+			// (both produce exit code 1).
+			return gates.report(os.Stderr)
 		},
 	}
 
@@ -526,6 +527,7 @@ cipherscope or cryptoscan) is installed. Without one the scan warns loudly;
 	cmd.Flags().StringVar(&outputFile, "output", "", "Write output to file instead of stdout (see --output-format for additional reports from the same scan)")
 	cmd.Flags().StringSliceVar(&excludePatterns, "exclude", nil, "Glob patterns to exclude from scan (comma-separated)")
 	cmd.Flags().BoolVar(&noConfig, "no-config", false, "Skip loading .oqs-scanner.yaml config (use in CI to prevent policy bypass)")
+	addPolicyFileFlag(cmd, &policyFile)
 	cmd.Flags().BoolVar(&uploadFlag, "upload", false, "Upload CBOM to OQS platform after scan")
 	cmd.Flags().StringVar(&apiKeyFlag, "api-key", "", "API key for authentication (overrides stored credentials)")
 	cmd.Flags().BoolVar(&impactGraph, "impact-graph", true, "Enable forward impact analysis (Crypto Impact Graph)")

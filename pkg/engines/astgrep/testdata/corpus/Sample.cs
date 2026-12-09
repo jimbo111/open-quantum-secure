@@ -21,4 +21,14 @@ class Sample {
         using var dsa = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65); // want: crypto-csharp-mldsa-generate-key => ML-DSA-65
         var supported2 = MLDsa.IsSupported; // nohit: crypto-csharp-mldsa-generate-key
     }
+
+    void Jwt(SecurityKey key, string alg) {
+        var rs = new SigningCredentials(key, SecurityAlgorithms.RsaSha256); // want: crypto-csharp-security-algorithms => RSA prim=signature
+        var ps = new SigningCredentials(key, SecurityAlgorithms.RsaSsaPssSha384); // want: crypto-csharp-security-algorithms => RSA prim=signature
+        var es = new SigningCredentials(key, SecurityAlgorithms.EcdsaSha256); // want: crypto-csharp-security-algorithms => ECDSA prim=signature
+        var hs = new SigningCredentials(key, SecurityAlgorithms.HmacSha256); // want: crypto-csharp-security-algorithms => HMAC-SHA256 prim=mac
+        var enc = new EncryptingCredentials(key, SecurityAlgorithms.RsaOAEP, SecurityAlgorithms.Aes256CbcHmacSha512); // want: crypto-csharp-security-algorithms => RSA-OAEP prim=pke
+        var dyn = new SigningCredentials(key, alg); // nohit: crypto-csharp-security-algorithms
+        var digest = SecurityAlgorithms.Sha256; // nohit: crypto-csharp-security-algorithms
+    }
 }

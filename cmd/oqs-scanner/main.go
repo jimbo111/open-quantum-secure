@@ -11,7 +11,11 @@ import (
 	"github.com/jimbo111/open-quantum-secure/pkg/orchestrator"
 )
 
-var version = "0.1.0"
+// version is the release version, injected at link time with
+// -ldflags "-X main.version=<tag>". It is empty in any other build and is
+// resolved from the Go build info by init in version.go, so a binary never
+// claims a release it was not built from.
+var version string
 
 // errFailOn is returned when policy violations are detected, causing exit code 1.
 var errFailOn = errors.New("policy violations detected")

@@ -71,3 +71,20 @@ rules:
     metadata:
       algorithm: ML-DSA
       primitive: signature
+
+  # Microsoft.IdentityModel.Tokens: new SigningCredentials(key,
+  # SecurityAlgorithms.RsaSha256). The member name ($JWA) names the JWT
+  # signing / key-wrap algorithm: RsaSha*/RsaSsaPssSha* -> RSA, EcdsaSha* ->
+  # ECDSA, HmacSha* -> HMAC, RsaOAEP / RsaPKCS1 -> RSA key transport.
+  - id: crypto-csharp-security-algorithms
+    language: csharp
+    rule:
+      pattern: SecurityAlgorithms.$JWA
+      kind: member_access_expression
+    constraints:
+      JWA:
+        regex: "^(RsaSha|RsaSsaPssSha|EcdsaSha|HmacSha)(256|384|512)(Signature)?$|^(RsaOAEP|RsaOaepKeyWrap|RsaPKCS1)$"
+    message: "C# SecurityAlgorithms: $JWA"
+    severity: warning
+    metadata:
+      primitive: signature

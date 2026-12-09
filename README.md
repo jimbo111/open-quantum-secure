@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
-    <img alt="Open Quantum Secure: find your quantum-vulnerable crypto and plan the migration" src="docs/assets/hero-dark.svg" width="100%">
+    <img alt="Open Quantum Secure: cryptographic inventory and post-quantum migration planning" src="docs/assets/hero-dark.svg" width="100%">
   </picture>
 </p>
 
@@ -16,11 +16,11 @@
 </p>
 
 <p align="center">
-  <a href="#-whats-new-december-2026"><b>What's new</b></a> ·
-  <a href="#-quick-start"><b>Quick start</b></a> ·
-  <a href="#-how-it-works"><b>How it works</b></a> ·
-  <a href="#-reference"><b>Reference</b></a> ·
-  <a href="#-pqc-migration-timeline-as-of-2026-12"><b>PQC timeline</b></a> ·
+  <a href="#whats-new-december-2026"><b>What's new</b></a> ·
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#how-it-works"><b>How it works</b></a> ·
+  <a href="#reference"><b>Reference</b></a> ·
+  <a href="#pqc-migration-timeline-as-of-2026-12"><b>PQC timeline</b></a> ·
   <a href="https://github.com/jimbo111/open-quantum-secure/releases"><b>Releases</b></a>
 </p>
 
@@ -39,25 +39,25 @@ frameworks. It is a single Go binary with no backend. Only the probes you
 enable, and the optional CT lookup, touch the network.
 
 <p align="center">
-  <img alt="Animated terminal: oqs-scanner scan --path . finds RSA-2048, X25519, ECDHE and TLS 1.2 in an nginx.conf and a private key and prints a Quantum Readiness Score of 65/100" src="docs/assets/demo-terminal.svg" width="100%">
+  <img alt="Terminal output of oqs-scanner scan --path . on the demo fixture: a verdict line, a Fix first list, the findings table and the readiness and agility scores" src="docs/assets/demo-terminal.svg" width="100%">
 </p>
 
-<sub>The animation replays a real capture (<a href="docs/assets/demo-scan.ansi"><code>docs/assets/demo-scan.ansi</code></a>) of a run on a directory holding an <code>nginx.conf</code> and a 2048-bit RSA key. Only the default embedded engines were available.</sub>
+<sub>A real capture (<a href="docs/assets/demo-scan.ansi"><code>docs/assets/demo-scan.ansi</code></a>) of a run on the checked-in fixture <a href="docs/assets/testdata/demo-app"><code>docs/assets/testdata/demo-app</code></a>, an <code>nginx.conf</code> and a Python file. Regenerate it with <code>python3 docs/assets/generate.py --capture &lt;binary&gt;</code>.</sub>
 
-## 🆕 What's new (December 2026)
+## What's new (December 2026)
 
 <table>
 <tr><td width="50%" valign="top">
 
-**🔀 Crypto-agility report.** The QRS says how much quantum-vulnerable crypto
-you have; the [agility score](#-what-you-get) says how hard it is to swap.
+**Crypto-agility report.** The QRS says how much quantum-vulnerable crypto
+you have; the [agility score](#what-you-get) says how hard it is to swap.
 Each finding records where its algorithm comes from: hard-coded in a call,
 a library default, or a negotiable config value. Gate on it with
 `--min-agility N`.
 
 </td><td width="50%" valign="top">
 
-**🧷 Stable baselines.** SARIF fingerprints (v2) are built from the algorithm
+**Stable baselines.** SARIF fingerprints (v2) are built from the algorithm
 family, the repo-relative path and the normalized line text. They survive line
 shifts, checkout paths and a changed engine set, so `--baseline` reports only
 findings that are actually new.
@@ -65,14 +65,14 @@ findings that are actually new.
 </td></tr>
 <tr><td valign="top">
 
-**🚦 Fits into CI.** JUnit, GitLab SAST and Code Quality, and GitHub
+**Fits into CI.** JUnit, GitLab SAST and Code Quality, and GitHub
 annotations. `--output-format fmt=path` writes several reports from one scan.
 `oqs-scanner diff` and the Action's `mode: diff` scan only changed files. A
 GitLab CI template and pre-commit hooks ship in the repo.
 
 </td><td valign="top">
 
-**🔇 Less noise.** Test, fixture and generated code is reported but not
+**Less noise.** Test, fixture and generated code is reported but not
 scored or gated (`--include-tests` to count it). Vendored directories are
 skipped (`--include-vendored`). `usedforsecurity=False` hashes are marked
 non-security. The table gains a severity column, `--min-severity`, `--all` and
@@ -81,15 +81,15 @@ non-security. The table gains a severity column, `--min-severity`, `--all` and
 </td></tr>
 <tr><td valign="top">
 
-**🇺🇸 New US guidance.** Two compliance frameworks: `us-eo-14412` (federal
+**New US guidance.** Two compliance frameworks: `us-eo-14412` (federal
 high-value systems: PQ key establishment by 2030-12-31, PQ signatures by
 2031-12-31, TLS 1.3 by 2030-01-02) and `nsa-pqc-immediate-actions`. The
-[2026-12-02 ONCD/NSA/CISA joint statement](#-pqc-migration-timeline-as-of-2026-12)
+[2026-12-02 ONCD/NSA/CISA joint statement](#pqc-migration-timeline-as-of-2026-12)
 adds no deadlines; it urges agencies to speed up the EO 14412 migration.
 
 </td><td valign="top">
 
-**🔎 Better source coverage.** New ast-grep rules for Go (DES, 3DES, RC4, DSA,
+**Better source coverage.** New ast-grep rules for Go (DES, 3DES, RC4, DSA,
 x509, ECDH), Python (pycryptodome, `cryptography` hazmat, PyJWT) and Node
 (`createCipheriv`, node-forge), with key-size resolution. Adapters for
 cipherscope, cryptoscan, cryptodeps and cbomkit-theia are tested in CI
@@ -98,7 +98,7 @@ against their upstream releases.
 </td></tr>
 </table>
 
-## ⚡ Quick start
+## Quick start
 
 ```bash
 # 1. Install: pre-built binary (needs bash), go install, or from source
@@ -141,7 +141,7 @@ oqs-scanner scan --path . --tls-targets api.example.com:443 --deep-probe   # doe
 oqs-scanner scan --path . --scan-type all --binary-path ./dist/app     # source files + binary artifacts
 ```
 
-## 🧭 How it works
+## How it works
 
 ```mermaid
 flowchart LR
@@ -194,7 +194,7 @@ own licenses. The scanner never bundles them and only discovers them on
 `PATH` or in `~/.oqs/cache/engines/`.
 
 <details>
-<summary><b>🔍 Engines in detail</b></summary>
+<summary><b>Engines in detail</b></summary>
 
 <br>
 
@@ -230,7 +230,7 @@ for anything missing.
 
 </details>
 
-## 🛠 What you get
+## What you get
 
 **Findings with a fix attached.** Every vulnerable or deprecated finding maps
 to a replacement, and the mapping is key-size aware:
@@ -312,10 +312,10 @@ $ echo $?
 1
 ```
 
-## 📚 Reference
+## Reference
 
 <details>
-<summary><b>📤 Output formats</b> — <code>--format table|json|csv|sarif|cbom|html|junit|github|gitlab-sast|gitlab-codequality</code></summary>
+<summary><b>Output formats</b> — <code>--format table|json|csv|sarif|cbom|html|junit|github|gitlab-sast|gitlab-codequality</code></summary>
 
 <br>
 
@@ -361,7 +361,7 @@ oqs-scanner scan --path . --format gitlab-codequality   # GitLab Code Quality re
 </details>
 
 <details>
-<summary><b>🎛 Scan flags</b> — scope, performance, scoring</summary>
+<summary><b>Scan flags</b> — scope, performance, scoring</summary>
 
 <br>
 
@@ -390,7 +390,7 @@ oqs-scanner scan --path . --format gitlab-codequality   # GitLab Code Quality re
 </details>
 
 <details>
-<summary><b>🌐 Network flags</b> — TLS, SSH, Certificate Transparency, Zeek, Suricata</summary>
+<summary><b>Network flags</b> — TLS, SSH, Certificate Transparency, Zeek, Suricata</summary>
 
 <br>
 
@@ -440,7 +440,7 @@ needs.
 </details>
 
 <details>
-<summary><b>🚦 CI flags and exit codes</b></summary>
+<summary><b>CI flags and exit codes</b></summary>
 
 <br>
 
@@ -473,7 +473,7 @@ findings on added or modified lines.
 </details>
 
 <details>
-<summary><b>⚖️ Compliance frameworks</b> — what the scanner enforces today</summary>
+<summary><b>Compliance frameworks</b> — what the scanner enforces today</summary>
 
 <br>
 
@@ -506,7 +506,7 @@ unless you pass `--include-tests`.
 </details>
 
 <details>
-<summary><b>🤖 GitHub Action and GitLab CI</b></summary>
+<summary><b>GitHub Action and GitLab CI</b></summary>
 
 <br>
 
@@ -592,7 +592,7 @@ high or critical finding.
 </details>
 
 <details>
-<summary><b>🧰 Other commands</b></summary>
+<summary><b>Other commands</b></summary>
 
 <br>
 
@@ -617,7 +617,7 @@ reads local history only and sends no telemetry.
 </details>
 
 <details>
-<summary><b>❓ FAQ</b></summary>
+<summary><b>FAQ</b></summary>
 
 <br>
 
@@ -651,10 +651,10 @@ quantum-security level.
 
 </details>
 
-## 🗓 PQC migration timeline (as of 2026-12)
+## PQC migration timeline (as of 2026-12)
 
 General context for planning. This is **not** what the scanner enforces: the
-[compliance table](#-reference) above is the authoritative list of what the
+[compliance table](#reference) above is the authoritative list of what the
 code checks today.
 
 | Who | Milestone | Date |
@@ -700,12 +700,12 @@ code checks today.
 [^rfc10042]: Secondary: RFC metadata mirror ([ftp.ripe.net](https://ftp.ripe.net/rfc/rfc10042.json)), formerly draft-ietf-sshm-mlkem-hybrid-kex.
 [^x509]: [RFC 9881](https://www.rfc-editor.org/info/rfc9881), [RFC 9935](https://www.rfc-editor.org/info/rfc9935).
 
-## 🤝 Contributing
+## Contributing
 
 PRs are welcome. Run `go test -race ./...` before submitting (Go 1.25+). To
 regenerate the README art after a CLI output change, see
 [`docs/assets/README.md`](docs/assets/README.md).
 
-## 📄 License
+## License
 
 [MIT](LICENSE). External engines keep their own licenses and are never bundled.

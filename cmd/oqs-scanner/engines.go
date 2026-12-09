@@ -267,11 +267,12 @@ func enginesDoctorCmd() *cobra.Command {
 
 func enginesInstallCmd() *cobra.Command {
 	var (
-		all             bool
-		force           bool
-		manifestURL     string
-		offline         bool
-		allowUnverified bool
+		all                 bool
+		force               bool
+		manifestURL         string
+		offline             bool
+		allowUnverified     bool
+		allowUnpinnedRemote bool
 	)
 
 	cmd := &cobra.Command{
@@ -318,29 +319,12 @@ Examples:
 				}
 			}
 
-			// Load manifest (remote with fallback to embedded).
+			// Load manifest: embedded by default, a validated remote one on request.
 			ctx := cmdContext(cmd)
 
-			// Use separate clients: short timeout for manifest fetch, long for downloads.
-			var manifestClient *http.Client
-			if !offline {
-				manifestClient = enginemgr.SecureHTTPClient(30 * time.Second)
-			}
-			url := manifestURL
-			if offline {
-				url = ""
-			}
-
-			manifest, fallback, remoteErr, err := enginemgr.LoadManifest(ctx, url, manifestClient)
+			manifest, err := loadEngineManifest(ctx, os.Stderr, manifestURL, offline, allowUnpinnedRemote)
 			if err != nil {
-				return fmt.Errorf("load manifest: %w", err)
-			}
-			if fallback && !offline {
-				msg := "Using embedded manifest (remote fetch failed)"
-				if remoteErr != nil {
-					msg += ": " + remoteErr.Error()
-				}
-				fmt.Fprintf(os.Stderr, "%s.\n", msg)
+				return err
 			}
 
 			// Separate downloadable, hint-only, and embedded engines.
@@ -462,8 +446,7 @@ Examples:
 
 	cmd.Flags().BoolVar(&all, "all", false, "Install all downloadable engines")
 	cmd.Flags().BoolVar(&force, "force", false, "Re-download even if binary already exists")
-	cmd.Flags().StringVar(&manifestURL, "manifest-url", "https://releases.oqs.dev/engines/manifest.json", "URL for the engine manifest")
-	cmd.Flags().BoolVar(&offline, "offline", false, "Use embedded manifest only (no remote fetch)")
+	addManifestFlags(cmd, &manifestURL, &offline, &allowUnpinnedRemote)
 	cmd.Flags().BoolVar(&allowUnverified, "allow-unverified", false, "Install binaries whose manifest entry has no SHA-256 (UNSAFE: integrity cannot be verified)")
 
 	return cmd
@@ -498,12 +481,13 @@ func printNoVerifiedBuildGuidance(w io.Writer) {
 
 func enginesUpdateCmd() *cobra.Command {
 	var (
-		all             bool
-		manifestURL     string
-		offline         bool
-		asJSON          bool
-		dryRun          bool
-		allowUnverified bool
+		all                 bool
+		manifestURL         string
+		offline             bool
+		asJSON              bool
+		dryRun              bool
+		allowUnverified     bool
+		allowUnpinnedRemote bool
 	)
 
 	cmd := &cobra.Command{
@@ -547,25 +531,9 @@ Examples:
 
 			// Load manifest.
 			ctx := cmdContext(cmd)
-			var manifestClient *http.Client
-			if !offline {
-				manifestClient = enginemgr.SecureHTTPClient(30 * time.Second)
-			}
-			url := manifestURL
-			if offline {
-				url = ""
-			}
-
-			manifest, fallback, remoteErr, err := enginemgr.LoadManifest(ctx, url, manifestClient)
+			manifest, err := loadEngineManifest(ctx, os.Stderr, manifestURL, offline, allowUnpinnedRemote)
 			if err != nil {
-				return fmt.Errorf("load manifest: %w", err)
-			}
-			if fallback && !offline {
-				msg := "Using embedded manifest (remote fetch failed)"
-				if remoteErr != nil {
-					msg += ": " + remoteErr.Error()
-				}
-				fmt.Fprintf(os.Stderr, "%s.\n", msg)
+				return err
 			}
 
 			// Check for updates.
@@ -668,13 +636,69 @@ Examples:
 	}
 
 	cmd.Flags().BoolVar(&all, "all", false, "Check and update all engines")
-	cmd.Flags().StringVar(&manifestURL, "manifest-url", "https://releases.oqs.dev/engines/manifest.json", "URL for the engine manifest")
-	cmd.Flags().BoolVar(&offline, "offline", false, "Use embedded manifest only (no remote fetch)")
+	addManifestFlags(cmd, &manifestURL, &offline, &allowUnpinnedRemote)
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output update checks as JSON (no downloads)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Check for updates without downloading")
 	cmd.Flags().BoolVar(&allowUnverified, "allow-unverified", false, "Install binaries whose manifest entry has no SHA-256 (UNSAFE: integrity cannot be verified)")
 
 	return cmd
+}
+
+// addManifestFlags registers the flags that select the engine manifest on
+// `engines install` and `engines update`.
+func addManifestFlags(cmd *cobra.Command, manifestURL *string, offline, allowUnpinnedRemote *bool) {
+	cmd.Flags().StringVar(manifestURL, "manifest-url", "",
+		"Opt in to a remote engine manifest at this HTTPS URL (default: the manifest embedded in this binary). "+
+			"The remote manifest is validated against the embedded pins")
+	cmd.Flags().BoolVar(offline, "offline", false, "Use embedded manifest only (no remote fetch, no downloads)")
+	cmd.Flags().BoolVar(allowUnpinnedRemote, "allow-unpinned-remote", false,
+		"With --manifest-url: accept engines, versions and platforms that the embedded manifest does not pin "+
+			"(UNSAFE: the remote manifest then supplies its own checksums)")
+}
+
+// loadEngineManifest returns the manifest `engines install`/`update` act on.
+//
+// The manifest embedded in the binary is the default and the trust root. A
+// remote manifest is used only when manifestURL is set (and not --offline),
+// and only after enginemgr has validated it against the embedded pins. A
+// remote that cannot be fetched falls back to the embedded manifest with a
+// notice on w; a remote that fails validation is a hard error.
+func loadEngineManifest(ctx context.Context, w io.Writer, manifestURL string, offline, allowUnpinnedRemote bool) (*enginemgr.Manifest, error) {
+	if allowUnpinnedRemote && manifestURL == "" {
+		return nil, fmt.Errorf("--allow-unpinned-remote has no effect without --manifest-url")
+	}
+	var client *http.Client
+	url := manifestURL
+	if offline {
+		url = ""
+	} else if url != "" {
+		client = enginemgr.SecureHTTPClient(30 * time.Second)
+	}
+
+	manifest, fallback, remoteErr, err := enginemgr.LoadManifestWithOptions(ctx, url, client,
+		enginemgr.LoadOptions{AllowUnpinnedRemote: allowUnpinnedRemote})
+	if err != nil {
+		var ve *enginemgr.ManifestValidationError
+		if errors.As(err, &ve) {
+			return nil, fmt.Errorf("%w\n  The manifest at %s does not agree with the engine pins embedded in this binary; nothing was installed.\n  Omit --manifest-url to install from the embedded manifest", err, manifestURL)
+		}
+		return nil, fmt.Errorf("load manifest: %w", err)
+	}
+	if url != "" {
+		switch {
+		case fallback:
+			msg := "Using embedded manifest (remote fetch failed)"
+			if remoteErr != nil {
+				msg += ": " + remoteErr.Error()
+			}
+			fmt.Fprintf(w, "%s.\n", msg)
+		case allowUnpinnedRemote:
+			fmt.Fprintf(w, "Warning: using remote manifest %s with --allow-unpinned-remote; entries not pinned in this binary are trusted as served.\n", url)
+		default:
+			fmt.Fprintf(w, "Using remote manifest %s (validated against embedded pins).\n", url)
+		}
+	}
+	return manifest, nil
 }
 
 // allEngineNames returns the canonical Name() of every engine registered

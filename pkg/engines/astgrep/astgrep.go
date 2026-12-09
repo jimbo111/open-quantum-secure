@@ -306,20 +306,90 @@ func (e *Engine) run(ctx context.Context, dir string, args []string, ruleMetaByI
 // path; nil-safe at the call site). The third is the ruleID -> metadata map
 // harvested from the flattened docs; ast-grep's JSON output does not echo rule
 // metadata per match, so it must be recorded here at rule-load time.
+//
+// An external rules dir (an `astgrep-rules` directory in an --engines-dir)
+// is a rule pack that ADDS to the embedded rules: both sets are loaded, and
+// an external rule whose id equals an embedded rule's id replaces that rule
+// (and its metadata). A custom pack used to replace the whole built-in set,
+// so adding one in-house rule silently switched off every built-in one.
 func (e *Engine) resolveRulesFile() (string, func(), map[string]ruleMeta, error) {
-	if e.rulesDir != "" {
-		return concatExternalRules(e.rulesDir)
+	docs, err := loadEmbeddedRuleDocs()
+	if err != nil {
+		return "", nil, nil, err
 	}
-	return concatEmbeddedRules()
+	if e.rulesDir != "" {
+		external, err := loadExternalRuleDocs(e.rulesDir)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		docs = mergeRuleDocs(docs, external)
+	}
+	path, cleanup, err := writeRulesTempFile(docs)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return path, cleanup, ruleMetaFromDocs(docs), nil
+}
+
+// mergeRuleDocs returns base with overlay applied: an overlay rule whose id
+// matches a base rule takes that rule's place, every other overlay rule is
+// appended in order. A later overlay rule with a repeated id wins. Docs
+// without a readable id are appended as they are (ast-grep reports them).
+func mergeRuleDocs(base, overlay [][]byte) [][]byte {
+	merged := make([][]byte, 0, len(base)+len(overlay))
+	index := make(map[string]int, len(base)+len(overlay))
+	add := func(doc []byte, replace bool) {
+		id := ruleDocID(doc)
+		if i, seen := index[id]; id != "" && seen && replace {
+			merged[i] = doc
+			return
+		}
+		if id != "" {
+			index[id] = len(merged)
+		}
+		merged = append(merged, doc)
+	}
+	for _, doc := range base {
+		add(doc, false)
+	}
+	for _, doc := range overlay {
+		add(doc, true)
+	}
+	return merged
+}
+
+// ruleDocID returns the `id` of a flattened rule doc, or "" when it cannot
+// be read.
+func ruleDocID(doc []byte) string {
+	var h struct {
+		ID string `yaml:"id"`
+	}
+	if err := yaml.Unmarshal(doc, &h); err != nil {
+		return ""
+	}
+	return h.ID
 }
 
 // concatEmbeddedRules parses each embedded `rules:`-array YAML, flattens its
 // rules into individual docs, joins them with `---` separators, and writes the
 // result to a single temp file.
 func concatEmbeddedRules() (string, func(), map[string]ruleMeta, error) {
+	docs, err := loadEmbeddedRuleDocs()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	path, cleanup, err := writeRulesTempFile(docs)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return path, cleanup, ruleMetaFromDocs(docs), nil
+}
+
+// loadEmbeddedRuleDocs returns the embedded rules, one YAML doc per rule.
+func loadEmbeddedRuleDocs() ([][]byte, error) {
 	entries, err := fs.ReadDir(embeddedRules, "rules")
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("read embedded rules: %w", err)
+		return nil, fmt.Errorf("read embedded rules: %w", err)
 	}
 
 	var docs [][]byte
@@ -329,13 +399,24 @@ func concatEmbeddedRules() (string, func(), map[string]ruleMeta, error) {
 		}
 		data, err := embeddedRules.ReadFile("rules/" + entry.Name())
 		if err != nil {
-			return "", nil, nil, fmt.Errorf("read embedded rule %s: %w", entry.Name(), err)
+			return nil, fmt.Errorf("read embedded rule %s: %w", entry.Name(), err)
 		}
 		flat, err := flattenRulesArray(data)
 		if err != nil {
-			return "", nil, nil, fmt.Errorf("flatten %s: %w", entry.Name(), err)
+			return nil, fmt.Errorf("flatten %s: %w", entry.Name(), err)
 		}
 		docs = append(docs, flat...)
+	}
+	return docs, nil
+}
+
+// concatExternalRules reads every .yml file in dir and joins them as multi-doc
+// YAML. Files using the wrapper `rules:` format are flattened; bare single-rule
+// files are passed through unchanged.
+func concatExternalRules(dir string) (string, func(), map[string]ruleMeta, error) {
+	docs, err := loadExternalRuleDocs(dir)
+	if err != nil {
+		return "", nil, nil, err
 	}
 	path, cleanup, err := writeRulesTempFile(docs)
 	if err != nil {
@@ -344,13 +425,12 @@ func concatEmbeddedRules() (string, func(), map[string]ruleMeta, error) {
 	return path, cleanup, ruleMetaFromDocs(docs), nil
 }
 
-// concatExternalRules reads every .yml file in dir and joins them as multi-doc
-// YAML. Files using the wrapper `rules:` format are flattened; bare single-rule
-// files are passed through unchanged.
-func concatExternalRules(dir string) (string, func(), map[string]ruleMeta, error) {
+// loadExternalRuleDocs returns the rules of every .yml file in dir, one YAML
+// doc per rule.
+func loadExternalRuleDocs(dir string) ([][]byte, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("read external rules dir: %w", err)
+		return nil, fmt.Errorf("read external rules dir: %w", err)
 	}
 
 	var docs [][]byte
@@ -360,19 +440,15 @@ func concatExternalRules(dir string) (string, func(), map[string]ruleMeta, error
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return "", nil, nil, fmt.Errorf("read external rule %s: %w", entry.Name(), err)
+			return nil, fmt.Errorf("read external rule %s: %w", entry.Name(), err)
 		}
 		flat, err := flattenRulesArray(data)
 		if err != nil {
-			return "", nil, nil, fmt.Errorf("flatten %s: %w", entry.Name(), err)
+			return nil, fmt.Errorf("flatten %s: %w", entry.Name(), err)
 		}
 		docs = append(docs, flat...)
 	}
-	path, cleanup, err := writeRulesTempFile(docs)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	return path, cleanup, ruleMetaFromDocs(docs), nil
+	return docs, nil
 }
 
 // ruleMetaFromDocs harvests `id` + `metadata.{algorithm,primitive}` from each
@@ -437,7 +513,16 @@ func writeRulesTempFile(docs [][]byte) (string, func(), error) {
 	}
 	cleanup := func() { os.Remove(tmp.Name()) }
 
-	multidoc := bytes.Join(docs, []byte("---\n"))
+	// A hand-written external rule file may lack a trailing newline; the
+	// separator must start its own line.
+	terminated := make([][]byte, len(docs))
+	for i, doc := range docs {
+		if len(doc) > 0 && doc[len(doc)-1] != '\n' {
+			doc = append(append(make([]byte, 0, len(doc)+1), doc...), '\n')
+		}
+		terminated[i] = doc
+	}
+	multidoc := bytes.Join(terminated, []byte("---\n"))
 	if _, err := tmp.Write(multidoc); err != nil {
 		tmp.Close()
 		cleanup()

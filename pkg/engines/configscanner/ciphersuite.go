@@ -57,6 +57,9 @@ var listValueKeyPatterns = []string{
 	"minprotocolversion", "maxprotocolversion", "minprotocol", "maxprotocol",
 	// nginx pass-through to SSL_CONF_cmd: "ssl_conf_command Groups X25519MLKEM768".
 	"ssl_conf_command",
+	// HAProxy bind / server options (see parseHAProxy); its "curves",
+	// "ciphers" and "ciphersuites" options are covered above.
+	"ssl-min-ver", "ssl-max-ver",
 }
 
 // listKind restricts which atoms a list key may produce. Directive names
@@ -88,6 +91,8 @@ var listKeyKinds = map[string]listKind{
 	"maxprotocolversion":           listProtocols,
 	"minprotocol":                  listProtocols,
 	"maxprotocol":                  listProtocols,
+	"ssl-min-ver":                  listProtocols,
+	"ssl-max-ver":                  listProtocols,
 	"ssl_conf_command":             listConfCmd,
 	"opensslconfcmd":               listConfCmd,
 }
@@ -111,13 +116,43 @@ func isListValueKey(key string) bool {
 }
 
 // listValueKind returns the kind of the first list pattern the key matches.
+//
+// A hyphenated key is also tried with '-' read as '_': the ingress-nginx
+// ConfigMap spells the nginx directives with hyphens ("ssl-ecdh-curve",
+// "ssl-ciphers", "ssl-protocols"), and the snake_case patterns only match
+// their own separator.
 func (p *keyProbe) listValueKind() (listKind, bool) {
+	var snake *keyProbe
+	if strings.Contains(p.key, "-") {
+		snake = newKeyProbe(strings.ReplaceAll(p.key, "-", "_"))
+	}
 	for _, pattern := range listValueKeyPatterns {
-		if p.namesSetting(pattern) {
+		if p.namesSetting(pattern) ||
+			(snake != nil && strings.Contains(pattern, "_") && snake.namesSetting(pattern)) {
 			return listKeyKinds[pattern], true
 		}
 	}
 	return listAny, false
+}
+
+// signatureListKeyPatterns are the list keys whose values can only be
+// signature algorithms: SSH host-key / public-key / CA signature lists and
+// TLS signature-algorithm lists. A dual-use name there ("ssh-rsa" → RSA) is
+// a signing key, never key transport.
+var signatureListKeyPatterns = []string{
+	"hostkeyalgorithms", "pubkeyacceptedalgorithms", "casignaturealgorithms",
+	"signaturealgorithms", "sigalgs",
+}
+
+// namesSignatureList reports whether the key is one of
+// signatureListKeyPatterns.
+func (p *keyProbe) namesSignatureList() bool {
+	for _, pattern := range signatureListKeyPatterns {
+		if p.namesSetting(pattern) {
+			return true
+		}
+	}
+	return false
 }
 
 // decomposeListKeyValue decomposes the value of a list key of the given

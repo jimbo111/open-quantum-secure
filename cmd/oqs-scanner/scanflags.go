@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jimbo111/open-quantum-secure/pkg/config"
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 	"github.com/jimbo111/open-quantum-secure/pkg/engines/ctlookup"
 )
@@ -449,4 +450,44 @@ func addNetworkProbeFlags(cmd *cobra.Command, v networkProbeFlagVars) {
 
 	// Suricata log ingestion (Sprint 6)
 	cmd.Flags().StringVar(v.SuricataEvePath, "suricata-eve", "", "Path to Suricata eve.json (plain or .gz) for passive TLS PQC inventory")
+}
+
+// addPolicyFileFlag registers --policy on cmd (scan, diff and check).
+func addPolicyFileFlag(cmd *cobra.Command, policyFile *string) {
+	cmd.Flags().StringVar(policyFile, "policy", "",
+		"Policy file to enforce: a local YAML file with the keys of the config's policy section at the top level "+
+			"(failOn, blockedAlgorithms, rules, ...). Replaces the policy of .oqs-scanner.yaml and still applies with --no-config")
+}
+
+// applyPolicyFile loads the --policy file, when one was given, and makes
+// it the policy of cfg in place of whatever the repository or global
+// config set. Only local files are read; the policy is strictly decoded
+// and validated before the scan starts.
+func applyPolicyFile(cfg *config.Config, policyFile string) error {
+	if policyFile == "" {
+		return nil
+	}
+	if strings.Contains(policyFile, "://") {
+		return fmt.Errorf("--policy: %q is not a local file; download the policy first (URLs are not fetched)", policyFile)
+	}
+	pc, err := config.LoadPolicyFile(policyFile)
+	if err != nil {
+		return fmt.Errorf("--policy: %w", err)
+	}
+	cfg.Policy = pc
+	return nil
+}
+
+// policySkipFiles lists the --policy file as an absolute path for
+// ScanOptions.SkipFiles: a policy inside the scanned tree names the
+// algorithms it forbids and must not be reported for it.
+func policySkipFiles(policyFile string) []string {
+	if policyFile == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(policyFile)
+	if err != nil {
+		return nil
+	}
+	return []string{abs}
 }

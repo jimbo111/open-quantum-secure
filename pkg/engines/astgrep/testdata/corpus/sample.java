@@ -55,4 +55,32 @@ class Sample {
     void otherMethod() throws Exception {
         KeyPairGenerator weak = KeyPairGenerator.getInstance("RSA"); // want: crypto-java-key-pair-generator => RSA
     }
+
+    // getInstance(algorithm, provider), JCA KEM and JWT algorithm constants.
+    void providerForms(Provider bc, String algo) throws Exception {
+        Cipher rsa = Cipher.getInstance("RSA/ECB/PKCS1Padding"); // want: crypto-java-cipher => RSA/ECB/PKCS1Padding prim=pke
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding", "BC"); // want: crypto-java-cipher-provider => AES/GCM/NoPadding prim=symmetric
+        Cipher rsaBc = Cipher.getInstance("RSA/ECB/OAEPPadding", bc); // want: crypto-java-cipher-provider => RSA/ECB/OAEPPadding prim=pke
+        c.init(Cipher.ENCRYPT_MODE, key, spec); // nohit: crypto-java-cipher-provider
+        KeyPairGenerator kem = KeyPairGenerator.getInstance("ML-KEM", "BC"); // want: crypto-java-key-pair-generator-provider => ML-KEM prim=kem
+        KeyPairGenerator dsa = KeyPairGenerator.getInstance("ML-DSA", bc); // want: crypto-java-key-pair-generator-provider => ML-DSA prim=signature
+        KeyPairGenerator slh = KeyPairGenerator.getInstance("SLH-DSA", "BC"); // want: crypto-java-key-pair-generator-provider => SLH-DSA prim=signature
+        KeyPairGenerator kyber = KeyPairGenerator.getInstance("Kyber", "BCPQC"); // want: crypto-java-key-pair-generator-provider => Kyber
+        KeyPairGenerator rsaKpg = KeyPairGenerator.getInstance("RSA", "BC"); // want: crypto-java-key-pair-generator-provider => RSA prim=pke
+        KeyPair kp = kem.generateKeyPair(); // nohit: crypto-java-key-pair-generator-provider
+        Signature s = Signature.getInstance("ML-DSA-65", "BC"); // want: crypto-java-signature-provider => ML-DSA-65 prim=signature
+        Signature s2 = Signature.getInstance("SHA256withECDSA", bc); // want: crypto-java-signature-provider => ECDSA prim=signature
+        s.update(data, 0, 16); // nohit: crypto-java-signature-provider
+        KeyAgreement ka = KeyAgreement.getInstance("X25519", "BC"); // want: crypto-java-key-agreement-provider => X25519 prim=key-agree
+        ka.doPhase(pub, true); // nohit: crypto-java-key-agreement-provider
+        KEM k = KEM.getInstance("ML-KEM"); // want: crypto-java-kem => ML-KEM prim=kem
+        KEM k2 = KEM.getInstance("ML-KEM-768", "BC"); // want: crypto-java-kem => ML-KEM-768 prim=kem
+        KEM.Encapsulator enc = k.newEncapsulator(pub); // nohit: crypto-java-kem
+        String jws = Jwts.builder().signWith(key, SignatureAlgorithm.RS256).compact(); // want: crypto-java-jwt-signature-algorithm => RSA prim=signature
+        String jws2 = Jwts.builder().signWith(key, Jwts.SIG.ES384).compact(); // want: crypto-java-jwt-signature-algorithm => ECDSA prim=signature
+        JWSHeader h = new JWSHeader(JWSAlgorithm.EdDSA); // want: crypto-java-jwt-signature-algorithm => Ed25519 prim=signature
+        JWSHeader h2 = new JWSHeader(JWSAlgorithm.HS256); // want: crypto-java-jwt-signature-algorithm => HMAC-SHA256 prim=mac
+        SignatureAlgorithm picked = SignatureAlgorithm.forName(algo); // nohit: crypto-java-jwt-signature-algorithm
+        JWSAlgorithm none = JWSAlgorithm.NONE; // nohit: crypto-java-jwt-signature-algorithm
+    }
 }

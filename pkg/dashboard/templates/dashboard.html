@@ -4,615 +4,557 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:;">
-<title>OQS Scanner — Quantum Security Dashboard</title>
+<title>OQS Scanner dashboard</title>
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
+/* oqs-tokens:start (one token set for the HTML report and the dashboard; keep both copies identical) */
 :root{
-  --bg:#050508;--surface:#0c0c10;--card:#101016;--card-border:#1a1a24;
-  --card-hover:#14141e;--text:#e2e2ea;--muted:#6b6b80;--dim:#3a3a50;
-  --accent:#6366f1;--accent-glow:rgba(99,102,241,.15);
-  --red:#ef4444;--orange:#f97316;--amber:#eab308;--green:#22c55e;--blue:#3b82f6;--cyan:#06b6d4;
-  --red-bg:rgba(239,68,68,.08);--green-bg:rgba(34,197,94,.08);--amber-bg:rgba(234,179,8,.08);
-  --radius:14px;--transition:.2s cubic-bezier(.4,0,.2,1);
+  color-scheme:light dark;
+  --bg:#f7f7f8;--surface:#ffffff;--border:#e4e4e7;--text:#18181b;--secondary:#52525b;--accent:#2563eb;
+  --critical:#b91c1c;--critical-bg:#fef2f2;
+  --high:#c2410c;--high-bg:#fff7ed;
+  --medium:#a16207;--medium-bg:#fefce8;
+  --neutral:#52525b;--neutral-bg:#f4f4f5;
+  --safe:#15803d;--safe-bg:#f0fdf4;
+  --notice:#78350f;--notice-bg:#fffbeb;--notice-border:#d97706;
+  --radius:6px;
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
 }
-@font-face{font-family:'DM';src:local('DM Sans'),local('system-ui');font-display:swap}
-body{background:var(--bg);color:var(--text);font-family:'DM',system-ui,-apple-system,sans-serif;font-size:13.5px;line-height:1.55;display:flex;height:100vh;overflow:hidden}
-::selection{background:var(--accent);color:#fff}
-::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--dim);border-radius:3px}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#111113;--surface:#18181b;--border:#27272a;--text:#e4e4e7;--secondary:#a1a1aa;--accent:#60a5fa;
+    --critical:#f87171;--critical-bg:#2c1516;
+    --high:#fb923c;--high-bg:#2b1a0d;
+    --medium:#eab308;--medium-bg:#27200a;
+    --neutral:#a1a1aa;--neutral-bg:#27272a;
+    --safe:#4ade80;--safe-bg:#10261a;
+    --notice:#fcd34d;--notice-bg:#2a2008;--notice-border:#b45309;
+  }
+}
+/* oqs-tokens:end */
 
-/* ── Sidebar ─────────────────────────────────────────────── */
-#sidebar{width:250px;min-width:250px;background:var(--surface);border-right:1px solid var(--card-border);display:flex;flex-direction:column;z-index:10;height:100vh;overflow:hidden}
-#sidebar-header{padding:20px 18px 16px;border-bottom:1px solid var(--card-border)}
-#sidebar-header h1{font-size:13px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--accent)}
-#sidebar-header p{font-size:10.5px;color:var(--dim);margin-top:5px;letter-spacing:.3px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.5;display:flex;height:100vh;overflow:hidden}
+code,pre,.mono{font-family:var(--mono)}
+code{font-size:13px}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.muted{color:var(--secondary)}
+.small{font-size:12px}
+.num{font-variant-numeric:tabular-nums}
+
+/* Sidebar */
+#sidebar{width:240px;min-width:240px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;height:100vh;overflow:hidden}
+#sidebar-header{padding:16px;border-bottom:1px solid var(--border)}
+#sidebar-header h1{font-size:14px;font-weight:600}
+#sidebar-header p{font-size:12px;color:var(--secondary)}
 #project-list{flex:1;overflow-y:auto;padding:6px 0}
-.proj-item{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;cursor:pointer;border-left:2px solid transparent;transition:all var(--transition)}
-.proj-item:hover{background:rgba(255,255,255,.025)}
-.proj-item.active{background:var(--accent-glow);border-left-color:var(--accent)}
-.proj-name{font-size:12.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
-.proj-score{font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;flex-shrink:0;backdrop-filter:blur(4px)}
-#no-projects{padding:32px 18px;color:var(--dim);font-size:12px;text-align:center;line-height:1.6}
+.proj-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 16px;cursor:pointer;border:0;border-left:2px solid transparent;background:none;color:inherit;font:inherit;text-align:left}
+.proj-item:hover{background:var(--neutral-bg)}
+.proj-item.active{background:var(--neutral-bg);border-left-color:var(--accent)}
+.proj-name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.proj-score{font-size:12px;color:var(--secondary);flex-shrink:0}
+.side-note{padding:16px;color:var(--secondary);font-size:12px}
+body.no-projects #sidebar,body.no-projects #topbar{display:none}
 
-/* ── Main Area ───────────────────────────────────────────── */
+/* Main */
 #main{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
-#topbar{padding:16px 28px;border-bottom:1px solid var(--card-border);display:flex;align-items:center;justify-content:space-between;backdrop-filter:blur(12px);background:rgba(5,5,8,.85)}
-#project-title{font-size:15px;font-weight:600;letter-spacing:.2px}
-#project-subtitle{font-size:11px;color:var(--dim);margin-top:2px}
+#topbar{padding:12px 24px;border-bottom:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#project-title{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+#project-subtitle{font-size:12px;color:var(--secondary)}
 #topbar-actions{display:flex;gap:8px;align-items:center}
-.action-btn{padding:6px 14px;border-radius:8px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:11px;font-weight:600;cursor:pointer;transition:all var(--transition);display:flex;align-items:center;gap:5px;letter-spacing:.3px}
-.action-btn:hover{border-color:var(--accent);background:var(--accent-glow);transform:translateY(-1px)}
-.action-btn .btn-icon{font-size:13px}
-#content{flex:1;overflow-y:auto;padding:24px 28px;scroll-behavior:smooth}
+.action-btn{padding:5px 12px;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit;font-size:13px;cursor:pointer}
+.action-btn:hover{border-color:var(--secondary)}
+#content{flex:1;overflow-y:auto;padding:20px 24px}
 
-/* ── Cards & Sections ────────────────────────────────────── */
-.grid{display:grid;gap:16px;margin-bottom:20px}
-.grid-5{grid-template-columns:repeat(5,1fr)}
-.grid-2{grid-template-columns:1fr 1fr}
-.grid-2-1{grid-template-columns:2fr 1fr}
-.grid-1-2{grid-template-columns:1fr 2fr}
-.card{background:var(--card);border:1px solid var(--card-border);border-radius:var(--radius);padding:18px;transition:all var(--transition);position:relative;overflow:hidden}
-.card:hover{border-color:#2a2a3a;transform:translateY(-1px)}
-.card::before{content:'';position:absolute;inset:0;background:linear-gradient(135deg,rgba(99,102,241,.04),transparent 60%);pointer-events:none;border-radius:var(--radius)}
-.card-label{font-size:10px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:1.2px;margin-bottom:10px}
-.card-value{font-size:32px;font-weight:800;letter-spacing:-.5px;line-height:1}
-.card-sub{font-size:11px;color:var(--muted);margin-top:8px;display:flex;align-items:center;gap:4px}
-.section{background:var(--card);border:1px solid var(--card-border);border-radius:var(--radius);padding:20px;margin-bottom:20px;position:relative;overflow:hidden}
-.section::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--accent-glow),transparent);pointer-events:none}
-.section-title{font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:16px;display:flex;align-items:center;gap:8px}
-.section-title::before{content:'';width:3px;height:12px;background:var(--accent);border-radius:2px}
+/* Cards and sections */
+.grid{display:grid;gap:16px;margin-bottom:16px}
+.grid-5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid-3{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.grid .section{margin-bottom:0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px}
+.card-label{font-size:12px;color:var(--secondary);margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.card-value{font-size:26px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.card-sub{font-size:12px;color:var(--secondary);margin-top:6px}
+.section{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 20px;margin-bottom:16px;min-width:0}
+.section-title{font-size:14px;font-weight:600;margin-bottom:12px}
+.section p{max-width:80ch}
+.tile{border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px}
 
-/* ── Grade & Score ───────────────────────────────────────── */
-.grade{display:inline-flex;width:44px;height:44px;border-radius:10px;align-items:center;justify-content:center;font-weight:800;font-size:18px;letter-spacing:-.5px}
+/* Status markers: a small dot carries the colour, numbers stay in the text colour */
+.dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--neutral)}
+.dot-vulnerable,.dot-critical{background:var(--critical)}
+.dot-deprecated,.dot-high{background:var(--high)}
+.dot-weakened,.dot-medium{background:var(--medium)}
+.dot-safe{background:var(--safe)}
+.dot-resistant{background:transparent;border:2px solid var(--safe)}
+.dot-low{background:var(--neutral)}
+.dot-info,.dot-unknown{background:transparent;border:2px solid var(--neutral)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:1px 8px;border:1px solid var(--border);border-radius:var(--radius);font-size:12px;white-space:nowrap}
+.chip-good{color:var(--safe);border-color:var(--safe);background:var(--safe-bg)}
+.chip-bad{color:var(--critical);border-color:var(--critical);background:var(--critical-bg)}
+.badge{display:inline-block;padding:1px 8px;border-radius:var(--radius);font-size:12px;font-weight:600;text-transform:uppercase;white-space:nowrap;background:var(--neutral-bg);color:var(--neutral)}
+.badge-critical{background:var(--critical-bg);color:var(--critical)}
+.badge-high{background:var(--high-bg);color:var(--high)}
+.badge-medium{background:var(--medium-bg);color:var(--medium)}
+.grade{display:inline-flex;min-width:36px;height:36px;padding:0 8px;border-radius:var(--radius);align-items:center;justify-content:center;font-weight:700;font-size:16px;border:1px solid var(--border);background:var(--neutral-bg);color:var(--text)}
+.grade-good{background:var(--safe-bg);color:var(--safe);border-color:var(--safe)}
+.grade-mid{background:var(--medium-bg);color:var(--medium);border-color:var(--medium)}
+.grade-poor{background:var(--high-bg);color:var(--high);border-color:var(--high)}
+.grade-bad{background:var(--critical-bg);color:var(--critical);border-color:var(--critical)}
+.dlt{font-weight:600}
+.dlt-up{color:var(--safe)}.dlt-dn{color:var(--critical)}.dlt-neu{color:var(--secondary)}
 
-/* ── Deltas ──────────────────────────────────────────────── */
-.dlt{font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:2px}
-.dlt-up{color:var(--green)}.dlt-dn{color:var(--red)}.dlt-neu{color:var(--dim)}
+/* Trend chart: a flat 1px line */
+.chart-wrap{width:100%;min-height:160px}
+svg.chart{width:100%;max-height:220px;overflow:visible}
+.c-grid{stroke:var(--border);stroke-width:1}
+.c-line{fill:none;stroke:var(--text);stroke-width:1}
+.c-dot{fill:var(--surface);stroke:var(--text);stroke-width:1}
+.c-lbl{fill:var(--secondary);font-size:12px;font-family:inherit}
+.c-val{fill:var(--text);font-size:12px;font-family:inherit}
 
-/* ── Chart ───────────────────────────────────────────────── */
-.chart-wrap{overflow:hidden;width:100%;min-height:160px}
-svg.chart{width:100%;overflow:visible}
-.c-grid{stroke:var(--card-border);stroke-width:1;stroke-dasharray:3,6}
-.c-line{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round;filter:drop-shadow(0 0 6px rgba(99,102,241,.4))}
-.c-area{opacity:.15}
-.c-dot{fill:var(--accent);stroke:var(--bg);stroke-width:2.5;cursor:pointer;transition:r .15s}
-.c-dot:hover{r:6}
-.c-lbl{fill:var(--dim);font-size:10px;font-family:inherit}
-.c-val{fill:var(--text);font-size:10px;font-weight:700;font-family:inherit}
-.c-tooltip{position:absolute;background:var(--card);border:1px solid var(--card-border);border-radius:8px;padding:8px 12px;font-size:11px;pointer-events:none;opacity:0;transition:opacity .15s;z-index:5;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+/* Bars */
+.bar{height:6px;background:var(--neutral-bg);border-radius:3px;overflow:hidden;margin-top:8px}
+.bar>span{display:block;height:100%;background:var(--neutral)}
+.sev-bar{display:flex;height:10px;border-radius:3px;overflow:hidden;background:var(--neutral-bg);gap:1px}
+.sev-bar>span{min-width:2px}
+.bg-critical,.bg-vulnerable{background:var(--critical)}.bg-high,.bg-deprecated{background:var(--high)}.bg-medium,.bg-weakened{background:var(--medium)}.bg-low{background:var(--neutral)}.bg-info{background:var(--border)}.bg-safe,.bg-resistant{background:var(--safe)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:12px;color:var(--secondary)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.diff-badges{display:flex;gap:8px;flex-wrap:wrap}
+.compare{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;margin-top:14px;text-align:center;font-size:12px;color:var(--secondary);align-items:center}
+.compare .big{font-size:22px;font-weight:600;color:var(--text)}
 
-/* ── Donut Chart ─────────────────────────────────────────── */
-.donut-wrap{position:relative;width:200px;height:200px;margin:0 auto}
-.donut-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
-.donut-center-val{font-size:28px;font-weight:800;line-height:1}
-.donut-center-lbl{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-top:4px}
-.donut-seg{cursor:pointer;transition:opacity .15s,transform .15s;transform-origin:center}
-.donut-seg:hover{opacity:.75;transform:scale(1.03)}
-.donut-legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px;justify-content:center}
-.donut-legend-item{display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;transition:opacity .15s}
-.donut-legend-item:hover{opacity:.7}
-.donut-legend-swatch{width:10px;height:10px;border-radius:3px;flex-shrink:0}
-
-/* ── HNDL Panel ──────────────────────────────────────────── */
-.hndl-card{display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px 18px}
-.hndl-count{font-size:40px;font-weight:800;line-height:1}
-.hndl-label{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.4}
-.hndl-bar{width:100%;height:6px;background:rgba(255,255,255,.06);border-radius:3px;margin-top:12px;overflow:hidden}
-.hndl-bar-fill{height:100%;border-radius:3px;transition:width .6s}
-.hndl-deadline{font-size:10px;color:var(--dim);margin-top:8px;font-variant-numeric:tabular-nums}
-
-/* ── Effort Cards ────────────────────────────────────────── */
-.effort-card{text-align:center;padding:20px 16px}
-.effort-count{font-size:36px;font-weight:800;line-height:1}
-.effort-label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-top:8px}
-.effort-est{font-size:11px;color:var(--dim);margin-top:6px}
-
-/* ── Compliance ──────────────────────────────────────────── */
-.compliance-badge{display:flex;align-items:center;gap:12px;padding:16px 20px;border-radius:10px;margin-bottom:16px}
-.compliance-badge.pass{background:var(--green-bg);border:1px solid rgba(34,197,94,.2)}
-.compliance-badge.fail{background:var(--red-bg);border:1px solid rgba(239,68,68,.2)}
-.compliance-icon{font-size:28px}
-.compliance-text{font-size:14px;font-weight:700}
-.compliance-check{display:flex;align-items:center;gap:8px;padding:7px 0;font-size:12px;border-bottom:1px solid rgba(255,255,255,.04)}
-.compliance-check:last-child{border-bottom:none}
-.check-mark{width:18px;text-align:center;font-size:13px}
-
-/* ── Scan Diff ───────────────────────────────────────────── */
-.diff-badges{display:flex;gap:12px;flex-wrap:wrap}
-.diff-badge{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:600;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06)}
-.diff-badge.good{border-color:rgba(34,197,94,.2);color:var(--green)}
-.diff-badge.bad{border-color:rgba(239,68,68,.2);color:var(--red)}
-.diff-badge.neutral{color:var(--dim)}
-
-/* ── Severity Heat Bar ───────────────────────────────────── */
-.heat-bar{display:flex;height:32px;border-radius:6px;overflow:hidden;margin-bottom:8px}
-.heat-seg{transition:width .6s;min-width:2px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:rgba(255,255,255,.9);cursor:pointer}
-.heat-seg:hover{filter:brightness(1.2)}
-.heat-legend{display:flex;gap:16px;margin-top:8px}
-.heat-legend-item{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
-.heat-legend-dot{width:8px;height:8px;border-radius:2px}
-
-/* ── Table ───────────────────────────────────────────────── */
-table{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:auto}
-.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-th{text-align:left;padding:8px 10px;color:var(--dim);font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.8px;border-bottom:1px solid var(--card-border);cursor:pointer;user-select:none;transition:color .15s}
+/* Tables */
+table{width:100%;border-collapse:collapse;font-size:13px}
+.table-scroll{overflow-x:auto}
+th{text-align:left;padding:8px 10px;color:var(--secondary);font-weight:600;font-size:12px;border-bottom:1px solid var(--border);cursor:pointer;user-select:none;white-space:nowrap}
 th:hover{color:var(--text)}
-th.sort-asc::after{content:' ▲';color:var(--accent);font-size:8px}
-th.sort-desc::after{content:' ▼';color:var(--accent);font-size:8px}
-td{padding:8px 10px;border-bottom:1px solid rgba(255,255,255,.03);transition:background .1s}
-tr:hover td{background:rgba(99,102,241,.04)}
-.cat-row{cursor:pointer}
-.cat-row td{font-weight:600;background:rgba(255,255,255,.02)}
-.cat-row:hover td{background:rgba(255,255,255,.05)}
-.cat-chevron{display:inline-block;transition:transform .2s;margin-right:6px;font-size:10px;color:var(--dim)}
-.cat-expanded .cat-chevron{transform:rotate(90deg)}
+th.sort-asc::after,th.sort-desc::after{content:"";display:inline-block;margin-left:6px;border:4px solid transparent;vertical-align:middle}
+th.sort-asc::after{border-top-width:0;border-bottom-color:currentColor}
+th.sort-desc::after{border-bottom-width:0;border-top-color:currentColor}
+td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+tr:last-child>td{border-bottom:0}
+td.r,th.r{text-align:right}
+.cat-row,.finding-row{cursor:pointer}
+.cat-row:hover td,.finding-row:hover td{background:var(--neutral-bg)}
+.chev{display:inline-block;margin-right:8px;border:4px solid transparent;border-left-color:var(--secondary);border-right-width:0;vertical-align:middle}
+.cat-expanded .chev{border:4px solid transparent;border-top-color:var(--secondary);border-bottom-width:0;margin-right:6px}
 .cat-detail{display:none}
 .cat-expanded+.cat-detail{display:table-row}
+.cat-detail td,.finding-detail td{color:var(--secondary);padding-left:26px}
+.file-cell{font-family:var(--mono);font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.snip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+pre{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+pre.after{border-left:3px solid var(--safe)}
+#findings-search{width:100%;padding:7px 10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);font:inherit;font-size:13px;margin-bottom:12px}
 
-/* ── States ──────────────────────────────────────────────── */
-#empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:14px;color:var(--muted);text-align:center}
-#empty-state h2{font-size:16px;color:var(--text);font-weight:600}
-#loading{display:flex;align-items:center;justify-content:center;height:100%;color:var(--dim);font-size:13px;gap:10px}
-.spinner{width:16px;height:16px;border:2px solid var(--card-border);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
-.animate-in{animation:fadeIn .35s ease-out both}
-.d1{animation-delay:.05s}.d2{animation-delay:.1s}.d3{animation-delay:.15s}.d4{animation-delay:.2s}.d5{animation-delay:.25s}.d6{animation-delay:.3s}.d7{animation-delay:.35s}.d8{animation-delay:.4s}
+/* States */
+.empty{max-width:560px;margin:10vh auto 0;padding:0 8px}
+.empty h2{font-size:18px;font-weight:600;margin-bottom:8px}
+.empty p{color:var(--secondary);margin-bottom:10px}
+.empty pre{font-size:13px;color:var(--text);margin-bottom:14px;user-select:all}
+.error{color:var(--critical)}
 
-/* ── Mobile ──────────────────────────────────────────────── */
 @media(max-width:768px){
-  body{flex-direction:column}
-  #sidebar{width:100%;min-width:0;max-height:140px;border-right:none;border-bottom:1px solid var(--card-border)}
-  #project-list{display:flex;overflow-x:auto;padding:4px 8px}
-  .proj-item{min-width:140px;flex-shrink:0;border-left:none;border-bottom:2px solid transparent}
-  .proj-item.active{border-bottom-color:var(--accent);border-left:none}
-  .grid-5{grid-template-columns:repeat(3,1fr)}
-  .grid-2,.grid-2-1,.grid-1-2{grid-template-columns:1fr}
-  #content{padding:16px}
+  body{flex-direction:column;height:auto;min-height:100vh;overflow:auto}
+  #sidebar{width:100%;min-width:0;height:auto;border-right:0;border-bottom:1px solid var(--border)}
+  #sidebar-header{padding:10px 12px}
+  #project-list{display:flex;overflow-x:auto;padding:0}
+  .proj-item{width:auto;flex-shrink:0;max-width:220px;border-left:0;border-bottom:2px solid transparent;padding:8px 12px}
+  .proj-item.active{border-bottom-color:var(--accent)}
+  #main{overflow:visible}
+  #topbar{padding:10px 12px}
+  #content{padding:12px;overflow:visible}
+  .grid-5{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid-2{grid-template-columns:minmax(0,1fr)}
+  .section{padding:14px 12px}
+  .snip{grid-template-columns:minmax(0,1fr)}
+  .table-scroll table{min-width:680px}
 }
-@media(max-width:480px){.grid-5{grid-template-columns:repeat(2,1fr)}}
 @media print{
-  body{background:#fff;color:#111}
-  .card,.section{border:1px solid #ddd;background:#fafafa;box-shadow:none}
-  .card::before,.section::before{display:none}
-  #sidebar{display:none}
-  #topbar{border-bottom:2px solid #111}
+  :root{--bg:#ffffff;--surface:#ffffff;--border:#d4d4d8;--text:#18181b;--secondary:#52525b;--accent:#18181b;--critical:#b91c1c;--critical-bg:#fef2f2;--high:#c2410c;--high-bg:#fff7ed;--medium:#a16207;--medium-bg:#fefce8;--neutral:#52525b;--neutral-bg:#f4f4f5;--safe:#15803d;--safe-bg:#f0fdf4}
+  body{display:block;height:auto;overflow:visible}
+  #sidebar,#topbar-actions,#findings-search{display:none}
+  #main,#content{overflow:visible}
 }
 </style>
 </head>
 <body>
 
-<nav id="sidebar">
+<nav id="sidebar" aria-label="Projects">
   <div id="sidebar-header">
     <h1>OQS Scanner</h1>
-    <p>Quantum Security Dashboard</p>
+    <p>Scan history</p>
   </div>
-  <div id="project-list"><div id="no-projects">Loading&#8230;</div></div>
+  <div id="project-list"><div class="side-note">Loading&#8230;</div></div>
 </nav>
 
-<div id="main">
+<main id="main">
   <div id="topbar">
     <div>
-      <div id="project-title" style="color:var(--dim)">Select a project</div>
+      <div id="project-title"></div>
       <div id="project-subtitle"></div>
     </div>
-    <div id="topbar-actions" style="display:none">
-      <button class="action-btn" id="btn-cbom" title="Export scan history as JSON"><span class="btn-icon">&#x1F4E6;</span> Export</button>
-      <button class="action-btn" id="btn-json" title="Download scan results as JSON"><span class="btn-icon">&#x1F4CB;</span> JSON</button>
+    <div id="topbar-actions" hidden>
+      <button type="button" class="action-btn" id="btn-csv" title="Download the scan history as CSV">Export CSV</button>
+      <button type="button" class="action-btn" id="btn-json" title="Download the scan history as JSON">Download JSON</button>
     </div>
   </div>
-  <div id="content">
-    <div id="empty-state">
-      <div style="font-size:40px;opacity:.4">&#x1F6E1;</div>
-      <h2>No project selected</h2>
-      <p style="max-width:300px;line-height:1.5">Choose a project from the sidebar to view its quantum security posture.</p>
-    </div>
-  </div>
-</div>
+  <div id="content"><p class="muted">Loading&#8230;</p></div>
+</main>
 
 <script>
 (function(){"use strict";
 
-/* ── Utilities ────────────────────────────────────────────── */
+/* Dates named by EO 14412 for high-value assets and high-impact systems
+   (the same dates `--compliance us-eo-14412` evaluates). */
+var EO_KEY_ESTABLISHMENT="2030-12-31",EO_SIGNATURES="2031-12-31";
+var COMPLIANCE_CMD="oqs-scanner scan --compliance us-eo-14412,nsa-pqc-immediate-actions";
+
+/* Utilities */
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
-function gradeColor(g){if(!g)return"var(--dim)";var c=g[0];return c==="A"?"var(--green)":c==="B"?"var(--blue)":c==="C"?"var(--amber)":c==="D"?"var(--orange)":"var(--red)"}
-function scoreColor(s){return s>=80?"var(--green)":s>=60?"var(--blue)":s>=40?"var(--amber)":s>=20?"var(--orange)":"var(--red)"}
-function scoreHex(s){return s>=80?"#22c55e":s>=60?"#3b82f6":s>=40?"#eab308":s>=20?"#f97316":"#ef4444"}
-function fmtDate(ts){if(!ts)return"\u2014";try{var d=new Date(ts);return d.toLocaleDateString(undefined,{year:"numeric",month:"2-digit",day:"2-digit"})+" "+d.toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"})}catch(e){return String(ts).slice(0,16)}}
-function delta(n,inv){if(n==null||n===0)return'<span class="dlt dlt-neu">\u2014</span>';var g=inv?(n<0):(n>0);return'<span class="dlt '+(g?"dlt-up":"dlt-dn")+'">'+(n>0?"+":"")+n+'</span>'}
+function mk(tag,cls){var e=document.createElement(tag);if(cls)e.className=cls;return e}
+/* Grades are dark text on a tint; only A is green (reserved for safe / pass). */
+function gradeClass(g){var c=(g||"")[0];return c==="A"?"grade-good":c==="C"?"grade-mid":c==="D"?"grade-poor":c==="F"?"grade-bad":""}
+function fmtDate(ts){if(!ts)return"—";try{var d=new Date(ts);return d.toLocaleDateString(undefined,{year:"numeric",month:"2-digit",day:"2-digit"})+" "+d.toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"})}catch(e){return String(ts).slice(0,16)}}
+function delta(n,inv){if(n==null||n===0)return'<span class="dlt dlt-neu">no change</span>';var g=inv?(n<0):(n>0);return'<span class="dlt '+(g?"dlt-up":"dlt-dn")+'">'+(n>0?"+":"")+n+'</span>'}
+function daysUntil(date){return Math.ceil((new Date(date+"T23:59:59Z")-new Date())/(1000*60*60*24))}
 async function api(url){var r=await fetch(url);if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}
-function downloadAs(url,filename,label){
-  fetch(url).then(function(r){return r.blob()}).then(function(b){
-    var a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=filename;
-    document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(a.href);
-  }).catch(function(e){alert("Download failed: "+e.message)});
+function saveBlob(blob,filename){
+  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=filename;
+  document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(a.href);
+}
+function csvCell(v){var s=String(v==null?"":v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}
+function historyCSV(history){
+  var rows=[["scanId","timestamp","branch","scanMode","qrs","grade","findings","critical","high","medium","low","info","quantumVulnerable","quantumWeakened","quantumSafe","quantumResistant","deprecated","duration"]];
+  history.forEach(function(s){var f=s.findingSummary||{};rows.push([s.scanId,s.timestamp,s.branch,s.scanMode,s.quantumReadinessScore,s.quantumReadinessGrade,f.total,f.critical,f.high,f.medium,f.low,f.info,f.quantumVulnerable,f.quantumWeakened,f.quantumSafe,f.quantumResistant,f.deprecated,s.duration])});
+  return rows.map(function(r){return r.map(csvCell).join(",")}).join("\n")+"\n";
 }
 
-/* ── Project list ─────────────────────────────────────────── */
+/* Project list */
+var emptyTimer=null;
 async function boot(){
   var list=document.getElementById("project-list");
   try{
     var projects=await api("/api/projects");
+    if(!projects||!projects.length){showNoProjects();return}
+    if(emptyTimer){clearInterval(emptyTimer);emptyTimer=null}
+    document.body.classList.remove("no-projects");
     list.textContent="";
-    if(!projects||!projects.length){list.innerHTML='<div id="no-projects">No scans yet.<br>Run <code>oqs-scanner scan</code> to get started.</div>';return}
     projects.forEach(function(p){
-      var el=document.createElement("div");el.className="proj-item";el.dataset.slug=p.slug;
-      var n=document.createElement("span");n.className="proj-name";n.title=p.name||"";n.textContent=p.name||p.slug;
-      var s=document.createElement("span");s.className="proj-score";
-      if(p.latestQRS!=null){var h=scoreHex(p.latestQRS);s.style.cssText="background:"+h+"18;color:"+h;s.textContent=p.latestQRS}
-      else{s.style.color="var(--dim)";s.textContent="\u2014"}
+      var el=mk("button","proj-item");el.type="button";el.dataset.slug=p.slug;
+      var n=mk("span","proj-name");n.title=p.name||"";n.textContent=p.name||p.slug;
+      var s=mk("span","proj-score num");s.textContent=p.latestQRS!=null?p.latestQRS+"/100":"—";
       el.appendChild(n);el.appendChild(s);
       el.addEventListener("click",function(){selectProject(p.slug,p.name||p.slug)});
       list.appendChild(el)
     });
     selectProject(projects[0].slug,projects[0].name||projects[0].slug)
-  }catch(e){list.innerHTML='<div id="no-projects" style="color:var(--red)">Failed to load</div>'}
+  }catch(e){
+    list.innerHTML='<div class="side-note error">Could not load projects</div>';
+    document.getElementById("content").innerHTML='<div class="empty"><h2>Could not load scan history</h2><p class="error">'+esc(e.message)+'</p></div>';
+  }
+}
+
+/* The one empty state: no project has been scanned yet. The page checks
+   again every ten seconds, so the first scan shows up without a reload. */
+function showNoProjects(){
+  document.body.classList.add("no-projects");
+  document.getElementById("content").innerHTML=
+    '<div class="empty"><h2>No scan history yet</h2>'+
+    '<p>Run a scan in another terminal. Each scan is recorded under <code>~/.oqs/history</code>, and this page picks it up within ten seconds.</p>'+
+    '<pre>oqs-scanner scan --path .</pre>'+
+    '<p>For a single shareable report instead of this dashboard:</p>'+
+    '<pre>oqs-scanner scan --path . --format html --output report.html</pre></div>';
+  if(!emptyTimer)emptyTimer=setInterval(boot,10000);
 }
 
 function setActive(slug){document.querySelectorAll(".proj-item").forEach(function(el){el.classList.toggle("active",el.dataset.slug===slug)})}
 
-/* ── Load project ─────────────────────────────────────────── */
+/* Load project */
 async function selectProject(slug,name){
   setActive(slug);
   document.getElementById("project-title").textContent=name;
-  document.getElementById("project-title").style.color="";
   document.getElementById("project-subtitle").textContent="";
   var ct=document.getElementById("content");
   ct.scrollTop=0;
-  ct.innerHTML='<div id="loading"><div class="spinner"></div>Loading\u2026</div>';
+  ct.innerHTML='<p class="muted">Loading…</p>';
   try{
     var enc=encodeURIComponent(slug);
     var res=await Promise.all([api("/api/projects/"+enc+"/history"),api("/api/projects/"+enc+"/trends"),api("/api/projects/"+enc+"/findings")]);
-    // Show action buttons
-    var actions=document.getElementById("topbar-actions");
-    actions.style.display="flex";
-    document.getElementById("btn-cbom").onclick=function(){downloadAs("/api/projects/"+enc+"/history",slug+"-history.json","History")};
-    document.getElementById("btn-json").onclick=function(){downloadAs("/api/projects/"+enc+"/history",slug+"-scan.json","JSON")};
-    render(name,res[0],res[1],res[2],ct)
-  }catch(e){ct.innerHTML='<div id="empty-state"><div style="font-size:32px">&#x26A0;</div><h2>Error</h2><p>'+esc(e.message)+'</p></div>'}
+    var history=res[0]||[];
+    document.getElementById("topbar-actions").hidden=false;
+    document.getElementById("btn-csv").onclick=function(){saveBlob(new Blob([historyCSV(history)],{type:"text/csv"}),slug+"-history.csv")};
+    document.getElementById("btn-json").onclick=function(){saveBlob(new Blob([JSON.stringify(history,null,2)],{type:"application/json"}),slug+"-history.json")};
+    render(history,res[1],res[2],ct)
+  }catch(e){ct.innerHTML='<div class="empty"><h2>Could not load this project</h2><p class="error">'+esc(e.message)+'</p></div>'}
 }
 
-/* ── Main render ──────────────────────────────────────────── */
-function render(name,history,trends,findingsData,ct){
+/* Main render */
+function render(history,trends,findingsData,ct){
   ct.textContent="";
-  if(!history||!history.length){ct.innerHTML='<div id="empty-state"><div style="font-size:32px;opacity:.4">&#x1F4CB;</div><h2>No scans yet</h2><p>Run <code style="background:var(--card);padding:2px 6px;border-radius:4px">oqs-scanner scan</code></p></div>';return}
+  if(!history.length){ct.innerHTML='<div class="empty"><h2>No scans recorded for this project</h2><p>Run a scan from the project directory:</p><pre>oqs-scanner scan --path .</pre></div>';return}
   var latest=history[history.length-1];
   var prev=history.length>=2?history[history.length-2]:null;
-  if(latest.branch)document.getElementById("project-subtitle").textContent="branch: "+latest.branch+" \u00b7 "+history.length+" scan"+(history.length>1?"s":"");
+  document.getElementById("project-subtitle").textContent=(latest.branch?"branch "+latest.branch+" · ":"")+history.length+" scan"+(history.length>1?"s":"")+" · latest "+fmtDate(latest.timestamp);
   var d=(trends&&trends.delta)||{};
   var fs=latest.findingSummary||{};
+  var hasDetails=!!(findingsData&&findingsData.length);
 
-  // KPI row
-  var kpi=mk("div","grid grid-5 animate-in d1");ct.appendChild(kpi);
+  var kpi=mk("div","grid grid-5");ct.appendChild(kpi);
   renderKPI(kpi,latest,d,history.length);
 
-  // Trend chart
-  var chart=mk("div","animate-in d2");ct.appendChild(chart);
-  renderChart(chart,trends);
+  renderChart(ct.appendChild(mk("div")),trends);
 
-  // HNDL + Compliance row
-  var row1=mk("div","grid grid-2 animate-in d3");ct.appendChild(row1);
-  renderHNDL(row1,fs,findingsData);
-  renderCompliance(row1,latest);
+  var row1=mk("div","grid grid-2");ct.appendChild(row1);
+  renderHNDL(row1,findingsData,hasDetails);
+  renderCompliance(row1);
 
-  // Donut + Effort row
-  var row2=mk("div","grid grid-2 animate-in d4");ct.appendChild(row2);
-  renderDonut(row2,fs);
-  renderEffort(row2,fs,findingsData);
+  var row2=mk("div","grid grid-2");ct.appendChild(row2);
+  renderBreakdown(row2,fs);
+  renderEffort(row2,findingsData,hasDetails);
 
-  // Scan diff + Heat bar row
-  var row3=mk("div","grid grid-2 animate-in d5");ct.appendChild(row3);
+  var row3=mk("div","grid grid-2");ct.appendChild(row3);
   renderDiff(row3,latest,prev,d);
-  renderHeatBar(row3,fs);
+  renderSeverity(row3,fs);
 
-  // Recent scans table
-  var tbl=mk("div","animate-in d6");ct.appendChild(tbl);
-  renderTable(tbl,history);
+  renderTable(ct.appendChild(mk("div")),history);
 
-  // Finding breakdown
-  var brk=mk("div","animate-in d7");ct.appendChild(brk);
-  renderBreakdown(brk,fs);
-
-  // Findings drill-down table (from stored TopFindings)
-  var fdiv=mk("div","animate-in d8");ct.appendChild(fdiv);
-  if(findingsData&&findingsData.length>0){
-    renderFindingsTable(fdiv,findingsData);
-  } else {
-    fdiv.innerHTML='<div class="section"><div class="section-title">Finding Details</div><p style="color:var(--dim);font-size:12px">No finding details stored. Re-run <code style="background:var(--bg);padding:2px 6px;border-radius:4px">oqs-scanner scan</code> to capture findings.</p></div>';
-  }
+  var fdiv=ct.appendChild(mk("div"));
+  if(hasDetails)renderFindingsTable(fdiv,findingsData);
+  else fdiv.innerHTML='<div class="section"><div class="section-title">Finding details</div><p class="muted">No finding details are stored for the latest scan. Run <code>oqs-scanner scan</code> again to record them.</p></div>';
 }
 
-function mk(tag,cls){var e=document.createElement(tag);if(cls)e.className=cls;return e}
-
-/* ── 0. KPI Cards ─────────────────────────────────────────── */
+/* KPI cards */
 function renderKPI(el,latest,d,count){
-  var qrs=latest.quantumReadinessScore||0,grade=latest.quantumReadinessGrade||"\u2014",fs=latest.findingSummary||{};
-  var vuln=(fs.quantumVulnerable||0),dep=(fs.deprecated||0);
+  var qrs=latest.quantumReadinessScore||0,grade=latest.quantumReadinessGrade||"—",fs=latest.findingSummary||{};
+  var crit=fs.critical||0;
+  /* No green grade while critical findings exist. */
+  var gc=(crit>0&&grade[0]==="A")?"":gradeClass(grade);
   el.innerHTML=
-    '<div class="card"><div class="card-label">QRS Score</div><div class="card-value" style="color:'+scoreHex(qrs)+'">'+qrs+'</div><div class="card-sub">'+delta(d.qrs,false)+' from first scan</div></div>'+
-    '<div class="card"><div class="card-label">Grade</div><div class="card-value"><span class="grade" style="background:'+scoreHex(qrs)+'18;color:'+scoreHex(qrs)+'">'+esc(grade)+'</span></div><div class="card-sub">/100 scale</div></div>'+
-    '<div class="card"><div class="card-label">Findings</div><div class="card-value">'+(fs.total||0)+'</div><div class="card-sub">'+delta(d.findings,true)+'</div></div>'+
-    '<div class="card"><div class="card-label">Vulnerable</div><div class="card-value" style="color:var(--red)">'+vuln+'</div><div class="card-sub">'+delta(d.vulnerable,true)+'</div></div>'+
-    '<div class="card"><div class="card-label">Scans</div><div class="card-value" style="color:var(--accent)">'+count+'</div><div class="card-sub">recorded</div></div>'
+    '<div class="card"><div class="card-label">Quantum Readiness Score</div><div class="card-value">'+qrs+'<span class="muted small"> /100</span></div><div class="card-sub">'+delta(d.qrs,false)+' since first scan</div></div>'+
+    '<div class="card"><div class="card-label">Grade</div><div class="card-value"><span class="grade '+gc+'">'+esc(grade)+'</span></div><div class="card-sub">A is best, F is worst</div></div>'+
+    '<div class="card"><div class="card-label">Findings</div><div class="card-value">'+(fs.total||0)+'</div><div class="card-sub">'+delta(d.findings,true)+' since first scan</div></div>'+
+    '<div class="card"><div class="card-label"><span class="dot dot-vulnerable"></span>Quantum-vulnerable</div><div class="card-value">'+(fs.quantumVulnerable||0)+'</div><div class="card-sub">'+delta(d.vulnerable,true)+' since first scan</div></div>'+
+    '<div class="card"><div class="card-label">Scans</div><div class="card-value">'+count+'</div><div class="card-sub">recorded</div></div>'
 }
 
-/* ── 1. Trend Chart ───────────────────────────────────────── */
+/* Trend chart: flat line, no fill */
 function renderChart(el,trends){
-  if(!trends||!trends.dataPoints||trends.dataPoints.length<2){el.innerHTML='<div class="section"><div class="section-title">QRS Trend</div><p style="color:var(--dim);font-size:12px">Need 2+ scans for trend.</p></div>';return}
+  if(!trends||!trends.dataPoints||trends.dataPoints.length<2){el.innerHTML='<div class="section"><div class="section-title">Quantum Readiness Score over time</div><p class="muted">A trend needs at least two scans.</p></div>';return}
   var pts=trends.dataPoints,W=700,H=170,pl=44,pr=20,pt=20,pb=32,iw=W-pl-pr,ih=H-pt-pb;
   var scores=pts.map(function(p){return p.qrs||0}),mn=Math.max(0,Math.min.apply(null,scores)-10),mx=Math.min(100,Math.max.apply(null,scores)+10),rng=mx-mn||1;
   function cx(i){return pl+i/(pts.length-1)*iw}function cy(s){return pt+ih-((s-mn)/rng*ih)}
   var grid="",axis="";
-  [0,25,50,75,100].forEach(function(v){if(v<mn-5||v>mx+5)return;var y=cy(v);grid+='<line class="c-grid" x1="'+pl+'" y1="'+y.toFixed(1)+'" x2="'+(W-pr)+'" y2="'+y.toFixed(1)+'"/>';axis+='<text class="c-lbl" x="'+(pl-6)+'" y="'+(y+3.5).toFixed(1)+'" text-anchor="end">'+v+'</text>'});
+  [0,25,50,75,100].forEach(function(v){if(v<mn-5||v>mx+5)return;var y=cy(v);grid+='<line class="c-grid" x1="'+pl+'" y1="'+y.toFixed(1)+'" x2="'+(W-pr)+'" y2="'+y.toFixed(1)+'"/>';axis+='<text class="c-lbl" x="'+(pl-6)+'" y="'+(y+4).toFixed(1)+'" text-anchor="end">'+v+'</text>'});
   var pathD=pts.map(function(p,i){return(i?'L':'M')+cx(i).toFixed(1)+','+cy(p.qrs||0).toFixed(1)}).join(' ');
-  var areaD=pathD+' L'+cx(pts.length-1).toFixed(1)+','+(pt+ih)+' L'+pl+','+(pt+ih)+' Z';
   var dots="",vals="";
-  pts.forEach(function(p,i){var x=cx(i),y=cy(p.qrs||0);dots+='<circle class="c-dot" cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="4" data-idx="'+i+'"/>';if(i===0||i===pts.length-1||pts.length<=10)vals+='<text class="c-val" x="'+x.toFixed(1)+'" y="'+(y-10).toFixed(1)+'" text-anchor="'+(i===0?'start':i===pts.length-1?'end':'middle')+'">'+(p.qrs||0)+'</text>'});
+  pts.forEach(function(p,i){var x=cx(i),y=cy(p.qrs||0);dots+='<circle class="c-dot" cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="2.5"><title>'+esc(p.date||"")+': '+(p.qrs||0)+'/100</title></circle>';if(i===0||i===pts.length-1||pts.length<=10)vals+='<text class="c-val" x="'+x.toFixed(1)+'" y="'+(y-8).toFixed(1)+'" text-anchor="'+(i===0?'start':i===pts.length-1?'end':'middle')+'">'+(p.qrs||0)+'</text>'});
   var xlbl="";var step=Math.max(1,Math.floor(pts.length/7));
   pts.forEach(function(p,i){if(i%step!==0&&i!==pts.length-1)return;xlbl+='<text class="c-lbl" x="'+cx(i).toFixed(1)+'" y="'+(pt+ih+20)+'" text-anchor="middle">'+esc((p.date||"").slice(5))+'</text>'});
-  el.innerHTML='<div class="section"><div class="section-title">QRS Score Over Time</div><div class="chart-wrap"><svg class="chart" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="ag" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6366f1" stop-opacity=".2"/><stop offset="100%" stop-color="#6366f1" stop-opacity=".01"/></linearGradient></defs>'+grid+axis+'<path d="'+areaD+'" fill="url(#ag)" class="c-area"/><path class="c-line" d="'+pathD+'"/>'+dots+vals+xlbl+'</svg></div>'+(trends.summary?'<div style="font-size:11px;color:var(--muted);margin-top:10px">'+esc(trends.summary)+'</div>':'')+'</div>'
+  el.innerHTML='<div class="section"><div class="section-title">Quantum Readiness Score over time</div><div class="chart-wrap"><svg class="chart" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Quantum Readiness Score per scan">'+grid+axis+'<path class="c-line" d="'+pathD+'"/>'+dots+vals+xlbl+'</svg></div>'+(trends.summary?'<p class="muted small">'+esc(trends.summary)+'</p>':'')+'</div>'
 }
 
-/* ── 2. Donut Chart ───────────────────────────────────────── */
-function renderDonut(el,fs){
+/* Harvest-now-decrypt-later exposure, counted from the stored findings */
+function renderHNDL(el,findingsData,hasDetails){
   var sec=mk("div","section");el.appendChild(sec);
-  sec.innerHTML='<div class="section-title">Algorithm Inventory</div>';
-  var data=[{label:"Vulnerable",val:fs.quantumVulnerable||0,color:"#ef4444"},{label:"Weakened",val:fs.quantumWeakened||0,color:"#f97316"},{label:"Safe",val:fs.quantumSafe||0,color:"#22c55e"},{label:"Resistant",val:fs.quantumResistant||0,color:"#3b82f6"},{label:"Deprecated",val:fs.deprecated||0,color:"#6b6b80"}];
-  var total=data.reduce(function(a,d){return a+d.val},0);
-  if(!total){sec.innerHTML+='<p style="color:var(--dim);font-size:12px;text-align:center">No findings</p>';return}
-  var wrap=mk("div","donut-wrap");sec.appendChild(wrap);
-  var R=90,r=62,cx=100,cy=100;
-  var svg='<svg width="200" height="200" viewBox="0 0 200 200">';
-  var angle=-90;
-  data.forEach(function(d){
-    if(!d.val)return;
-    var pct=d.val/total,deg=pct*360,rad1=angle*Math.PI/180,rad2=(angle+deg)*Math.PI/180;
-    var large=deg>180?1:0;
-    var x1=cx+R*Math.cos(rad1),y1=cy+R*Math.sin(rad1),x2=cx+R*Math.cos(rad2),y2=cy+R*Math.sin(rad2);
-    var ix1=cx+r*Math.cos(rad1),iy1=cy+r*Math.sin(rad1),ix2=cx+r*Math.cos(rad2),iy2=cy+r*Math.sin(rad2);
-    svg+='<path d="M'+x1.toFixed(1)+','+y1.toFixed(1)+' A'+R+','+R+' 0 '+large+',1 '+x2.toFixed(1)+','+y2.toFixed(1)+' L'+ix2.toFixed(1)+','+iy2.toFixed(1)+' A'+r+','+r+' 0 '+large+',0 '+ix1.toFixed(1)+','+iy1.toFixed(1)+' Z" fill="'+d.color+'" class="donut-seg"><title>'+esc(d.label)+': '+d.val+' ('+(pct*100).toFixed(1)+'%)</title></path>';
-    angle+=deg
-  });
-  svg+='</svg>';
-  wrap.innerHTML=svg+'<div class="donut-center"><div class="donut-center-val">'+total+'</div><div class="donut-center-lbl">Total</div></div>';
-  var leg=mk("div","donut-legend");sec.appendChild(leg);
-  data.forEach(function(d){if(!d.val)return;leg.innerHTML+='<div class="donut-legend-item"><div class="donut-legend-swatch" style="background:'+d.color+'"></div>'+esc(d.label)+' <span style="font-weight:700">'+d.val+'</span></div>'})
-}
-
-/* ── 3. HNDL Urgency Panel ────────────────────────────────── */
-function renderHNDL(el,fs,findingsData){
+  var h='<div class="section-title">Harvest-now-decrypt-later exposure</div>';
+  if(!hasDetails){sec.innerHTML=h+'<p class="muted">No finding details are stored for the latest scan, so exposure cannot be counted.</p>';return}
   var imm=0,def=0;
-  if(findingsData&&findingsData.length>0){
-    findingsData.forEach(function(f){
-      if(f.hndlRisk==="immediate")imm++;
-      else if(f.hndlRisk==="deferred")def++;
-    });
-  } else {
-    imm=fs.quantumVulnerable||0;def=fs.quantumWeakened||0;
-  }
-  var total=imm+def||1;
-  var now=new Date(),deadline=new Date("2030-01-01"),days=Math.ceil((deadline-now)/(1000*60*60*24));
-  var sec=mk("div","section");el.appendChild(sec);
-  sec.innerHTML=
-    '<div class="section-title">HNDL Threat Assessment</div>'+
-    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">'+
-      '<div class="card hndl-card" style="border-color:rgba(239,68,68,.2)"><div style="font-size:10px;font-weight:700;color:var(--red);text-transform:uppercase;letter-spacing:1px;margin-bottom:12px">Immediate</div><div class="hndl-count" style="color:var(--red)">'+imm+'</div><div class="hndl-label">Key exchange findings<br>Must migrate by 2030</div><div class="hndl-bar"><div class="hndl-bar-fill" style="width:'+(imm/total*100).toFixed(0)+'%;background:var(--red)"></div></div><div class="hndl-deadline">'+(days>0?days.toLocaleString()+' days remaining':'<span style="color:var(--red);font-weight:700">OVERDUE</span>')+'</div></div>'+
-      '<div class="card hndl-card" style="border-color:rgba(234,179,8,.2)"><div style="font-size:10px;font-weight:700;color:var(--amber);text-transform:uppercase;letter-spacing:1px;margin-bottom:12px">Deferred</div><div class="hndl-count" style="color:var(--amber)">'+def+'</div><div class="hndl-label">Signature findings<br>Deadline 2035</div><div class="hndl-bar"><div class="hndl-bar-fill" style="width:'+(def/total*100).toFixed(0)+'%;background:var(--amber)"></div></div><div class="hndl-deadline">Transition after key exchange</div></div>'+
-    '</div></div>'
+  findingsData.forEach(function(f){if(f.hndlRisk==="immediate")imm++;else if(f.hndlRisk==="deferred")def++});
+  function remaining(date){var n=daysUntil(date);return n>0?n.toLocaleString()+' days remaining':'<span class="error">past due</span>'}
+  sec.innerHTML=h+
+    '<div class="grid grid-2" style="margin-bottom:10px">'+
+      '<div class="tile"><div class="card-label"><span class="dot dot-critical"></span>Immediate: key establishment</div><div class="card-value">'+imm+'</div><div class="card-sub">Post-quantum key establishment by '+EO_KEY_ESTABLISHMENT+' (EO 14412)<br><span class="num">'+remaining(EO_KEY_ESTABLISHMENT)+'</span></div></div>'+
+      '<div class="tile"><div class="card-label"><span class="dot dot-medium"></span>Deferred: signatures</div><div class="card-value">'+def+'</div><div class="card-sub">Post-quantum signatures by '+EO_SIGNATURES+' (EO 14412)<br><span class="num">'+remaining(EO_SIGNATURES)+'</span></div></div>'+
+    '</div><p class="muted small">Counted from the stored findings of the latest scan. The EO 14412 dates apply to US federal high-value assets and high-impact systems.</p>'
 }
 
-/* ── 4. Migration Effort ──────────────────────────────────── */
-function renderEffort(el,fs,findingsData){
+/* Migration effort, counted from the stored findings */
+function renderEffort(el,findingsData,hasDetails){
+  var sec=mk("div","section");el.appendChild(sec);
+  var h='<div class="section-title">Migration effort</div>';
+  if(!hasDetails){sec.innerHTML=h+'<p class="muted">No finding details are stored for the latest scan, so effort cannot be counted.</p>';return}
   var simple=0,moderate=0,complex=0;
-  if(findingsData&&findingsData.length>0){
-    findingsData.forEach(function(f){
-      if(f.migrationEffort==="simple")simple++;
-      else if(f.migrationEffort==="moderate")moderate++;
-      else if(f.migrationEffort==="complex")complex++;
-    });
-  } else {
-    simple=fs.low||0;moderate=fs.medium||0;complex=fs.high||0;
-  }
+  findingsData.forEach(function(f){
+    if(f.migrationEffort==="simple")simple++;
+    else if(f.migrationEffort==="moderate")moderate++;
+    else if(f.migrationEffort==="complex")complex++;
+  });
   var weeks=((simple*.5+moderate*2+complex*5)/5).toFixed(1);
-  var sec=mk("div","section");el.appendChild(sec);
-  sec.innerHTML='<div class="section-title">Migration Effort</div>'+
-    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:16px">'+
-      '<div class="card effort-card" style="border-color:rgba(34,197,94,.15)"><div class="effort-count" style="color:var(--green)">'+simple+'</div><div class="effort-label">Simple</div><div class="effort-est">~0.5d each</div></div>'+
-      '<div class="card effort-card" style="border-color:rgba(234,179,8,.15)"><div class="effort-count" style="color:var(--amber)">'+moderate+'</div><div class="effort-label">Moderate</div><div class="effort-est">~2d each</div></div>'+
-      '<div class="card effort-card" style="border-color:rgba(239,68,68,.15)"><div class="effort-count" style="color:var(--red)">'+complex+'</div><div class="effort-label">Complex</div><div class="effort-est">~5d each</div></div>'+
-    '</div>'+
-    '<div style="text-align:center;font-size:12px;color:var(--muted)">Estimated total: <span style="font-weight:700;color:var(--text)">~'+weeks+' developer-weeks</span></div>'
+  function tile(n,label,est){return'<div class="tile"><div class="card-label">'+label+'</div><div class="card-value">'+n+'</div><div class="card-sub">'+est+'</div></div>'}
+  sec.innerHTML=h+'<div class="grid grid-3" style="margin-bottom:10px">'+
+    tile(simple,"Simple","config change")+tile(moderate,"Moderate","code change")+tile(complex,"Complex","protocol or PKI change")+
+    '</div><p class="muted small">Rough estimate at 0.5, 2 and 5 days each: about '+weeks+' developer-weeks.</p>'
 }
 
-/* ── 5. Compliance Status ─────────────────────────────────── */
-function renderCompliance(el,latest){
-  var fs=latest.findingSummary||{},qrs=latest.quantumReadinessScore||0;
-  var pass=qrs>=70;
-  var checks=[
-    {label:"AES-256 symmetric encryption",ok:(fs.quantumWeakened||0)===0},
-    {label:"SHA-384+ hashing",ok:(fs.deprecated||0)===0},
-    {label:"ML-KEM-1024 key exchange",ok:(fs.quantumVulnerable||0)===0},
-    {label:"ML-DSA-87 digital signatures",ok:(fs.quantumVulnerable||0)===0},
-    {label:"No deprecated algorithms",ok:(fs.deprecated||0)===0}
-  ];
+/* Compliance: the scan history stores no framework result, so none is shown. */
+function renderCompliance(el){
   var sec=mk("div","section");el.appendChild(sec);
-  sec.innerHTML='<div class="section-title">CNSA 2.0 Compliance</div>';
-  sec.innerHTML+='<div class="compliance-badge '+(pass?"pass":"fail")+'"><div class="compliance-icon">'+(pass?"\u2705":"\u26A0\uFE0F")+'</div><div><div class="compliance-text">'+(pass?"Likely Compliant":"At Risk")+'</div><div style="font-size:11px;color:var(--muted)">QRS '+qrs+'/100</div></div></div>';
-  checks.forEach(function(c){sec.innerHTML+='<div class="compliance-check"><div class="check-mark">'+(c.ok?'<span style="color:var(--green)">\u2713</span>':'<span style="color:var(--red)">\u2717</span>')+'</div>'+esc(c.label)+'</div>'})
+  sec.innerHTML='<div class="section-title">Compliance</div>'+
+    '<p>No compliance framework result is stored for this scan. Run <code>'+COMPLIANCE_CMD+'</code>.</p>'+
+    '<p class="muted small" style="margin-top:8px">The Quantum Readiness Score is not a compliance verdict.</p>'
 }
 
-/* ── 6. Scan Diff ─────────────────────────────────────────── */
+/* Change since the previous scan */
 function renderDiff(el,latest,prev,d){
   var sec=mk("div","section");el.appendChild(sec);
-  sec.innerHTML='<div class="section-title">Latest Scan Delta</div>';
-  if(!prev){sec.innerHTML+='<p style="color:var(--dim);font-size:12px">Need 2+ scans to show diff.</p>';return}
-  var badges='<div class="diff-badges">';
-  if(d.qrs!=null&&d.qrs!==0)badges+='<div class="diff-badge '+(d.qrs>0?'good':'bad')+'">QRS '+(d.qrs>0?"\u2191":"\u2193")+' '+Math.abs(d.qrs)+'</div>';
-  if(d.findings!=null&&d.findings!==0)badges+='<div class="diff-badge '+(d.findings<0?'good':'bad')+'">Findings '+(d.findings<0?"\u2193":"\u2191")+' '+Math.abs(d.findings)+'</div>';
-  if(d.vulnerable!=null&&d.vulnerable!==0)badges+='<div class="diff-badge '+(d.vulnerable<0?'good':'bad')+'">Vulnerable '+(d.vulnerable<0?"\u2193":"\u2191")+' '+Math.abs(d.vulnerable)+'</div>';
-  if(d.deprecated!=null&&d.deprecated!==0)badges+='<div class="diff-badge '+(d.deprecated<0?'good':'bad')+'">Deprecated '+(d.deprecated<0?"\u2193":"\u2191")+' '+Math.abs(d.deprecated)+'</div>';
-  if(d.improving!=null)badges+='<div class="diff-badge '+(d.improving?'good':'bad')+'">'+(d.improving?"\u2705 Improving":"\u26A0 Not Improving")+'</div>';
+  var h='<div class="section-title">Change since first scan</div>';
+  if(!prev){sec.innerHTML=h+'<p class="muted">A comparison needs at least two scans.</p>';return}
+  function chip(label,n,lowerIsBetter){
+    if(n==null||n===0)return'';
+    var good=lowerIsBetter?n<0:n>0;
+    return'<span class="chip '+(good?'chip-good':'chip-bad')+'">'+label+' '+(n>0?"+":"−")+Math.abs(n)+'</span>';
+  }
+  var badges='<div class="diff-badges">'+chip("Score",d.qrs,false)+chip("Findings",d.findings,true)+chip("Vulnerable",d.vulnerable,true)+chip("Deprecated",d.deprecated,true);
+  if(d.improving!=null)badges+='<span class="chip '+(d.improving?'chip-good':'')+'">'+(d.improving?"Improving":"Not improving")+'</span>';
   badges+='</div>';
-  sec.innerHTML+=badges;
-  // Mini comparison
   var pfs=prev.findingSummary||{},lfs=latest.findingSummary||{};
-  sec.innerHTML+='<div style="display:grid;grid-template-columns:1fr auto 1fr;gap:12px;margin-top:16px;font-size:12px;color:var(--muted)">'+
-    '<div style="text-align:center"><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Previous</div><div style="font-size:24px;font-weight:800;color:var(--text)">'+(prev.quantumReadinessScore||0)+'</div><div>'+esc(prev.quantumReadinessGrade||"\u2014")+' \u00b7 '+(pfs.total||0)+' findings</div></div>'+
-    '<div style="display:flex;align-items:center;font-size:20px;color:var(--accent)">\u2192</div>'+
-    '<div style="text-align:center"><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Latest</div><div style="font-size:24px;font-weight:800;color:var(--text)">'+(latest.quantumReadinessScore||0)+'</div><div>'+esc(latest.quantumReadinessGrade||"\u2014")+' \u00b7 '+(lfs.total||0)+' findings</div></div>'+
+  sec.innerHTML=h+badges+'<div class="compare">'+
+    '<div><div>Previous scan</div><div class="big num">'+(prev.quantumReadinessScore||0)+'</div><div>grade '+esc(prev.quantumReadinessGrade||"—")+' · '+(pfs.total||0)+' findings</div></div>'+
+    '<div aria-hidden="true">→</div>'+
+    '<div><div>Latest scan</div><div class="big num">'+(latest.quantumReadinessScore||0)+'</div><div>grade '+esc(latest.quantumReadinessGrade||"—")+' · '+(lfs.total||0)+' findings</div></div>'+
   '</div>'
 }
 
-/* ── 7. Severity Heat Bar ─────────────────────────────────── */
-function renderHeatBar(el,fs){
+/* Severity distribution */
+function renderSeverity(el,fs){
   var sec=mk("div","section");el.appendChild(sec);
-  sec.innerHTML='<div class="section-title">Severity Distribution</div>';
-  var total=fs.total||0;if(!total){sec.innerHTML+='<p style="color:var(--dim);font-size:12px">No findings.</p>';return}
-  var segs=[{l:"Critical",v:fs.critical||0,c:"#ef4444"},{l:"High",v:fs.high||0,c:"#f97316"},{l:"Medium",v:fs.medium||0,c:"#eab308"},{l:"Low",v:fs.low||0,c:"#3b82f6"},{l:"Info",v:fs.info||0,c:"#6b6b80"}];
-  var bar='<div class="heat-bar">';
-  segs.forEach(function(s){if(!s.v)return;var pct=(s.v/total*100);bar+='<div class="heat-seg" style="width:'+pct.toFixed(1)+'%;background:'+s.c+'" title="'+esc(s.l)+': '+s.v+' ('+(pct).toFixed(1)+'%)">'+(pct>8?s.v:'')+'</div>'});
-  bar+='</div>';
-  sec.innerHTML+=bar;
-  var leg='<div class="heat-legend">';
-  segs.forEach(function(s){if(!s.v)return;leg+='<div class="heat-legend-item"><div class="heat-legend-dot" style="background:'+s.c+'"></div>'+s.l+' '+s.v+'</div>'});
-  sec.innerHTML+=leg+'</div>'
+  var h='<div class="section-title">Findings by severity</div>';
+  var total=fs.total||0;if(!total){sec.innerHTML=h+'<p class="muted">No findings.</p>';return}
+  var segs=[["Critical",fs.critical||0,"critical"],["High",fs.high||0,"high"],["Medium",fs.medium||0,"medium"],["Low",fs.low||0,"low"],["Info",fs.info||0,"info"]];
+  var bar='<div class="sev-bar" role="img" aria-label="Findings by severity">',leg='<div class="legend">';
+  segs.forEach(function(s){if(!s[1])return;bar+='<span class="bg-'+s[2]+'" style="width:'+(s[1]/total*100).toFixed(1)+'%" title="'+s[0]+': '+s[1]+'"></span>';leg+='<span><span class="dot dot-'+s[2]+'"></span>'+s[0]+' <strong class="num">'+s[1]+'</strong></span>'});
+  sec.innerHTML=h+bar+'</div>'+leg+'</div>'
 }
 
-/* ── Recent Scans Table ───────────────────────────────────── */
+/* Recent scans */
 function renderTable(el,history){
   var rows=history.slice().reverse().slice(0,20);
-  var html='<div class="section"><div class="section-title">Recent Scans</div><div style="overflow-x:auto"><table><thead><tr><th>Scan ID</th><th>Date</th><th>QRS</th><th>Grade</th><th>Findings</th><th>Vulnerable</th><th>Deprecated</th><th>Mode</th><th>Duration</th></tr></thead><tbody>';
+  var html='<div class="section"><div class="section-title">Recent scans</div><div class="table-scroll"><table><thead><tr><th>Scan ID</th><th>Date</th><th class="r">Score</th><th>Grade</th><th class="r">Findings</th><th class="r">Vulnerable</th><th class="r">Deprecated</th><th>Mode</th><th>Duration</th></tr></thead><tbody>';
   rows.forEach(function(s){
-    var q=s.quantumReadinessScore||0,g=s.quantumReadinessGrade||"\u2014",fs=s.findingSummary||{},id=s.scanId||"\u2014";
-    html+='<tr><td style="font-family:monospace;font-size:11px;color:var(--dim)" title="'+esc(id)+'">'+esc(id.length>12?id.slice(0,12)+"\u2026":id)+'</td><td>'+esc(fmtDate(s.timestamp))+'</td><td style="font-weight:700;color:'+scoreHex(q)+'">'+q+'</td><td style="font-weight:700;color:'+scoreHex(q)+'">'+esc(g)+'</td><td>'+(fs.total||0)+'</td><td style="color:var(--red)">'+(fs.quantumVulnerable!=null?fs.quantumVulnerable:fs.critical||0)+'</td><td style="color:var(--muted)">'+(fs.deprecated!=null?fs.deprecated:fs.medium||0)+'</td><td style="color:var(--dim)">'+esc(s.scanMode||"\u2014")+'</td><td style="color:var(--dim)">'+esc(s.duration||"\u2014")+'</td></tr>'
+    var q=s.quantumReadinessScore||0,g=s.quantumReadinessGrade||"—",fs=s.findingSummary||{},id=s.scanId||"—";
+    html+='<tr><td class="mono small" title="'+esc(id)+'">'+esc(id.length>12?id.slice(0,12)+"…":id)+'</td><td data-sort="'+esc(s.timestamp||"")+'">'+esc(fmtDate(s.timestamp))+'</td><td class="r num">'+q+'</td><td>'+esc(g)+'</td><td class="r num">'+(fs.total||0)+'</td><td class="r num">'+(fs.quantumVulnerable||0)+'</td><td class="r num">'+(fs.deprecated||0)+'</td><td>'+esc(s.scanMode||"—")+'</td><td>'+esc(s.duration||"—")+'</td></tr>'
   });
   html+='</tbody></table></div></div>';
   el.innerHTML=html;
   attachSort(el.querySelector("table"));
 }
 
-/* ── Finding Breakdown (by category) ──────────────────────── */
+/* Inventory by quantum risk (rows open to an explanation) */
 function renderBreakdown(el,fs){
   var sec=mk("div","section");el.appendChild(sec);
-  sec.innerHTML='<div class="section-title">Finding Breakdown by Quantum Risk</div>';
+  var h='<div class="section-title">Inventory by quantum risk</div>';
   var cats=[
-    {name:"Quantum Vulnerable",count:fs.quantumVulnerable||0,detail:"Broken by quantum computers (Shor\u2019s algorithm). Includes RSA, ECDSA, ECDH, DH, DSA.",color:"var(--red)",icon:"\u26A0"},
-    {name:"Quantum Weakened",count:fs.quantumWeakened||0,detail:"Security halved by Grover\u2019s algorithm. Includes AES-128, SHA-1 in some contexts.",color:"var(--orange)",icon:"\u26A1"},
-    {name:"Quantum Safe",count:fs.quantumSafe||0,detail:"Post-quantum algorithms. Includes ML-KEM, ML-DSA, SLH-DSA.",color:"var(--green)",icon:"\u2705"},
-    {name:"Quantum Resistant",count:fs.quantumResistant||0,detail:"Sufficient post-quantum security. Includes AES-256, SHA-256, SHA-512, HMAC.",color:"var(--blue)",icon:"\uD83D\uDEE1"},
-    {name:"Deprecated",count:fs.deprecated||0,detail:"Classically broken regardless of quantum. Includes MD5, DES, RC4, Blowfish.",color:"var(--muted)",icon:"\u274C"}
+    {name:"Quantum-vulnerable",count:fs.quantumVulnerable||0,cls:"vulnerable",detail:"Broken by a quantum computer running Shor’s algorithm: RSA, ECDSA, ECDH, DH, DSA."},
+    {name:"Deprecated",count:fs.deprecated||0,cls:"deprecated",detail:"Classically broken, whatever happens with quantum computing: MD5, SHA-1, DES, RC4."},
+    {name:"Quantum-weakened",count:fs.quantumWeakened||0,cls:"weakened",detail:"Security margin reduced by Grover’s algorithm: AES-128 and other short symmetric keys."},
+    {name:"Quantum-resistant",count:fs.quantumResistant||0,cls:"resistant",detail:"Classical algorithms with enough margin: AES-256, SHA-384, SHA-512, HMAC."},
+    {name:"Quantum-safe",count:fs.quantumSafe||0,cls:"safe",detail:"Post-quantum algorithms: ML-KEM, ML-DSA, SLH-DSA."}
   ];
-  var html='<table><thead><tr><th style="width:40px"></th><th>Category</th><th style="text-align:right">Count</th><th style="text-align:right">% of Total</th></tr></thead><tbody>';
-  var total=fs.total||1;
+  var total=fs.total||0;
+  if(!total){sec.innerHTML=h+'<p class="muted">No findings.</p>';return}
+  var html='<table><thead><tr><th>Category</th><th class="r">Count</th><th class="r">Share</th></tr></thead><tbody>';
   cats.forEach(function(c){
     if(!c.count)return;
     var pct=(c.count/total*100).toFixed(1);
-    html+='<tr class="cat-row" onclick="this.classList.toggle(\'cat-expanded\')"><td style="text-align:center">'+c.icon+'</td><td><span class="cat-chevron">\u25B6</span><span style="color:'+c.color+';font-weight:600">'+esc(c.name)+'</span></td><td style="text-align:right;font-weight:700;font-size:16px;color:'+c.color+'">'+c.count+'</td><td style="text-align:right;color:var(--muted)">'+pct+'%</td></tr>';
-    html+='<tr class="cat-detail"><td colspan="4" style="padding:12px 16px 16px 48px;color:var(--muted);font-size:12px;line-height:1.6;background:rgba(255,255,255,.015)">'+esc(c.detail)+'<div style="margin-top:8px"><div style="height:4px;background:rgba(255,255,255,.06);border-radius:2px;overflow:hidden"><div style="height:100%;width:'+pct+'%;background:'+c.color+';border-radius:2px"></div></div></div></td></tr>'
+    html+='<tr class="cat-row" tabindex="0"><td><span class="chev"></span><span class="dot dot-'+c.cls+'"></span> '+esc(c.name)+'</td><td class="r num">'+c.count+'</td><td class="r num muted">'+pct+'%</td></tr>';
+    html+='<tr class="cat-detail"><td colspan="3">'+esc(c.detail)+'<div class="bar"><span class="bg-'+c.cls+'" style="width:'+pct+'%"></span></div></td></tr>'
   });
-  html+='</tbody></table>';
-  sec.innerHTML+=html
+  sec.innerHTML=h+html+'</tbody></table>';
+  sec.querySelectorAll(".cat-row").forEach(function(r){
+    function toggle(){r.classList.toggle("cat-expanded")}
+    r.addEventListener("click",toggle);
+    r.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();toggle()}});
+  });
 }
 
-/* ── Findings Drill-Down Table ─────────────────────────────── */
+/* Finding details from the latest scan */
+var RISK={"quantum-vulnerable":["Vulnerable","vulnerable"],"quantum-weakened":["Weakened","weakened"],"quantum-safe":["Safe","safe"],"quantum-resistant":["Resistant","resistant"],"deprecated":["Deprecated","deprecated"]};
+var EFFORT={"simple":"Simple","moderate":"Moderate","complex":"Complex"};
+var HNDL={"immediate":"now","deferred":"later"};
+var SEV_RANK={"critical":0,"high":1,"medium":2,"low":3,"info":4};
 function renderFindingsTable(el,findings){
   var sec=mk("div","section");el.appendChild(sec);
-  sec.innerHTML='<div class="section-title">Finding Details (Top '+findings.length+')</div>';
-  // Search filter
-  sec.innerHTML+='<div style="margin-bottom:12px"><input id="findings-search" type="text" placeholder="Filter by file, algorithm, risk..." style="width:100%;padding:8px 12px;background:var(--bg);border:1px solid var(--card-border);border-radius:8px;color:var(--text);font-size:12px;outline:none" oninput="filterFindings(this.value)"></div>';
-  var html='<div class="table-scroll"><table id="findings-tbl"><thead><tr><th>File</th><th>Line</th><th>Algorithm</th><th title="Recommended PQC replacement algorithm">Target</th><th>Risk</th><th>Severity</th><th title="Migration effort: S=Simple, M=Moderate, C=Complex">Effort</th><th title="Harvest Now, Decrypt Later \u2014 urgency classification">HNDL</th><th>Engine</th></tr></thead><tbody>';
+  var html='<div class="section-title">Finding details <span class="muted" style="font-weight:400">('+findings.length+' stored for the latest scan)</span></div>';
+  html+='<input id="findings-search" type="search" placeholder="Filter by file, algorithm or risk" aria-label="Filter findings">';
+  html+='<div class="table-scroll"><table id="findings-tbl"><thead><tr><th>Severity</th><th>Algorithm</th><th title="Recommended replacement">Target</th><th>Location</th><th>Risk</th><th title="Harvest-now-decrypt-later exposure">HNDL</th><th>Effort</th><th>Engine</th></tr></thead><tbody>';
   findings.forEach(function(f,i){
-    var riskColor={"quantum-vulnerable":"var(--red)","quantum-weakened":"var(--orange)","quantum-safe":"var(--green)","quantum-resistant":"var(--blue)","deprecated":"var(--muted)"}[f.quantumRisk]||"var(--dim)";
-    var sevColor={"critical":"var(--red)","high":"var(--orange)","medium":"var(--amber)","low":"var(--blue)","info":"var(--dim)"}[f.severity]||"var(--dim)";
-    var effortBadge={"simple":'<span style="color:var(--green);font-weight:600">S</span>',"moderate":'<span style="color:var(--amber);font-weight:600">M</span>',"complex":'<span style="color:var(--red);font-weight:600">C</span>'}[f.migrationEffort]||'<span style="color:var(--dim)">\u2014</span>';
-    var hndlBadge={"immediate":'<span style="color:var(--red);font-weight:600">IMM</span>',"deferred":'<span style="color:var(--amber);font-weight:600">DEF</span>'}[f.hndlRisk]||'<span style="color:var(--dim)">\u2014</span>';
-    html+='<tr class="finding-row" data-idx="'+i+'" style="cursor:pointer" onclick="toggleFindingDetail(this)">';
-    html+='<td style="font-family:monospace;font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(f.file)+'">'+esc(f.file)+'</td>';
-    html+='<td style="font-family:monospace;font-size:11px;color:var(--dim)">'+esc(''+(f.line||"\u2014"))+'</td>';
-    html+='<td style="font-weight:600">'+esc(f.algorithm)+'</td>';
-    var targetCell=f.targetAlgorithm
-      ?'<span style="color:var(--cyan);font-weight:600">'+esc(f.targetAlgorithm)+'</span>'
-        +(f.targetStandard?' <span style="color:var(--dim);font-size:10px">'+esc(f.targetStandard)+'</span>':'')
-      :'<span style="color:var(--dim)">\u2014</span>';
-    html+='<td>'+targetCell+'</td>';
-    html+='<td style="color:'+riskColor+';font-size:11px;font-weight:600">'+esc(f.quantumRisk||"unknown")+'</td>';
-    html+='<td style="color:'+sevColor+';font-size:11px;font-weight:600">'+esc(f.severity||"\u2014")+'</td>';
-    html+='<td style="text-align:center">'+effortBadge+'</td>';
-    html+='<td style="text-align:center">'+hndlBadge+'</td>';
-    html+='<td style="font-size:10px;color:var(--dim)">'+esc(f.sourceEngine||"")+'</td>';
+    var risk=RISK[f.quantumRisk]||["Unknown","unknown"];
+    var sev=f.severity||"";
+    var loc=(f.file||"")+(f.line?":"+f.line:"");
+    html+='<tr class="finding-row" data-idx="'+i+'">';
+    html+='<td data-sort="'+(SEV_RANK[sev]!=null?SEV_RANK[sev]:9)+'"><span class="badge badge-'+esc(sev)+'">'+esc(sev||"unrated")+'</span></td>';
+    html+='<td><strong>'+esc(f.algorithm)+'</strong></td>';
+    html+='<td>'+(f.targetAlgorithm?esc(f.targetAlgorithm)+(f.targetStandard?' <span class="muted small">('+esc(f.targetStandard)+')</span>':''):'—')+'</td>';
+    html+='<td class="file-cell" title="'+esc(loc)+'">'+esc(loc)+'</td>';
+    html+='<td><span class="chip"><span class="dot dot-'+risk[1]+'"></span>'+risk[0]+'</span></td>';
+    html+='<td>'+(HNDL[f.hndlRisk]||"—")+'</td>';
+    html+='<td>'+(EFFORT[f.migrationEffort]||"—")+'</td>';
+    html+='<td class="muted small">'+esc(f.sourceEngine||"")+'</td>';
     html+='</tr>';
-    // Expandable recommendation row
     if(f.recommendation||f.migrationSnippet){
-      var detailContent='';
-      if(f.recommendation){
-        detailContent+='<div style="margin-bottom:8px">'+esc(f.recommendation)+'</div>';
+      var detail='';
+      if(f.recommendation)detail+='<div>'+esc(f.recommendation)+'</div>';
+      var s=f.migrationSnippet;
+      if(s&&(s.before||s.after)){
+        detail+='<div class="small" style="margin-top:8px"><strong>Migration example ('+esc(s.language)+'):</strong> '+esc(s.explanation)+'</div>';
+        detail+='<div class="snip"><div><div class="small">Before</div><pre>'+esc(s.before)+'</pre></div><div><div class="small">After</div><pre class="after">'+esc(s.after)+'</pre></div></div>';
       }
-      if(f.migrationSnippet && (f.migrationSnippet.before || f.migrationSnippet.after)){
-        var s=f.migrationSnippet;
-        detailContent+='<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--card-border)">';
-        detailContent+='<div style="font-size:11px;font-weight:600;color:var(--cyan);margin-bottom:6px">\u21C4 Migration: '+esc(s.language)+' \u2014 '+esc(s.explanation)+'</div>';
-        detailContent+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">';
-        detailContent+='<div><div style="font-size:10px;color:var(--dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px">Before</div><pre style="background:var(--bg);padding:8px 10px;border-radius:6px;font-size:11px;overflow-x:auto;color:var(--muted);border:1px solid var(--card-border);white-space:pre;overflow-x:auto">'+esc(s.before)+'</pre></div>';
-        detailContent+='<div><div style="font-size:10px;color:var(--green);margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px">After</div><pre style="background:rgba(34,197,94,.05);padding:8px 10px;border-radius:6px;font-size:11px;overflow-x:auto;color:var(--green);border:1px solid rgba(34,197,94,.15);white-space:pre;overflow-x:auto">'+esc(s.after)+'</pre></div>';
-        detailContent+='</div></div>';
-      }
-      html+='<tr class="finding-detail" style="display:none" data-parent="'+i+'"><td colspan="9" style="padding:10px 16px 14px 32px;background:rgba(99,102,241,.03);font-size:12px;color:var(--muted);line-height:1.6;border-left:2px solid var(--accent)">'+detailContent+'</td></tr>';
+      html+='<tr class="finding-detail" hidden data-parent="'+i+'"><td colspan="8">'+detail+'</td></tr>';
     }
   });
   html+='</tbody></table></div>';
-  // Pagination info
-  html+='<div style="margin-top:10px;font-size:11px;color:var(--dim);text-align:center">Showing '+findings.length+' findings (max '+100+')</div>';
-  sec.innerHTML+=html;
-  attachSort(document.getElementById("findings-tbl"));
+  sec.innerHTML=html;
+  var tbl=document.getElementById("findings-tbl");
+  tbl.querySelectorAll(".finding-row").forEach(function(row){row.addEventListener("click",function(){toggleFindingDetail(row)})});
+  document.getElementById("findings-search").addEventListener("input",function(){filterFindings(this.value)});
+  attachSort(tbl);
 }
-// Toggle finding detail row
-function toggleFindingDetail(row){
-  var idx=row.dataset.idx;
-  var detail=document.querySelector('.finding-detail[data-parent="'+idx+'"]');
-  if(detail)detail.style.display=detail.style.display==='none'?'table-row':'none';
-}
-// Filter findings table
+function findingDetail(row){return document.querySelector('.finding-detail[data-parent="'+row.dataset.idx+'"]')}
+function toggleFindingDetail(row){var d=findingDetail(row);if(d)d.hidden=!d.hidden}
 function filterFindings(query){
   var q=query.toLowerCase();
-  var rows=document.querySelectorAll('#findings-tbl .finding-row');
-  rows.forEach(function(row){
-    var text=row.textContent.toLowerCase();
-    row.style.display=text.includes(q)?'':'none';
-    // Also hide detail rows when filtering
-    var idx=row.dataset.idx;
-    var detail=document.querySelector('.finding-detail[data-parent="'+idx+'"]');
-    if(detail&&!text.includes(q))detail.style.display='none';
+  document.querySelectorAll('#findings-tbl .finding-row').forEach(function(row){
+    var show=row.textContent.toLowerCase().includes(q);
+    row.hidden=!show;
+    var d=findingDetail(row);
+    if(d&&!show)d.hidden=true;
   });
 }
 
-/* ── Table Sort ────────────────────────────────────────────── */
+/* Table sort */
 function attachSort(tblEl){
   if(!tblEl)return;
   var state={col:-1,dir:1};
-  tblEl.querySelectorAll("thead th").forEach(function(th,i){
+  var ths=tblEl.querySelectorAll("thead th");
+  ths.forEach(function(th,i){
+    th.setAttribute("aria-sort","none");
     th.addEventListener("click",function(){
       state.dir=state.col===i?-state.dir:1;state.col=i;
-      tblEl.querySelectorAll("thead th").forEach(function(t){t.classList.remove("sort-asc","sort-desc")});
+      ths.forEach(function(t){t.classList.remove("sort-asc","sort-desc");t.setAttribute("aria-sort","none")});
       th.classList.add(state.dir===1?"sort-asc":"sort-desc");
+      th.setAttribute("aria-sort",state.dir===1?"ascending":"descending");
       var tbody=tblEl.querySelector("tbody");
       var rows=Array.from(tbody.querySelectorAll("tr:not(.cat-detail):not(.finding-detail)"));
       rows.sort(function(a,b){
         var av=a.cells[i]?a.cells[i].getAttribute("data-sort")||a.cells[i].textContent.trim():"";
         var bv=b.cells[i]?b.cells[i].getAttribute("data-sort")||b.cells[i].textContent.trim():"";
         var an=parseFloat(av),bn=parseFloat(bv);
-        return(!isNaN(an)&&!isNaN(bn)?an-bn:av.localeCompare(bv))*state.dir;
+        return(!isNaN(an)&&!isNaN(bn)&&String(an)===av&&String(bn)===bv?an-bn:av.localeCompare(bv))*state.dir;
       });
       rows.forEach(function(r){
         tbody.appendChild(r);
         var detail=tbody.querySelector('.finding-detail[data-parent="'+r.dataset.idx+'"]');
-        if(detail) tbody.appendChild(detail);
+        if(detail)tbody.appendChild(detail);
       });
     });
   });
 }
 
-/* ── Boot ──────────────────────────────────────────────────── */
-window.filterFindings=filterFindings;
-window.toggleFindingDetail=toggleFindingDetail;
 boot()
 })();
 </script>

@@ -607,7 +607,7 @@ func TestIntegration_HTML_DataFlowPath(t *testing.T) {
 	out := buf.String()
 
 	// DataFlowPath rendered as collapsible details
-	if !strings.Contains(out, "data flow") {
+	if !strings.Contains(out, "Data flow") {
 		t.Error("HTML missing data flow section")
 	}
 	if !strings.Contains(out, "2 steps") {
@@ -1425,8 +1425,8 @@ func TestIntegration_MigrationAcrossFormats(t *testing.T) {
 		t.Error("HTML: missing target algorithm ML-KEM-768")
 	}
 	// Collapsible snippet block
-	if !strings.Contains(htmlOut, "<details>") {
-		t.Error("HTML: missing <details> element for migration snippet")
+	if !strings.Contains(htmlOut, `class="snippet"`) {
+		t.Error("HTML: missing snippet block for migration snippet")
 	}
 	// Snippet language in the summary line
 	if !strings.Contains(htmlOut, "go") {

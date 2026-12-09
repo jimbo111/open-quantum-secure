@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 )
 
 // Risk represents the quantum risk level of a cryptographic algorithm.
@@ -709,7 +711,7 @@ func classifyAlgorithm(name, primitive string, keySize int) Classification {
 			c.Severity = SeverityCritical
 			c.Recommendation = "The " + brokenSigDigest + " digest in this signature is classically broken (collisions): signatures over it can be forged today. Reissue with SHA-256 or stronger now. " + c.Recommendation
 		}
-		return c
+		return applyClassicallyWeak(c, baseName, keySize)
 	}
 
 	// 4. Check by primitive type
@@ -848,6 +850,53 @@ func EffectivePrimitive(name, primitive string) string {
 	return primitive
 }
 
+// applyClassicallyWeak raises a quantum-vulnerable classification to
+// Critical when the key is below the SP 800-131A floor: it is breakable (or
+// disallowed) today, without any quantum computer, whatever it is used for —
+// signatures included. The quantum risk stays "quantum-vulnerable": the
+// deprecated bucket would lower the score penalty and drop the critical
+// grade ceiling (see score.go).
+func applyClassicallyWeak(c Classification, baseName string, keySize int) Classification {
+	what, ok := classicallyWeakKey(baseName, keySize)
+	if !ok {
+		return c
+	}
+	c.Severity = SeverityCritical
+	c.Recommendation = findings.ClassicallyWeakPrefix + ": " + what +
+		" offers less than 112 bits of classical security and has been disallowed since 2013. Replace it now, ahead of the general post-quantum migration. " +
+		c.Recommendation
+	return c
+}
+
+// Classical minimums of SP 800-131A: 2048-bit moduli for the
+// finite-field / integer-factorisation families and 224-bit curves.
+const (
+	minClassicalModulusBits = 2048
+	minClassicalCurveBits   = 224
+)
+
+// classicallyWeakKey reports whether a quantum-vulnerable family at this key
+// size is below the SP 800-131A minimum, and describes the key ("1024-bit
+// RSA"). An unknown size (0) is never weak. The elliptic-curve test only
+// applies to families whose reported size is a curve size.
+func classicallyWeakKey(baseName string, keySize int) (string, bool) {
+	if keySize <= 0 {
+		return "", false
+	}
+	switch strings.ToUpper(baseName) {
+	case "RSA", "RSASSA-PKCS1", "RSASSA-PSS", "RSAES-PKCS1", "RSAES-OAEP",
+		"DSA", "DH", "FFDH", "FFDHE", "DIFFIE-HELLMAN", "ELGAMAL":
+		if keySize < minClassicalModulusBits {
+			return strconv.Itoa(keySize) + "-bit " + baseName, true
+		}
+	case "ECDSA", "ECDH", "ECDHE", "ECC", "ECIES", "ECMQV":
+		if keySize < minClassicalCurveBits {
+			return strconv.Itoa(keySize) + "-bit " + baseName, true
+		}
+	}
+	return "", false
+}
+
 func classifyVulnerable(baseName, primitive string, keySize int) Classification {
 	p := normalizePrimitive(primitive)
 	// When the primitive does not say signature vs key establishment — the
@@ -936,6 +985,16 @@ func classifyVulnerable(baseName, primitive string, keySize int) Classification 
 		sev := SeverityHigh
 		if p == "asymmetric" {
 			sev = SeverityCritical
+		}
+		// The finding is rated HNDL-immediate, so the target has to be the
+		// key-establishment replacement: a signature-only target (the
+		// LookupTarget default for RSA / SM2) next to "harvest now, decrypt
+		// later" contradicted itself. The recommendation names both paths.
+		if t.Standard == "FIPS 204" {
+			t = MigrationTarget{Algorithm: "ML-KEM-768", Standard: "FIPS 203"}
+			if strings.HasSuffix(LookupTargetForKeySize(baseName, keySize).Algorithm, "-87") {
+				t.Algorithm = "ML-KEM-1024"
+			}
 		}
 		return Classification{
 			Risk:            RiskVulnerable,
@@ -1153,6 +1212,13 @@ var curveCatalog = map[string]curveInfo{
 	// Montgomery curves are key-exchange only; libsodium's symbol table
 	// emits the literal "Curve25519".
 	"CURVE25519": {256, "X25519", true}, "CURVE448": {448, "X448", true},
+	// Curves below the 224-bit classical minimum (SP 800-131A): recognised
+	// so their size is known and they are rated classically weak.
+	"SECP192R1": {192, "ECDH", false}, "PRIME192V1": {192, "ECDH", false},
+	"NISTP192": {192, "ECDH", false}, "P-192": {192, "ECDH", false},
+	"SECP192K1": {192, "ECDH", false},
+	"SECP160R1": {160, "ECDH", false}, "SECP160K1": {160, "ECDH", false},
+	"SECP160R2": {160, "ECDH", false},
 	// Compact spellings produced by some engines and the registry canonicalizer.
 	"P256": {256, "ECDH", false}, "P384": {384, "ECDH", false}, "P521": {521, "ECDH", false},
 }
@@ -1195,6 +1261,18 @@ var protocolVersionNames = map[string]string{
 	"TLSV1.3": "TLSv1.3", "TLS1.3": "TLSv1.3",
 	"SSLV3": "SSLv3", "SSL3": "SSLv3", "SSL3.0": "SSLv3",
 	"SSLV2": "SSLv2", "SSL2": "SSLv2", "SSL2.0": "SSLv2",
+}
+
+// AlgorithmFamily returns the family an algorithm name belongs to, for
+// callers that need to tell whether two differently spelled findings are the
+// same algorithm ("RSA-2048" and "RSA" → "RSA"; "secp256r1" → "ECDH").
+func AlgorithmFamily(name string) string {
+	name = strings.TrimSpace(name)
+	upper := strings.ToUpper(name)
+	if ci, ok := curveCatalog[upper]; ok {
+		return ci.KexFamily
+	}
+	return extractBaseNameUpper(name, upper)
 }
 
 // extractBaseName gets the algorithm family name from a full identifier.
@@ -1711,8 +1789,10 @@ func perNameVulnerableRecommendation(name string) (string, bool) {
 
 func vulnerableRecommendation(name string) string {
 	switch strings.ToUpper(name) {
-	case "RSA", "RSASSA-PKCS1", "RSASSA-PSS":
+	case "RSASSA-PKCS1", "RSASSA-PSS":
 		return "RSA is quantum-vulnerable (Shor's algorithm). Migrate to ML-DSA-65 (FIPS 204) for signatures. Transition: use RSA-3072+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
+	case "RSA":
+		return "RSA is quantum-vulnerable (Shor's algorithm). Its use here is not known, so the worst case is assumed (HNDL risk: IMMEDIATE): where it encrypts or transports keys, migrate to ML-KEM-768 (FIPS 203) through an X25519+ML-KEM-768 hybrid. Where it only signs, migrate to ML-DSA-65 (FIPS 204). Transition: use RSA-3072+ML-DSA-65 composite signature (composite ML-DSA, draft-ietf-lamps-pq-composite-sigs; CMS profile in RFC 10082) for backward compatibility."
 	case "RSAES-PKCS1", "RSAES-OAEP":
 		return "RSA encryption is quantum-vulnerable (Shor's algorithm). Migrate to ML-KEM-768 (FIPS 203). Transition: use X25519+ML-KEM-768 hybrid key exchange (deployed in TLS 1.3). NIST IR 8547 (final, Oct 2026): deprecated after 2030, disallowed after 2035 (CNSA 2.0 for NSS: networking/firmware 2030, others 2033)."
 	case "ECDSA":

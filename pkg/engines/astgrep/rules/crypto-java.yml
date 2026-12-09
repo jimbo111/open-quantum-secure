@@ -241,3 +241,82 @@ rules:
     severity: warning
     metadata:
       primitive: protocol
+
+  # getInstance(algorithm, provider): the form BouncyCastle code uses to pick
+  # its provider — KeyPairGenerator.getInstance("ML-KEM", "BC"),
+  # Signature.getInstance("ML-DSA", new BouncyCastlePQCProvider()). Without
+  # these, post-quantum adoption through BC was invisible. Key-size tracking
+  # stays with the 1-argument rules.
+  - id: crypto-java-cipher-provider
+    language: java
+    rule:
+      pattern: Cipher.getInstance($ALGO, $_PROV)
+    message: "Java Cipher.getInstance (with provider): $ALGO"
+    severity: warning
+    metadata:
+      primitive: symmetric
+
+  - id: crypto-java-key-pair-generator-provider
+    language: java
+    rule:
+      pattern: KeyPairGenerator.getInstance($ALGO, $_PROV)
+    message: "Java KeyPairGenerator.getInstance (with provider): $ALGO"
+    severity: warning
+    metadata:
+      primitive: pke
+
+  - id: crypto-java-signature-provider
+    language: java
+    rule:
+      pattern: Signature.getInstance($ALGO, $_PROV)
+    message: "Java Signature.getInstance (with provider): $ALGO"
+    severity: warning
+    metadata:
+      primitive: signature
+
+  - id: crypto-java-key-agreement-provider
+    language: java
+    rule:
+      pattern: KeyAgreement.getInstance($ALGO, $_PROV)
+    message: "Java KeyAgreement.getInstance (with provider): $ALGO"
+    severity: warning
+    metadata:
+      primitive: key-agree
+
+  # javax.crypto.KEM (Java 21, JEP 452): KEM.getInstance("ML-KEM") or
+  # KEM.getInstance("DHKEM", "SunJCE").
+  - id: crypto-java-kem
+    language: java
+    rule:
+      any:
+        - pattern: KEM.getInstance($ALGO)
+        - pattern: KEM.getInstance($ALGO, $_PROV)
+    message: "Java KEM.getInstance: $ALGO"
+    severity: warning
+    metadata:
+      primitive: kem
+
+  # JWT/JWS signing algorithm constants: jjwt SignatureAlgorithm.RS256 and
+  # Jwts.SIG.RS256, nimbus-jose-jwt JWSAlgorithm.RS256. The wrapper maps the
+  # JWA token ($JWA) like the Python and Node JWT rules: RS*/PS* -> RSA,
+  # ES* -> ECDSA, EdDSA -> Ed25519, HS* -> HMAC.
+  - id: crypto-java-jwt-signature-algorithm
+    language: java
+    rule:
+      any:
+        - pattern:
+            context: "class A { Object x = SignatureAlgorithm.$JWA; }"
+            selector: field_access
+        - pattern:
+            context: "class A { Object x = Jwts.SIG.$JWA; }"
+            selector: field_access
+        - pattern:
+            context: "class A { Object x = JWSAlgorithm.$JWA; }"
+            selector: field_access
+    constraints:
+      JWA:
+        regex: "^((RS|PS|ES|HS)(256|384|512)|ES256K|EdDSA)$"
+    message: "Java JWT signing algorithm: $JWA"
+    severity: warning
+    metadata:
+      primitive: signature

@@ -112,3 +112,42 @@ rules:
     metadata:
       algorithm: X25519
       primitive: key-agree
+
+  # RustCrypto ml-kem: MlKem768::generate(&mut rng), ml_kem::MlKem1024::...
+  # The type name is the parameter set, captured as $ALGO.
+  - id: crypto-rust-ml-kem
+    language: rust
+    rule:
+      pattern: $ALGO::$_FN($$$ARGS)
+    constraints:
+      ALGO:
+        regex: "^(ml_kem::)?MlKem(512|768|1024)$"
+    message: "Rust ml-kem usage: $ALGO"
+    severity: info
+    metadata:
+      primitive: kem
+
+  # rustls hybrid key-exchange group: kx_group::X25519MLKEM768 (aws-lc-rs
+  # provider, or the rustls-post-quantum crate). `use` lines are not reported.
+  - id: crypto-rust-rustls-x25519mlkem768
+    language: rust
+    rule:
+      any:
+        - kind: scoped_identifier
+          regex: "(^|::)X25519MLKEM768$"
+        # Inside a macro (vec![...]) the path is an unparsed token tree: the
+        # group name is a bare identifier there, as it is after a `use`.
+        - kind: identifier
+          regex: "^X25519MLKEM768$"
+          not:
+            inside:
+              kind: scoped_identifier
+      not:
+        inside:
+          stopBy: end
+          kind: use_declaration
+    message: "Rust rustls X25519MLKEM768 hybrid key-exchange group"
+    severity: info
+    metadata:
+      algorithm: X25519MLKEM768
+      primitive: kem

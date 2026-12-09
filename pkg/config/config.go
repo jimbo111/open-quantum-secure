@@ -6,8 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/policy"
 )
 
 // Config holds all configuration for oqs-scanner loaded from .oqs-scanner.yaml.
@@ -81,6 +84,80 @@ type PolicyConfig struct {
 	MaxQuantumVulnerable *int     `yaml:"maxQuantumVulnerable"`
 	MinQRS               int      `yaml:"minQRS"`
 	MinAgility           int      `yaml:"minAgility"`
+	// Rules are user-defined rules (see policy.Rule): each finding a rule
+	// matches is a "rule:<id>" violation.
+	Rules []policy.Rule `yaml:"rules"`
+}
+
+// ToPolicy converts the configured policy to a policy.Policy with the given
+// severity threshold (the resolved --fail-on value, which may differ from
+// the configured FailOn).
+func (p PolicyConfig) ToPolicy(failOn string) policy.Policy {
+	return policy.Policy{
+		FailOn:               failOn,
+		AllowedAlgorithms:    p.AllowedAlgorithms,
+		BlockedAlgorithms:    p.BlockedAlgorithms,
+		RequirePQC:           p.RequirePQC,
+		MaxQuantumVulnerable: p.MaxQuantumVulnerable,
+		MinQRS:               p.MinQRS,
+		MinAgility:           p.MinAgility,
+		Rules:                p.Rules,
+	}
+}
+
+// maxPolicyFileBytes bounds a standalone policy file.
+const maxPolicyFileBytes = 1 << 20
+
+// LoadPolicyFile reads a standalone policy file: a YAML document whose top
+// level is the policy schema (the keys of the "policy:" section of
+// .oqs-scanner.yaml, without that wrapper). Unknown keys are errors, and
+// the policy is validated, so a mistake in a centrally supplied policy
+// stops the run instead of silently disabling a rule.
+func LoadPolicyFile(path string) (PolicyConfig, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return PolicyConfig{}, fmt.Errorf("read policy file: %w", err)
+	}
+	if fi.IsDir() {
+		return PolicyConfig{}, fmt.Errorf("read policy file: %s is a directory", path)
+	}
+	if fi.Size() > maxPolicyFileBytes {
+		return PolicyConfig{}, fmt.Errorf("read policy file: %s is larger than %d KB", path, maxPolicyFileBytes>>10)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return PolicyConfig{}, fmt.Errorf("read policy file: %w", err)
+	}
+	pc, err := ParsePolicy(data)
+	if err != nil {
+		return PolicyConfig{}, fmt.Errorf("policy file %s: %w", path, err)
+	}
+	return pc, nil
+}
+
+// ParsePolicy decodes and validates the content of a standalone policy
+// file (see LoadPolicyFile).
+func ParsePolicy(data []byte) (PolicyConfig, error) {
+	var pc PolicyConfig
+	if err := unmarshalStrict(data, &pc); err != nil {
+		if strings.Contains(err.Error(), "field policy not found") {
+			return PolicyConfig{}, fmt.Errorf("%w (a policy file holds the policy keys at the top level, without a \"policy:\" wrapper)", err)
+		}
+		return PolicyConfig{}, err
+	}
+	pol := pc.ToPolicy(pc.FailOn)
+	if pol.IsZero() {
+		return PolicyConfig{}, fmt.Errorf("no policy found: the file sets none of failOn, allowedAlgorithms, blockedAlgorithms, requirePQC, maxQuantumVulnerable, minQRS, minAgility, rules")
+	}
+	switch strings.ToLower(strings.TrimSpace(pc.FailOn)) {
+	case "", "critical", "high", "medium", "low":
+	default:
+		return PolicyConfig{}, fmt.Errorf("policy.failOn must be one of: critical, high, medium, low (got %q)", pc.FailOn)
+	}
+	if err := pol.Validate(); err != nil {
+		return PolicyConfig{}, err
+	}
+	return pc, nil
 }
 
 // candidatePaths returns ordered list of project-level paths to search for a

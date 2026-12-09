@@ -281,6 +281,11 @@ func calculateQRS(ff []findings.UnifiedFinding, impactResult *impact.Result, lif
 		if f.NonSecurityUse {
 			continue
 		}
+		// What a dependency is able to do, with no evidence the project
+		// uses it, is not part of the project's crypto inventory.
+		if f.CapabilityOnly {
+			continue
+		}
 		penalty := adjustedPenalty(f, impactResult, lifetimeMult)
 		key, ok := exposureKey(f)
 		i, seen := 0, false
