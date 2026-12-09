@@ -130,213 +130,240 @@ func (cnsa20Framework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 
 	for i := range ff {
 		f := &ff[i]
-		if f.Algorithm == nil {
-			// Dependency finding with no algorithm — only flag if quantum-vulnerable.
-			if f.QuantumRisk == findings.QRVulnerable {
-				violations = append(violations, newCNSA2Violation(
-					f.RawIdentifier,
-					"cnsa2-quantum-vulnerable",
-					"quantum-vulnerable dependency must be replaced with CNSA 2.0 approved algorithms",
-					deadlineForHNDL(f.HNDLRisk),
-				))
-			}
-			continue
+		vs := cnsa2EvaluateOne(f)
+		for j := range vs {
+			vs[j].Severity = cnsa2Severity(f, vs[j].Deadline)
 		}
-
-		name := f.Algorithm.Name
-		upper := strings.ToUpper(name)
-		keySize := f.Algorithm.KeySize
-
-		// --- Rule: quantum-vulnerable algorithms ---
-		if f.QuantumRisk == findings.QRVulnerable || f.QuantumRisk == findings.QRDeprecated {
-			violations = append(violations, newCNSA2Violation(
-				name,
-				"cnsa2-quantum-vulnerable",
-				name+" is "+riskDescriptor(f)+" and not approved for CNSA 2.0; migrate to an approved PQC algorithm",
-				deadlineForHNDL(f.HNDLRisk),
-			))
-			continue
-		}
-
-		// --- Rule: SLH-DSA excluded ---
-		// SLH-DSA (FIPS 205) is not approved by NSA CNSA 2.0 despite NIST standardisation.
-		if strings.HasPrefix(upper, "SLH-DSA") {
-			violations = append(violations, newCNSA2Violation(
-				name,
-				"cnsa2-slh-dsa-excluded",
-				"SLH-DSA is excluded from CNSA 2.0 despite NIST FIPS 205 approval; use ML-DSA-87 instead",
-				deadlineFull,
-			))
-			continue
-		}
-
-		// --- Rule: HashML-DSA excluded ---
-		if strings.HasPrefix(upper, "HASHML-DSA") || upper == "HASH-ML-DSA" {
-			violations = append(violations, newCNSA2Violation(
-				name,
-				"cnsa2-hashml-dsa-excluded",
-				"HashML-DSA is not approved for CNSA 2.0; use ML-DSA-87 instead",
-				deadlineFull,
-			))
-			continue
-		}
-
-		// --- Rule: HQC not yet CNSA 2.0 approved ---
-		// HQC was selected by NIST as the 5th PQC standard (March 2025) but is not
-		// yet included in NSA CNSA 2.0. Use ML-KEM-1024 for CNSA 2.0 compliance.
-		if strings.HasPrefix(upper, "HQC") {
-			violations = append(violations, newCNSA2Violation(
-				name,
-				"cnsa2-hqc-not-approved",
-				"HQC is not yet approved for CNSA 2.0; use ML-KEM-1024 instead",
-				deadlineKeyExchange,
-			))
-			continue
-		}
-
-		// --- Rule: hybrid KEM below ML-KEM-1024 grade ---
-		// CNSA 2.0 requires ML-KEM-1024 for key exchange. Hybrid KEMs that use a
-		// sub-1024 ML-KEM variant (e.g. X25519MLKEM768) do not meet the grade requirement.
-		if isHybridKEM(f) {
-			variant := mlVariantLevel(name)
-			if variant > 0 && variant < 1024 {
-				violations = append(violations, newCNSA2Violation(
-					name,
-					"cnsa2-hybrid-sub-1024",
-					"CNSA 2.0 requires ML-KEM-1024; "+name+" is a hybrid KEM using a sub-1024 ML-KEM variant — upgrade to use ML-KEM-1024",
-					deadlineKeyExchange,
-				))
-			}
-			continue
-		}
-
-		// --- Rule: ML-KEM key size minimum ---
-		// CNSA 2.0 requires ML-KEM-1024. ML-KEM-512 and ML-KEM-768 are insufficient.
-		// Matches both hyphenated ("ML-KEM-768") and hyphen-less ("MLKEM768") forms.
-		if isMLKEMName(name) {
-			variant := mlVariantLevel(name)
-			if variant > 0 && variant < 1024 {
-				violations = append(violations, newCNSA2Violation(
-					name,
-					"cnsa2-ml-kem-key-size",
-					"CNSA 2.0 requires ML-KEM-1024; "+name+" is insufficient — upgrade to ML-KEM-1024",
-					deadlineKeyExchange,
-				))
-			}
-			continue
-		}
-
-		// --- Rule: ML-DSA parameter set minimum ---
-		// CNSA 2.0 requires ML-DSA-87. ML-DSA-44 and ML-DSA-65 are insufficient.
-		// Matches both hyphenated ("ML-DSA-44") and hyphen-less ("MLDSA44") forms.
-		if isMLDSAName(name) {
-			variant := mlVariantLevel(name)
-			if variant > 0 && variant < 87 {
-				violations = append(violations, newCNSA2Violation(
-					name,
-					"cnsa2-ml-dsa-param-set",
-					"CNSA 2.0 requires ML-DSA-87; "+name+" is insufficient — upgrade to ML-DSA-87",
-					deadlineFull,
-				))
-			}
-			continue
-		}
-
-		// --- Rule: KEM default-deny (non-ML-KEM quantum-safe KEMs) ---
-		// CNSA 2.0 approves only ML-KEM-1024 (pure) and ML-KEM-1024 hybrids.
-		// Any other quantum-safe KEM — FrodoKEM, Classic McEliece, HQC variants,
-		// BIKE, future NIST Round 4 alternates — is NOT on the CNSA 2.0 approved
-		// list. The earlier explicit HQC rule fires for HQC; this default-deny
-		// catches every remaining quantum-safe KEM not previously matched.
-		// Matched by primitive (isKEMPrimitive) rather than name prefix so new
-		// algorithms are rejected without code updates.
-		if isKEMPrimitive(f) && f.QuantumRisk != findings.QRVulnerable && f.QuantumRisk != findings.QRDeprecated {
-			violations = append(violations, newCNSA2Violation(
-				name,
-				"cnsa2-kem-not-approved",
-				name+" is not a CNSA 2.0 approved KEM; CNSA 2.0 approves only ML-KEM-1024 (pure or in hybrid combinations using ML-KEM-1024)",
-				deadlineKeyExchange,
-			))
-			continue
-		}
-
-		// --- Rule: signature default-deny (non-ML-DSA quantum-safe signatures) ---
-		// CNSA 2.0 approves only ML-DSA-87 for general digital signatures and
-		// LMS/HSS/XMSS/XMSS^MT (per NIST SP 800-208) for firmware/software
-		// signing. Any other signature scheme — Falcon/FN-DSA, SPHINCS+ (non-
-		// SLH-DSA), future NIST Round 4 alternates — is NOT approved. ML-DSA
-		// and SLH-DSA are handled by earlier explicit rules that `continue`
-		// before reaching here; this default-deny catches the rest.
-		// LMS/HSS/XMSS/XMSS^MT are approved firmware-signing schemes and are
-		// exempted from this rule.
-		if isSignaturePrimitive(f) && !isStatefulHashSignatureName(upper) &&
-			f.QuantumRisk != findings.QRVulnerable && f.QuantumRisk != findings.QRDeprecated {
-			violations = append(violations, newCNSA2Violation(
-				name,
-				"cnsa2-signature-not-approved",
-				name+" is not a CNSA 2.0 approved signature; CNSA 2.0 approves only ML-DSA-87 for general signatures and LMS/HSS/XMSS/XMSS^MT for firmware/software signing",
-				deadlineFull,
-			))
-			continue
-		}
-
-		// Note: LMS/HSS and XMSS/XMSS^MT are ALL approved per NIST SP 800-208.
-		// HSS is the multi-tree generalization of LMS; XMSS^MT is the multi-tree
-		// generalization of XMSS. Both are approved for firmware/software signing.
-
-		// --- Rule: AES-256 required (ARIA and other non-AES ciphers are NOT approved) ---
-		if strings.HasPrefix(upper, "ARIA") || strings.HasPrefix(upper, "CAMELLIA") ||
-			strings.HasPrefix(upper, "CHACHA") || strings.HasPrefix(upper, "SEED") ||
-			strings.HasPrefix(upper, "TWOFISH") || strings.HasPrefix(upper, "SERPENT") {
-			violations = append(violations, newCNSA2Violation(
-				name,
-				"cnsa2-symmetric-unapproved",
-				name+" is not a CNSA 2.0 approved symmetric cipher; only AES-256 is approved",
-				deadlineFull,
-			))
-			continue
-		}
-		if strings.HasPrefix(upper, "AES") {
-			effective := resolveSymmetricKeySize(upper, keySize)
-			if effective > 0 && effective < 256 {
-				violations = append(violations, newCNSA2Violation(
-					name,
-					"cnsa2-symmetric-key-size",
-					"CNSA 2.0 requires AES-256 (or equivalent 256-bit symmetric); "+name+" has insufficient key size — upgrade to AES-256",
-					deadlineFull,
-				))
-			}
-			continue
-		}
-
-		// --- Rule: SHA-384 or SHA-512 required (SHA-2 family ONLY) ---
-		// CNSA 2.0 approves only SHA-384 and SHA-512 from the SHA-2 family.
-		// SHA-3, BLAKE, and other hash families are NOT approved.
-		if isHashFamily(upper) {
-			switch sha2StrictVerdict(upper, keySize) {
-			case sha2Unapproved:
-				violations = append(violations, newCNSA2Violation(
-					name,
-					"cnsa2-hash-unapproved",
-					name+" is not a CNSA 2.0 approved hash; only SHA-384 and SHA-512 (SHA-2 family) are approved",
-					deadlineFull,
-				))
-			case sha2TooShort:
-				violations = append(violations, newCNSA2Violation(
-					name,
-					"cnsa2-hash-output-size",
-					"CNSA 2.0 requires SHA-384 or SHA-512; "+name+" has insufficient output size — upgrade to SHA-384 or SHA-512",
-					deadlineFull,
-				))
-			}
-			continue
-		}
+		violations = append(violations, vs...)
 	}
 
 	if len(violations) == 0 {
 		return nil
 	}
 	return violations
+}
+
+// cnsa2EvaluateOne returns the CNSA 2.0 violations for one finding.
+func cnsa2EvaluateOne(f *findings.UnifiedFinding) []Violation {
+	var violations []Violation
+	if f.Algorithm == nil {
+		// Dependency finding with no algorithm — only flag if quantum-vulnerable.
+		if f.QuantumRisk == findings.QRVulnerable {
+			violations = append(violations, newCNSA2Violation(
+				f.RawIdentifier,
+				"cnsa2-quantum-vulnerable",
+				"quantum-vulnerable dependency must be replaced with CNSA 2.0 approved algorithms",
+				deadlineForHNDL(f.HNDLRisk),
+			))
+		}
+		return violations
+	}
+
+	name := f.Algorithm.Name
+	upper := strings.ToUpper(name)
+	keySize := f.Algorithm.KeySize
+
+	// --- Rule: quantum-vulnerable algorithms ---
+	if f.QuantumRisk == findings.QRVulnerable || f.QuantumRisk == findings.QRDeprecated {
+		violations = append(violations, newCNSA2Violation(
+			name,
+			"cnsa2-quantum-vulnerable",
+			name+" is "+riskDescriptor(f)+" and not approved for CNSA 2.0; migrate to an approved PQC algorithm",
+			deadlineForHNDL(f.HNDLRisk),
+		))
+		return violations
+	}
+
+	// --- Rule: SLH-DSA excluded ---
+	// SLH-DSA (FIPS 205) is not approved by NSA CNSA 2.0 despite NIST standardisation.
+	if strings.HasPrefix(upper, "SLH-DSA") {
+		violations = append(violations, newCNSA2Violation(
+			name,
+			"cnsa2-slh-dsa-excluded",
+			"SLH-DSA is excluded from CNSA 2.0 despite NIST FIPS 205 approval; use ML-DSA-87 instead",
+			deadlineFull,
+		))
+		return violations
+	}
+
+	// --- Rule: HashML-DSA excluded ---
+	if strings.HasPrefix(upper, "HASHML-DSA") || upper == "HASH-ML-DSA" {
+		violations = append(violations, newCNSA2Violation(
+			name,
+			"cnsa2-hashml-dsa-excluded",
+			"HashML-DSA is not approved for CNSA 2.0; use ML-DSA-87 instead",
+			deadlineFull,
+		))
+		return violations
+	}
+
+	// --- Rule: HQC not yet CNSA 2.0 approved ---
+	// HQC was selected by NIST as the 5th PQC standard (March 2025) but is not
+	// yet included in NSA CNSA 2.0. Use ML-KEM-1024 for CNSA 2.0 compliance.
+	if strings.HasPrefix(upper, "HQC") {
+		violations = append(violations, newCNSA2Violation(
+			name,
+			"cnsa2-hqc-not-approved",
+			"HQC is not yet approved for CNSA 2.0; use ML-KEM-1024 instead",
+			deadlineKeyExchange,
+		))
+		return violations
+	}
+
+	// --- Rule: hybrid KEM below ML-KEM-1024 grade ---
+	// CNSA 2.0 requires ML-KEM-1024 for key exchange. Hybrid KEMs that use a
+	// sub-1024 ML-KEM variant (e.g. X25519MLKEM768) do not meet the grade requirement.
+	if isHybridKEM(f) {
+		variant := mlVariantLevel(name)
+		if variant > 0 && variant < 1024 {
+			violations = append(violations, newCNSA2Violation(
+				name,
+				"cnsa2-hybrid-sub-1024",
+				"CNSA 2.0 requires ML-KEM-1024; "+name+" is a hybrid KEM using a sub-1024 ML-KEM variant — upgrade to use ML-KEM-1024",
+				deadlineKeyExchange,
+			))
+		}
+		return violations
+	}
+
+	// --- Rule: ML-KEM key size minimum ---
+	// CNSA 2.0 requires ML-KEM-1024. ML-KEM-512 and ML-KEM-768 are insufficient.
+	// Matches both hyphenated ("ML-KEM-768") and hyphen-less ("MLKEM768") forms.
+	if isMLKEMName(name) {
+		variant := mlVariantLevel(name)
+		if variant > 0 && variant < 1024 {
+			violations = append(violations, newCNSA2Violation(
+				name,
+				"cnsa2-ml-kem-key-size",
+				"CNSA 2.0 requires ML-KEM-1024; "+name+" is insufficient — upgrade to ML-KEM-1024",
+				deadlineKeyExchange,
+			))
+		}
+		return violations
+	}
+
+	// --- Rule: ML-DSA parameter set minimum ---
+	// CNSA 2.0 requires ML-DSA-87. ML-DSA-44 and ML-DSA-65 are insufficient.
+	// Matches both hyphenated ("ML-DSA-44") and hyphen-less ("MLDSA44") forms.
+	if isMLDSAName(name) {
+		variant := mlVariantLevel(name)
+		if variant > 0 && variant < 87 {
+			violations = append(violations, newCNSA2Violation(
+				name,
+				"cnsa2-ml-dsa-param-set",
+				"CNSA 2.0 requires ML-DSA-87; "+name+" is insufficient — upgrade to ML-DSA-87",
+				deadlineFull,
+			))
+		}
+		return violations
+	}
+
+	// --- Rule: KEM default-deny (non-ML-KEM quantum-safe KEMs) ---
+	// CNSA 2.0 approves only ML-KEM-1024 (pure) and ML-KEM-1024 hybrids.
+	// Any other quantum-safe KEM — FrodoKEM, Classic McEliece, HQC variants,
+	// BIKE, future NIST Round 4 alternates — is NOT on the CNSA 2.0 approved
+	// list. The earlier explicit HQC rule fires for HQC; this default-deny
+	// catches every remaining quantum-safe KEM not previously matched.
+	// Matched by primitive (isKEMPrimitive) rather than name prefix so new
+	// algorithms are rejected without code updates.
+	if isKEMPrimitive(f) && f.QuantumRisk != findings.QRVulnerable && f.QuantumRisk != findings.QRDeprecated {
+		violations = append(violations, newCNSA2Violation(
+			name,
+			"cnsa2-kem-not-approved",
+			name+" is not a CNSA 2.0 approved KEM; CNSA 2.0 approves only ML-KEM-1024 (pure or in hybrid combinations using ML-KEM-1024)",
+			deadlineKeyExchange,
+		))
+		return violations
+	}
+
+	// --- Rule: signature default-deny (non-ML-DSA quantum-safe signatures) ---
+	// CNSA 2.0 approves only ML-DSA-87 for general digital signatures and
+	// LMS/HSS/XMSS/XMSS^MT (per NIST SP 800-208) for firmware/software
+	// signing. Any other signature scheme — Falcon/FN-DSA, SPHINCS+ (non-
+	// SLH-DSA), future NIST Round 4 alternates — is NOT approved. ML-DSA
+	// and SLH-DSA are handled by earlier explicit rules that `continue`
+	// before reaching here; this default-deny catches the rest.
+	// LMS/HSS/XMSS/XMSS^MT are approved firmware-signing schemes and are
+	// exempted from this rule.
+	if isSignaturePrimitive(f) && !isStatefulHashSignatureName(upper) &&
+		f.QuantumRisk != findings.QRVulnerable && f.QuantumRisk != findings.QRDeprecated {
+		violations = append(violations, newCNSA2Violation(
+			name,
+			"cnsa2-signature-not-approved",
+			name+" is not a CNSA 2.0 approved signature; CNSA 2.0 approves only ML-DSA-87 for general signatures and LMS/HSS/XMSS/XMSS^MT for firmware/software signing",
+			deadlineFull,
+		))
+		return violations
+	}
+
+	// Note: LMS/HSS and XMSS/XMSS^MT are ALL approved per NIST SP 800-208.
+	// HSS is the multi-tree generalization of LMS; XMSS^MT is the multi-tree
+	// generalization of XMSS. Both are approved for firmware/software signing.
+
+	// --- Rule: AES-256 required (ARIA and other non-AES ciphers are NOT approved) ---
+	if strings.HasPrefix(upper, "ARIA") || strings.HasPrefix(upper, "CAMELLIA") ||
+		strings.HasPrefix(upper, "CHACHA") || strings.HasPrefix(upper, "SEED") ||
+		strings.HasPrefix(upper, "TWOFISH") || strings.HasPrefix(upper, "SERPENT") {
+		violations = append(violations, newCNSA2Violation(
+			name,
+			"cnsa2-symmetric-unapproved",
+			name+" is not a CNSA 2.0 approved symmetric cipher; only AES-256 is approved",
+			deadlineFull,
+		))
+		return violations
+	}
+	if strings.HasPrefix(upper, "AES") {
+		effective := resolveSymmetricKeySize(upper, keySize)
+		if effective > 0 && effective < 256 {
+			violations = append(violations, newCNSA2Violation(
+				name,
+				"cnsa2-symmetric-key-size",
+				"CNSA 2.0 requires AES-256 (or equivalent 256-bit symmetric); "+name+" has insufficient key size — upgrade to AES-256",
+				deadlineFull,
+			))
+		}
+		return violations
+	}
+
+	// --- Rule: SHA-384 or SHA-512 required (SHA-2 family ONLY) ---
+	// CNSA 2.0 approves only SHA-384 and SHA-512 from the SHA-2 family.
+	// SHA-3, BLAKE, and other hash families are NOT approved.
+	if isHashFamily(upper) {
+		switch sha2StrictVerdict(upper, keySize) {
+		case sha2Unapproved:
+			violations = append(violations, newCNSA2Violation(
+				name,
+				"cnsa2-hash-unapproved",
+				name+" is not a CNSA 2.0 approved hash; only SHA-384 and SHA-512 (SHA-2 family) are approved",
+				deadlineFull,
+			))
+		case sha2TooShort:
+			violations = append(violations, newCNSA2Violation(
+				name,
+				"cnsa2-hash-output-size",
+				"CNSA 2.0 requires SHA-384 or SHA-512; "+name+" has insufficient output size — upgrade to SHA-384 or SHA-512",
+				deadlineFull,
+			))
+		}
+		return violations
+	}
+	return violations
+}
+
+// cnsa2Severity: every CNSA 2.0 date is in the future (2030-12-31 for key
+// exchange, 2033-12-31 for the rest), so a migration violation is a warning
+// until its date has passed and blocks from the day after. Algorithms that
+// are broken on classical grounds today (MD5, SHA-1, DES, RC4, ...) block
+// now whatever their CNSA date; pre-standard PQC (Kyber, Dilithium) is a
+// migration, not a break.
+func cnsa2Severity(f *findings.UnifiedFinding, deadline string) string {
+	if classicallyBroken(f) {
+		return ""
+	}
+	if deadlinePassed(deadline) {
+		return ""
+	}
+	return SeverityWarn
 }
 
 func init() {

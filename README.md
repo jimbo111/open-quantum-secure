@@ -479,8 +479,8 @@ findings on added or modified lines.
 
 | ID | Authority | Highlights of the rule set |
 |---|---|---|
-| `cnsa-2.0` | NSA (US NSS) | ML-KEM-1024 and ML-DSA-87 only. SLH-DSA, HashML-DSA and HQC excluded. AES-256 and SHA-384/512 minimums. Hybrid below ML-KEM-1024 rejected. |
-| `nist-ir-8547` | NIST (US federal) | Quantum-vulnerable public-key algorithms flagged for the 2030 deprecation / 2035 disallow transition |
+| `cnsa-2.0` | NSA (US NSS) | ML-KEM-1024 and ML-DSA-87 only. SLH-DSA, HashML-DSA and HQC excluded. AES-256 and SHA-384/512 minimums. Hybrid below ML-KEM-1024 rejected. Violations due in 2030/2033 are warnings until the date passes; broken algorithms (MD5, SHA-1, DES, RC4, …) fail now. |
+| `nist-ir-8547` | NIST (US federal) | Quantum-vulnerable public-key algorithms flagged for the 2030 deprecation / 2035 disallow transition. Warnings until the 2030 date passes; algorithms already disallowed under SP 800-131A fail now. |
 | `pci-dss-4.0` (alias `pci-dss-4.0.1`) | PCI SSC | Req. 4.2.1 strong cryptography (broken/weak algorithms fail) and Req. 12.3.3 cryptographic-inventory evidence |
 | `bsi-tr-02102` | BSI (Germany) | Accepts FrodoKEM, Classic McEliece and HQC alongside NIST PQC. Warns when a KEM is not hybrid. |
 | `ncsc-uk` | NCSC (UK) | FIPS 203/204/205 approved, classical public-key flagged |

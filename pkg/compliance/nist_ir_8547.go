@@ -102,6 +102,7 @@ func (nistIR8547Framework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 				"quantum-vulnerable dependency must be replaced per the NIST IR 8547 PQC transition schedule (deprecated after 2030, disallowed after 2035)",
 				nist8547DeprecateDate,
 				"Migrate to NIST FIPS 203 (ML-KEM) or FIPS 204 (ML-DSA) per NIST IR 8547; disallowed after "+nist8547DisallowDate); v != nil {
+				v.Severity = eoSeverity(nist8547DeprecateDate)
 				violations = append(violations, *v)
 			}
 			continue
@@ -155,6 +156,7 @@ func (nistIR8547Framework) Evaluate(ff []findings.UnifiedFinding) []Violation {
 					nist8547DeprecateDate + " and disallows it after " + nist8547DisallowDate +
 					" at every security strength; migrate to NIST PQC standards (FIPS 203/204/205)",
 				Deadline:    nist8547DeprecateDate,
+				Severity:    eoSeverity(nist8547DeprecateDate), // warn until the 2030 date passes
 				Remediation: nist8547Remediation(f),
 			})
 		}
