@@ -43,7 +43,8 @@ func hostnameFromFile(file string) string {
 		file = file[idx+1:]
 	}
 	// Strip fragment suffix; e.g. "example.com:443#kex" → "example.com:443".
-	if idx := strings.LastIndex(file, "#"); idx >= 0 {
+	// The fragment starts at the first '#' (a hostname cannot contain one).
+	if idx := strings.Index(file, "#"); idx >= 0 {
 		file = file[:idx]
 	}
 	// Split host from port; bare hostnames without a port are returned as-is.

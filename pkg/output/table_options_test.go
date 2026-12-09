@@ -136,7 +136,7 @@ func TestTable_MinSeverity(t *testing.T) {
 	if !strings.Contains(out, "4 findings below --min-severity high hidden") {
 		t.Errorf("missing below-threshold count:\n%s", out)
 	}
-	if !strings.Contains(out, "Total: 7 findings") || !strings.Contains(out, "Severity: 2 critical, 1 high, 1 low, 2 info, 1 unrated") {
+	if !strings.Contains(out, "Total: 7 findings") || !strings.Contains(out, "7 findings: 2 critical, 1 high, 1 low, 2 info, 1 unrated") {
 		t.Errorf("summary must not be filtered:\n%s", out)
 	}
 	if !ValidSeverity("Medium") || ValidSeverity("urgent") || ValidSeverity("") {
@@ -192,7 +192,7 @@ func TestTable_VerdictFirstSummaryLast(t *testing.T) {
 }
 
 func TestTable_ComplianceTip(t *testing.T) {
-	if out := renderTable(t, tableOptFindings(), TableOptions{}); !strings.Contains(out, "--compliance cnsa-2.0") {
+	if out := renderTable(t, tableOptFindings(), TableOptions{}); !strings.Contains(out, "--compliance us-eo-14412,nsa-pqc-immediate-actions") {
 		t.Errorf("tip expected without --compliance:\n%s", out)
 	}
 	if out := renderTable(t, tableOptFindings(), TableOptions{ComplianceGiven: true}); strings.Contains(out, "--compliance") {
@@ -228,9 +228,9 @@ func TestTable_PartialQRS(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "[partial: no source-code engine ran]") || !strings.Contains(out, "[partial]") {
-		t.Errorf("partial score not marked:\n%s", out)
-	}
+	// Both the verdict and the summary put the marker before the grade.
+	mustOrder(t, out, "(partial: no source-code engine ran) grade ", "Fix first:",
+		"[partial: no source-code engine ran] (Grade: ")
 	buf.Reset()
 	if err := WriteJSON(&buf, res); err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func TestTable_TopFixesHeading(t *testing.T) {
 	writeAgilitySummary(&buf, &quantum.AgilityReport{
 		Assessed: true, Score: &score, Grade: "D",
 		Actions: []quantum.AgilityAction{{Action: "Add X25519MLKEM768"}},
-	}, painter(false).colorize)
+	}, painter(false), false)
 	mustOrder(t, buf.String(), "Crypto-Agility Score", "Top fixes for crypto-agility:", "1. Add X25519MLKEM768")
 }
 

@@ -16,7 +16,7 @@ TEST_TARGET := $(CRYPTOSCAN_SRC)/crypto-samples
 # Skip message for maintainer-local targets (guards below use $(wildcard ...)).
 LOCAL_SKIP = @echo "SKIP $@: maintainer-local target — requires OQS engine sources checked out as siblings (missing directory)"
 
-.PHONY: build clean build-engines test test-scan test-cbom test-sarif test-failon test-diff lint all bench bench-save bench-compare fuzz manifest-hash manifest-validate
+.PHONY: build clean build-engines test test-scan test-cbom test-sarif test-failon test-diff lint all bench bench-save bench-compare fuzz fuzz-list manifest-hash manifest-validate
 
 ## Build the oqs-scanner binary
 build:
@@ -115,9 +115,16 @@ test-diff: build
 ## Run all tests
 test-all: test test-scan test-cbom test-sarif test-failon test-diff
 
-## Lint Go code
+## Lint: go vet, golangci-lint (.golangci.yml) and shellcheck
 lint:
-	@command -v golangci-lint >/dev/null 2>&1 && golangci-lint run ./... || echo "golangci-lint not installed, skipping"
+	go vet ./...
+	@command -v golangci-lint >/dev/null 2>&1 || { \
+		echo "golangci-lint (v2) is not installed: https://golangci-lint.run/docs/welcome/install/"; exit 1; }
+	golangci-lint run ./...
+	@if command -v shellcheck >/dev/null 2>&1; then \
+		shellcheck --shell=sh --severity=error entrypoint.sh && \
+		shellcheck --shell=bash --severity=warning install.sh; \
+	else echo "shellcheck not installed, skipping shell scripts"; fi
 
 ## Run benchmarks for the orchestrator pipeline
 bench:
@@ -133,11 +140,25 @@ bench-compare:
 	go test -bench=. -benchmem -count=3 -timeout 10m ./pkg/orchestrator/... 2>/dev/null | \
 		go run ./cmd/bench-compare -baseline benchmarks/baseline.json -threshold 20
 
-## Run fuzz tests (10 seconds each)
+## List every fuzz target as "<package> <FuzzName>" lines
+fuzz-list:
+	@go test -list '^Fuzz' ./... | awk '\
+		/^Fuzz/    { names[n++] = $$1; next } \
+		$$1 == "ok" { for (i = 0; i < n; i++) print $$2, names[i]; n = 0; next } \
+		           { n = 0 }'
+
+## Run every fuzz target (FUZZTIME each, default 10s). Stops at the first failure.
+FUZZTIME ?= 10s
 fuzz:
-	go test -fuzz=FuzzParseClassFile -fuzztime=10s ./pkg/engines/binaryscanner/java/
-	go test -fuzz=FuzzClassifyAlgorithm -fuzztime=10s ./pkg/quantum/
-	go test -fuzz=FuzzNormalize -fuzztime=10s ./pkg/registry/
+	@$(MAKE) -s fuzz-list | { \
+		count=0; \
+		while read -r pkg target; do \
+			echo "== $$target ($$pkg)"; \
+			go test -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) "$$pkg" || exit 1; \
+			count=$$((count + 1)); \
+		done; \
+		[ "$$count" -gt 0 ] || { echo "no fuzz targets found"; exit 1; }; \
+		echo "$$count fuzz targets passed"; }
 
 ## Download engine binaries and compute SHA-256 hashes for manifest
 manifest-hash:

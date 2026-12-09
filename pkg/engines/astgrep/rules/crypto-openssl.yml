@@ -188,3 +188,41 @@ rules:
     severity: warning
     metadata:
       primitive: key-agree
+
+  # EVP_PKEY_Q_keygen(libctx, propq, "ML-KEM-768") / ("RSA", (size_t)2048) /
+  # ("EC", "P-256"): the OpenSSL 3 one-call keygen. The type name is $ALGO.
+  - id: crypto-openssl-evp-pkey-q-keygen
+    language: c
+    rule:
+      any:
+        - pattern: EVP_PKEY_Q_keygen($_LIBCTX, $_PROPQ, $ALGO)
+        - pattern: EVP_PKEY_Q_keygen($_LIBCTX, $_PROPQ, $ALGO, $$$PARAMS)
+    message: "OpenSSL EVP_PKEY_Q_keygen: $ALGO"
+    severity: warning
+    metadata:
+      primitive: pke
+
+  # liboqs: OQS_KEM_new(OQS_KEM_alg_ml_kem_768) / OQS_KEM_new("ML-KEM-768").
+  # The wrapper maps the OQS_KEM_alg_* identifier to the algorithm name.
+  - id: crypto-openssl-oqs-kem-new
+    language: c
+    rule:
+      pattern:
+        context: "void f(void) { OQS_KEM_new($ALGO); }"
+        selector: call_expression
+    message: "liboqs OQS_KEM_new: $ALGO"
+    severity: info
+    metadata:
+      primitive: kem
+
+  # liboqs: OQS_SIG_new(OQS_SIG_alg_ml_dsa_65).
+  - id: crypto-openssl-oqs-sig-new
+    language: c
+    rule:
+      pattern:
+        context: "void f(void) { OQS_SIG_new($ALGO); }"
+        selector: call_expression
+    message: "liboqs OQS_SIG_new: $ALGO"
+    severity: info
+    metadata:
+      primitive: signature

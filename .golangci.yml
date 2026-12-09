@@ -1,0 +1,45 @@
+# golangci-lint v2 configuration. Run with `make lint`; CI runs it with
+# only-new-issues (.github/workflows/ci.yml).
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      # Writes to a terminal or an in-memory buffer; a failure there has no
+      # useful handling.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    gosec:
+      excludes:
+        # G304 (file path from a variable): opening caller-supplied paths is
+        # what a scanner does.
+        - G304
+  exclusions:
+    generated: lax
+    rules:
+      # `defer f.Close()` on a file opened for reading.
+      - linters: [errcheck]
+        source: '^\s*defer\s+[^\n]*\.Close\(\)'
+      # G402 (TLS InsecureSkipVerify / MinVersion): the network probes must
+      # complete handshakes with servers whose certificates or protocol
+      # versions are exactly what is being inventoried.
+      - linters: [gosec]
+        path: pkg/engines/(tlsprobe|sshprobe)/
+        text: G402
+      # Test code builds fixtures: weak keys, temp files, unchecked cleanup.
+      - linters: [errcheck, gosec]
+        path: _test\.go$

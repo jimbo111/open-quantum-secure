@@ -55,6 +55,10 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-go-ecdh-generate-key":       {"ECDH", "key-agree"},
 	"crypto-go-mlkem-768":               {"ML-KEM-768", "kem"},
 	"crypto-go-mlkem-1024":              {"ML-KEM-1024", "kem"},
+	// golang-jwt signing-method constant ($JWA) and a circl PQC package
+	// call (the package name is the parameter set, captured as $ALGO).
+	"crypto-go-jwt-signing-method": {"", "signature"},
+	"crypto-go-circl-pqc":          {"", "kem"},
 	// Java (all value-generic: $ALGO carries the algorithm string)
 	"crypto-java-cipher":             {"", "symmetric"},
 	"crypto-java-message-digest":     {"", "hash"},
@@ -64,6 +68,14 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-java-mac":                {"", "mac"},
 	"crypto-java-signature":          {"", "signature"},
 	"crypto-java-key-agreement":      {"", "key-agree"},
+	// getInstance(algorithm, provider) forms, and JCA KEM (Java 21).
+	"crypto-java-cipher-provider":             {"", "symmetric"},
+	"crypto-java-key-pair-generator-provider": {"", "pke"},
+	"crypto-java-signature-provider":          {"", "signature"},
+	"crypto-java-key-agreement-provider":      {"", "key-agree"},
+	"crypto-java-kem":                         {"", "kem"},
+	// jjwt SignatureAlgorithm.X / Jwts.SIG.X, nimbus JWSAlgorithm.X ($JWA).
+	"crypto-java-jwt-signature-algorithm": {"", "signature"},
 	// Agility observation, no algorithm (see pinnedProtocolRules).
 	"crypto-java-ssl-context-max-version": {"", "protocol"},
 	// Python
@@ -108,6 +120,10 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-openssl-hmac-init-ex":               {"HMAC", "mac"},
 	"crypto-openssl-evp-pkey-ctx-new-from-name": {"", "pke"},
 	"crypto-openssl-tls-groups-list":            {"", "key-agree"},
+	"crypto-openssl-evp-pkey-q-keygen":          {"", "pke"},
+	// liboqs: the algorithm is the OQS_KEM_alg_* / OQS_SIG_alg_* argument.
+	"crypto-openssl-oqs-kem-new": {"", "kem"},
+	"crypto-openssl-oqs-sig-new": {"", "signature"},
 	// C#
 	"crypto-csharp-rsa-create":                  {"RSA", "pke"},
 	"crypto-csharp-rsa-crypto-service-provider": {"RSA", "pke"},
@@ -115,6 +131,8 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-csharp-ecdh-create":                 {"ECDH", "key-agree"},
 	"crypto-csharp-mlkem-generate-key":          {"ML-KEM", "kem"},
 	"crypto-csharp-mldsa-generate-key":          {"ML-DSA", "signature"},
+	// Microsoft.IdentityModel.Tokens SecurityAlgorithms.X ($JWA).
+	"crypto-csharp-security-algorithms": {"", "signature"},
 	// Rust
 	"crypto-rust-rsa-private-key-new":    {"RSA", "pke"},
 	"crypto-rust-ecdsa-crate":            {"ECDSA", "signature"},
@@ -123,6 +141,8 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-rust-ring-signature-ed25519": {"Ed25519", "signature"},
 	"crypto-rust-ring-agreement-ecdh":    {"ECDH", "key-agree"},
 	"crypto-rust-ring-agreement-x25519":  {"X25519", "key-agree"},
+	"crypto-rust-ml-kem":                 {"", "kem"},
+	"crypto-rust-rustls-x25519mlkem768":  {"X25519MLKEM768", "kem"},
 	// Node.js / TypeScript ("-ts" id variants resolve via lookupBuiltinRuleMeta)
 	"crypto-node-create-hash":                    {"", "hash"},
 	"crypto-node-generate-key-pair":              {"", "pke"},
@@ -136,6 +156,8 @@ var builtinRuleMeta = map[string]ruleMeta{
 	"crypto-node-jwt-sign":                       {"", "signature"},
 	"crypto-node-create-cipheriv":                {"", "symmetric"},
 	"crypto-node-forge-rsa-generate-key-pair":    {"RSA", "pke"},
+	// @noble/post-quantum: ml_kem768.keygen(), ml_dsa65.sign(), ...
+	"crypto-node-noble-post-quantum": {"", "kem"},
 	// One rule for every algorithm generateKey accepts (ECDSA, ECDH, RSA-PSS,
 	// RSA-OAEP, AES-GCM, HMAC, ...): no static primitive — refinePrimitive
 	// derives it from the captured algorithm name.
@@ -413,6 +435,16 @@ func refinePrimitive(name, primitive string) string {
 	case upper == "RSA-OAEP", strings.HasPrefix(upper, "RSAES"):
 		return "pke"
 	}
+	// RSA is never a symmetric cipher, a hash or a MAC. A rule with one of
+	// those primitives that resolves to RSA is a cipher-style API used for
+	// RSA encryption — Java's Cipher.getInstance("RSA/ECB/PKCS1Padding") —
+	// which is key transport.
+	if upper == "RSA" || strings.HasPrefix(upper, "RSA/") {
+		switch primitive {
+		case "symmetric", "hash", "mac":
+			return "pke"
+		}
+	}
 	// A symmetric or MAC algorithm matched by a rule that has no primitive
 	// of its own, or an asymmetric one (WebCrypto generateKey({name:
 	// 'AES-GCM'}), jwt.sign with HS256).
@@ -641,6 +673,13 @@ func resolveCapture(raw string) (string, int, string) {
 		return name, bits, mode
 	}
 	if !isQuotedLiteral(rawTrim) {
+		// liboqs algorithm identifiers: OQS_KEM_alg_ml_kem_768,
+		// OQS_SIG_alg_ml_dsa_65.
+		for _, prefix := range []string{"OQS_KEM_alg_", "OQS_SIG_alg_"} {
+			if rest, ok := strings.CutPrefix(lit, prefix); ok {
+				return oqsAlgorithmName(rest), 0, ""
+			}
+		}
 		// OpenSSL key-type constants: EVP_PKEY_RSA, EVP_PKEY_ED25519,
 		// NID_X25519, EVP_PKEY_ML_KEM_768.
 		for _, prefix := range []string{"EVP_PKEY_", "NID_"} {
@@ -658,6 +697,122 @@ func resolveCapture(raw string) (string, int, string) {
 		return lit, 0, ""
 	}
 	return "", 0, ""
+}
+
+// oqsAlgorithmFamilies maps the family part of a liboqs algorithm identifier
+// (the text after OQS_KEM_alg_ / OQS_SIG_alg_, lowercase) to the name the
+// quantum classifier knows. Longest prefix first where one is a prefix of
+// another. The ML-KEM / ML-DSA / SLH-DSA parameter sets and the pre-standard
+// Kyber / Dilithium levels are handled in oqsAlgorithmName. Only families the
+// quantum classifier rates are listed: a liboqs algorithm it does not know
+// (BIKE, FrodoKEM, Classic McEliece, ...) resolves to no name rather than to
+// one the classifier would report as an unrecognized, vulnerable KEM.
+var oqsAlgorithmFamilies = []struct{ prefix, name string }{
+	{"hqc", "HQC"},
+	{"falcon", "Falcon"},
+	{"sphincs", "SPHINCS+"},
+	{"mayo", "MAYO"},
+	{"uov", "UOV"},
+	{"snova", "SNOVA"},
+}
+
+// oqsAlgorithmName maps the suffix of a liboqs algorithm identifier to a
+// canonical name:
+//
+//	ml_kem_768               -> ML-KEM-768
+//	ml_dsa_65                -> ML-DSA-65
+//	slh_dsa_pure_sha2_128s   -> SLH-DSA
+//	kyber_768                -> Kyber768   (pre-standard, kept distinct)
+//	dilithium_3              -> Dilithium3
+//	falcon_512               -> Falcon
+//
+// Unknown identifiers resolve to "".
+func oqsAlgorithmName(suffix string) string {
+	lower := strings.ToLower(strings.TrimSpace(suffix))
+	if lower == "" {
+		return ""
+	}
+	if name := canonicalPQCName(lower); name != "" {
+		return name
+	}
+	for _, pre := range []struct{ prefix, name string }{{"kyber_", "Kyber"}, {"dilithium_", "Dilithium"}} {
+		if rest, ok := strings.CutPrefix(lower, pre.prefix); ok {
+			if _, err := strconv.Atoi(rest); err == nil {
+				return pre.name + rest
+			}
+			return pre.name
+		}
+	}
+	for _, f := range oqsAlgorithmFamilies {
+		if strings.HasPrefix(lower, f.prefix) {
+			return f.name
+		}
+	}
+	return ""
+}
+
+// resolveJWA names the algorithm behind a JOSE/JWT algorithm constant
+// captured as $JWA:
+//
+//	jwt.SigningMethodRS256 (golang-jwt)             -> RSA
+//	SignatureAlgorithm.ES256, Jwts.SIG.ES256 (jjwt) -> ECDSA
+//	JWSAlgorithm.EdDSA (nimbus)                     -> Ed25519
+//	SecurityAlgorithms.HmacSha256 (.NET)            -> HMAC-SHA256
+//	SecurityAlgorithms.RsaOAEP (.NET)               -> RSA-OAEP
+//
+// The JWA tokens go through the same table as the Python and Node JWT rules
+// (algoTokenNames). Anything else resolves to "".
+func resolveJWA(raw string) string {
+	seg := lastSelector(raw)
+	seg = strings.TrimPrefix(seg, "SigningMethod")
+	if seg == "" {
+		return ""
+	}
+	if isJWAToken(seg) {
+		return canonicalAlgoName(seg)
+	}
+	// .NET SecurityAlgorithms member names.
+	lower := strings.ToLower(seg)
+	lower = strings.TrimSuffix(lower, "signature")
+	switch {
+	case strings.HasPrefix(lower, "rsaoaep"):
+		return "RSA-OAEP"
+	case strings.HasPrefix(lower, "rsapkcs1"):
+		return "RSAES-PKCS1"
+	case strings.HasPrefix(lower, "rsassapsssha"), strings.HasPrefix(lower, "rsasha"):
+		return "RSA"
+	case strings.HasPrefix(lower, "ecdsasha"):
+		return "ECDSA"
+	}
+	if rest, ok := strings.CutPrefix(lower, "hmacsha"); ok {
+		switch rest {
+		case "256", "384", "512":
+			return "HMAC-SHA" + rest
+		}
+	}
+	return ""
+}
+
+// isJWAToken reports whether s is an RFC 7518 / RFC 8037 signing token:
+// RS/PS/ES/HS + 256/384/512, ES256K, EdDSA.
+func isJWAToken(s string) bool {
+	upper := strings.ToUpper(s)
+	if upper == "EDDSA" || upper == "ES256K" {
+		return true
+	}
+	if len(upper) != 5 {
+		return false
+	}
+	switch upper[:2] {
+	case "RS", "PS", "ES", "HS":
+	default:
+		return false
+	}
+	switch upper[2:] {
+	case "256", "384", "512":
+		return true
+	}
+	return false
 }
 
 // capturedKeySize reads a numeric key-size metavariable ($BITS in the RSA
@@ -861,6 +1016,12 @@ func extractAlgorithmDetails(m rawMatch, meta map[string]ruleMeta) (string, int,
 		if name := keySourceAlgorithm(mv.Text); name != "" {
 			return name, keySize, mode
 		}
+	}
+
+	// A JOSE/JWT algorithm constant (golang-jwt, jjwt, nimbus, .NET
+	// SecurityAlgorithms): the rules that bind $JWA have no other source.
+	if mv, ok := m.MetaVars["JWA"]; ok {
+		return resolveJWA(mv.Text), 0, ""
 	}
 
 	// 1. Captured metavariables, most-specific key first. ALGO/TYPE carry

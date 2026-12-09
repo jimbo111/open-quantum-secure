@@ -40,6 +40,17 @@ type Policy struct {
 	// sites, endpoints, libraries or size constraints) the rule passes:
 	// there is nothing to migrate.
 	MinAgility int `yaml:"minAgility"`
+
+	// Rules are user-defined rules: every finding a rule's Match selects is
+	// a violation reported as "rule:<id>". See Rule.
+	Rules []Rule `yaml:"rules"`
+}
+
+// IsZero reports whether the policy enforces nothing.
+func (p Policy) IsZero() bool {
+	return p.FailOn == "" && len(p.AllowedAlgorithms) == 0 && len(p.BlockedAlgorithms) == 0 &&
+		!p.RequirePQC && p.MaxQuantumVulnerable == nil && p.MinQRS == 0 && p.MinAgility == 0 &&
+		len(p.Rules) == 0
 }
 
 // Validate returns an error when the policy contains values that cannot be
@@ -47,6 +58,10 @@ type Policy struct {
 // (MaxQuantumVulnerable negative, which `Evaluate` interprets as "0 > -1"
 // — making every clean scan fail on `cnsa2-max-vulnerable` instead of
 // passing).
+//
+// Rules are checked too: a missing or duplicate id, an empty match, an
+// unknown severity or quantum-risk class, a negative keySizeBelow and a
+// malformed glob are errors.
 //
 // Callers should run Validate() at config-load time so a typo'd policy
 // surfaces before the scan begins, rather than after a multi-minute
@@ -61,5 +76,5 @@ func (p Policy) Validate() error {
 	if p.MaxQuantumVulnerable != nil && *p.MaxQuantumVulnerable < 0 {
 		return fmt.Errorf("policy.maxQuantumVulnerable must be >= 0 (got %d); negative values make 0-finding scans fail (0 > -1 is true). Omit the field to disable the check, or set 0 to require zero quantum-vulnerable findings", *p.MaxQuantumVulnerable)
 	}
-	return nil
+	return validateRules(p.Rules)
 }

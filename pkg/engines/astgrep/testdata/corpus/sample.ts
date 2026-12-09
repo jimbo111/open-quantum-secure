@@ -46,3 +46,9 @@ crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']); 
 crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, true, ['sign']); // want: crypto-node-webcrypto-generate-key-ts => HMAC prim=mac
 crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']); // want: crypto-node-webcrypto-generate-key-ts => ECDSA prim=signature
 crypto.subtle.importKey('raw', raw, { name: 'ECDSA' }, true, ['sign']); // nohit: crypto-node-webcrypto-generate-key-ts
+const pqKeys = ml_kem768.keygen(); // want: crypto-node-noble-post-quantum-ts => ML-KEM-768 prim=kem
+const pqEnc = ml_kem1024.encapsulate(pqKeys.publicKey); // want: crypto-node-noble-post-quantum-ts => ML-KEM-1024 prim=kem
+const pqSig = ml_dsa65.sign(secretKey, msg); // want: crypto-node-noble-post-quantum-ts => ML-DSA-65 prim=signature
+const slhKeys = slh_dsa_sha2_128f.keygen(); // want: crypto-node-noble-post-quantum-ts => SLH-DSA prim=signature
+const pqLen = ml_kem768.lengths; // nohit: crypto-node-noble-post-quantum-ts
+const notPq = wallet.sign(tx); // nohit: crypto-node-noble-post-quantum-ts

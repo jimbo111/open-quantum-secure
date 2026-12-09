@@ -1,119 +1,73 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1131" height="731" viewBox="0 0 1131 731" role="img" aria-labelledby="t d" xml:space="preserve">
-<title id="t">oqs-scanner scan demo</title>
-<desc id="d">Animated terminal replaying a real run of oqs-scanner scan --path . on a directory with an nginx.conf and an RSA private key.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1131" height="1123" viewBox="0 0 1131 1123" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">oqs-scanner scan output</title>
+<desc id="d">Terminal output of a real run of oqs-scanner scan --path . on the demo fixture: an nginx.conf and a Python file.</desc>
 <style>
-text { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace; fill: #c9d1d9; white-space: pre; }
-.cmd { fill: #f0f6fc; }
-.r { fill: #ff7b72; } .g { fill: #3fb950; } .y { fill: #e3b341; }
-.bl { fill: #79c0ff; } .dim { fill: #8b949e; } .bd { font-weight: 700; }
-.caret, .blink { fill: #c9d1d9; }
-.blink { animation: blink 1.1s steps(1) infinite; }
-.title { font: 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #8b949e; }
-@keyframes blink { 50% { opacity: 0; } }
-@keyframes a0{0%,3.50%{opacity:0}3.51%,95%{opacity:1}98%,100%{opacity:0}}.a0{animation:a0 20.0s linear infinite}
-@keyframes a1{0%,3.85%{opacity:0}3.86%,95%{opacity:1}98%,100%{opacity:0}}.a1{animation:a1 20.0s linear infinite}
-@keyframes a2{0%,4.20%{opacity:0}4.21%,95%{opacity:1}98%,100%{opacity:0}}.a2{animation:a2 20.0s linear infinite}
-@keyframes a3{0%,4.55%{opacity:0}4.56%,95%{opacity:1}98%,100%{opacity:0}}.a3{animation:a3 20.0s linear infinite}
-@keyframes a4{0%,4.90%{opacity:0}4.91%,95%{opacity:1}98%,100%{opacity:0}}.a4{animation:a4 20.0s linear infinite}
-@keyframes a5{0%,5.25%{opacity:0}5.26%,95%{opacity:1}98%,100%{opacity:0}}.a5{animation:a5 20.0s linear infinite}
-@keyframes a6{0%,5.60%{opacity:0}5.61%,95%{opacity:1}98%,100%{opacity:0}}.a6{animation:a6 20.0s linear infinite}
-@keyframes a7{0%,5.95%{opacity:0}5.96%,95%{opacity:1}98%,100%{opacity:0}}.a7{animation:a7 20.0s linear infinite}
-@keyframes a8{0%,6.30%{opacity:0}6.31%,95%{opacity:1}98%,100%{opacity:0}}.a8{animation:a8 20.0s linear infinite}
-@keyframes a9{0%,6.65%{opacity:0}6.66%,95%{opacity:1}98%,100%{opacity:0}}.a9{animation:a9 20.0s linear infinite}
-@keyframes a10{0%,7.00%{opacity:0}7.01%,95%{opacity:1}98%,100%{opacity:0}}.a10{animation:a10 20.0s linear infinite}
-@keyframes a11{0%,7.35%{opacity:0}7.36%,95%{opacity:1}98%,100%{opacity:0}}.a11{animation:a11 20.0s linear infinite}
-@keyframes a12{0%,7.70%{opacity:0}7.71%,95%{opacity:1}98%,100%{opacity:0}}.a12{animation:a12 20.0s linear infinite}
-@keyframes a13{0%,8.05%{opacity:0}8.06%,95%{opacity:1}98%,100%{opacity:0}}.a13{animation:a13 20.0s linear infinite}
-@keyframes a14{0%,8.40%{opacity:0}8.41%,95%{opacity:1}98%,100%{opacity:0}}.a14{animation:a14 20.0s linear infinite}
-@keyframes a15{0%,8.75%{opacity:0}8.76%,95%{opacity:1}98%,100%{opacity:0}}.a15{animation:a15 20.0s linear infinite}
-@keyframes a16{0%,9.10%{opacity:0}9.11%,95%{opacity:1}98%,100%{opacity:0}}.a16{animation:a16 20.0s linear infinite}
-@keyframes a17{0%,9.45%{opacity:0}9.46%,95%{opacity:1}98%,100%{opacity:0}}.a17{animation:a17 20.0s linear infinite}
-@keyframes a18{0%,9.80%{opacity:0}9.81%,95%{opacity:1}98%,100%{opacity:0}}.a18{animation:a18 20.0s linear infinite}
-@keyframes a19{0%,10.15%{opacity:0}10.16%,95%{opacity:1}98%,100%{opacity:0}}.a19{animation:a19 20.0s linear infinite}
-@keyframes a20{0%,10.50%{opacity:0}10.51%,95%{opacity:1}98%,100%{opacity:0}}.a20{animation:a20 20.0s linear infinite}
-@keyframes a21{0%,10.85%{opacity:0}10.86%,95%{opacity:1}98%,100%{opacity:0}}.a21{animation:a21 20.0s linear infinite}
-@keyframes a22{0%,11.20%{opacity:0}11.21%,95%{opacity:1}98%,100%{opacity:0}}.a22{animation:a22 20.0s linear infinite}
-@keyframes a23{0%,11.55%{opacity:0}11.56%,95%{opacity:1}98%,100%{opacity:0}}.a23{animation:a23 20.0s linear infinite}
-@keyframes a24{0%,11.90%{opacity:0}11.91%,95%{opacity:1}98%,100%{opacity:0}}.a24{animation:a24 20.0s linear infinite}
-@keyframes cur{0%,3.50%{transform:translateX(0);opacity:1;animation-timing-function:steps(25,end)}12.25%{transform:translateX(180.5px);opacity:1}15.25%,100%{transform:translateX(180.5px);opacity:0}}.cur{animation:cur 20.0s linear infinite}
-@keyframes a25{0%,15.25%{opacity:0}15.26%,95%{opacity:1}98%,100%{opacity:0}}.a25{animation:a25 20.0s linear infinite}
-@keyframes a26{0%,15.85%{opacity:0}15.86%,95%{opacity:1}98%,100%{opacity:0}}.a26{animation:a26 20.0s linear infinite}
-@keyframes a27{0%,16.45%{opacity:0}16.46%,95%{opacity:1}98%,100%{opacity:0}}.a27{animation:a27 20.0s linear infinite}
-@keyframes a28{0%,17.05%{opacity:0}17.06%,95%{opacity:1}98%,100%{opacity:0}}.a28{animation:a28 20.0s linear infinite}
-@keyframes a29{0%,17.65%{opacity:0}17.66%,95%{opacity:1}98%,100%{opacity:0}}.a29{animation:a29 20.0s linear infinite}
-@keyframes a30{0%,18.25%{opacity:0}18.26%,95%{opacity:1}98%,100%{opacity:0}}.a30{animation:a30 20.0s linear infinite}
-@keyframes a31{0%,18.85%{opacity:0}18.86%,95%{opacity:1}98%,100%{opacity:0}}.a31{animation:a31 20.0s linear infinite}
-@keyframes a32{0%,19.45%{opacity:0}19.46%,95%{opacity:1}98%,100%{opacity:0}}.a32{animation:a32 20.0s linear infinite}
-@keyframes a33{0%,20.05%{opacity:0}20.06%,95%{opacity:1}98%,100%{opacity:0}}.a33{animation:a33 20.0s linear infinite}
-@keyframes a34{0%,20.65%{opacity:0}20.66%,95%{opacity:1}98%,100%{opacity:0}}.a34{animation:a34 20.0s linear infinite}
-@keyframes a35{0%,21.75%{opacity:0}21.76%,95%{opacity:1}98%,100%{opacity:0}}.a35{animation:a35 20.0s linear infinite}
-@keyframes a36{0%,22.85%{opacity:0}22.86%,95%{opacity:1}98%,100%{opacity:0}}.a36{animation:a36 20.0s linear infinite}
-@keyframes a37{0%,23.95%{opacity:0}23.96%,95%{opacity:1}98%,100%{opacity:0}}.a37{animation:a37 20.0s linear infinite}
-@keyframes a38{0%,25.05%{opacity:0}25.06%,95%{opacity:1}98%,100%{opacity:0}}.a38{animation:a38 20.0s linear infinite}
-@keyframes a39{0%,26.15%{opacity:0}26.16%,95%{opacity:1}98%,100%{opacity:0}}.a39{animation:a39 20.0s linear infinite}
-@keyframes a40{0%,27.25%{opacity:0}27.26%,95%{opacity:1}98%,100%{opacity:0}}.a40{animation:a40 20.0s linear infinite}
-@keyframes a41{0%,28.35%{opacity:0}28.36%,95%{opacity:1}98%,100%{opacity:0}}.a41{animation:a41 20.0s linear infinite}
-@keyframes a42{0%,29.45%{opacity:0}29.46%,95%{opacity:1}98%,100%{opacity:0}}.a42{animation:a42 20.0s linear infinite}
-@keyframes a43{0%,30.55%{opacity:0}30.56%,95%{opacity:1}98%,100%{opacity:0}}.a43{animation:a43 20.0s linear infinite}
-@keyframes a44{0%,31.65%{opacity:0}31.66%,95%{opacity:1}98%,100%{opacity:0}}.a44{animation:a44 20.0s linear infinite}
-@keyframes a45{0%,32.75%{opacity:0}32.76%,95%{opacity:1}98%,100%{opacity:0}}.a45{animation:a45 20.0s linear infinite}
-@keyframes a46{0%,33.85%{opacity:0}33.86%,95%{opacity:1}98%,100%{opacity:0}}.a46{animation:a46 20.0s linear infinite}
-@keyframes a47{0%,34.95%{opacity:0}34.96%,95%{opacity:1}98%,100%{opacity:0}}.a47{animation:a47 20.0s linear infinite}
-@keyframes a48{0%,36.05%{opacity:0}36.06%,95%{opacity:1}98%,100%{opacity:0}}.a48{animation:a48 20.0s linear infinite}
-@keyframes a49{0%,37.15%{opacity:0}37.16%,95%{opacity:1}98%,100%{opacity:0}}.a49{animation:a49 20.0s linear infinite}
-@keyframes a50{0%,38.25%{opacity:0}38.26%,95%{opacity:1}98%,100%{opacity:0}}.a50{animation:a50 20.0s linear infinite}
-@keyframes a51{0%,39.35%{opacity:0}39.36%,95%{opacity:1}98%,100%{opacity:0}}.a51{animation:a51 20.0s linear infinite}
-@keyframes a52{0%,40.45%{opacity:0}40.46%,95%{opacity:1}98%,100%{opacity:0}}.a52{animation:a52 20.0s linear infinite}
-@keyframes a53{0%,41.55%{opacity:0}41.56%,95%{opacity:1}98%,100%{opacity:0}}.a53{animation:a53 20.0s linear infinite}
-@keyframes a54{0%,42.65%{opacity:0}42.66%,95%{opacity:1}98%,100%{opacity:0}}.a54{animation:a54 20.0s linear infinite}
-@keyframes a55{0%,43.75%{opacity:0}43.76%,95%{opacity:1}98%,100%{opacity:0}}.a55{animation:a55 20.0s linear infinite}
-@keyframes a56{0%,44.85%{opacity:0}44.86%,95%{opacity:1}98%,100%{opacity:0}}.a56{animation:a56 20.0s linear infinite}
-@keyframes a57{0%,47.45%{opacity:0}47.46%,95%{opacity:1}98%,100%{opacity:0}}.a57{animation:a57 20.0s linear infinite}
-@media (prefers-reduced-motion: reduce) {
-  * { animation: none !important; }
-  .cur { opacity: 0; }
-}
+text { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace; fill: #d4d4d8; white-space: pre; }
+.cmd { fill: #fafafa; }
+.r { fill: #f87171; } .g { fill: #4ade80; } .y { fill: #eab308; }
+.bl { fill: #60a5fa; } .dim { fill: #a1a1aa; } .bd { font-weight: 700; }
+.title { font: 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #a1a1aa; }
 </style>
-<rect width="1131" height="731" rx="12" fill="#0d1117"/>
-<rect x=".5" y=".5" width="1130" height="730" rx="12" fill="none" stroke="#30363d"/>
-<path d="M0 12a12 12 0 0 1 12-12h1107a12 12 0 0 1 12 12v18H0z" fill="#161b22"/>
-<circle cx="22" cy="15" r="6" fill="#ff5f57"/>
-<circle cx="42" cy="15" r="6" fill="#febc2e"/>
-<circle cx="62" cy="15" r="6" fill="#28c840"/>
-<text class="title" x="566" y="19" text-anchor="middle">oqs-scanner — /tmp/myapp</text>
-<text x="22" y="63"><tspan class="g bd">/tmp/myapp $</tspan> <tspan class="cmd a0">o</tspan><tspan class="cmd a1">q</tspan><tspan class="cmd a2">s</tspan><tspan class="cmd a3">-</tspan><tspan class="cmd a4">s</tspan><tspan class="cmd a5">c</tspan><tspan class="cmd a6">a</tspan><tspan class="cmd a7">n</tspan><tspan class="cmd a8">n</tspan><tspan class="cmd a9">e</tspan><tspan class="cmd a10">r</tspan><tspan class="cmd a11"> </tspan><tspan class="cmd a12">s</tspan><tspan class="cmd a13">c</tspan><tspan class="cmd a14">a</tspan><tspan class="cmd a15">n</tspan><tspan class="cmd a16"> </tspan><tspan class="cmd a17">-</tspan><tspan class="cmd a18">-</tspan><tspan class="cmd a19">p</tspan><tspan class="cmd a20">a</tspan><tspan class="cmd a21">t</tspan><tspan class="cmd a22">h</tspan><tspan class="cmd a23"> </tspan><tspan class="cmd a24">.</tspan></text>
-<rect class="cur caret" x="115.9" y="52" width="7.2" height="15"/>
-<text class="a25" x="22" y="80">Scanning /tmp/myapp with 2 engine(s)...</text>
-<text class="a26" x="22" y="97">  • config-scanner (tier pattern, yaml, json, properties, env, toml, xml, ini, hcl)</text>
-<text class="a27" x="22" y="114">  • keyfile (tier pattern, (artifacts))</text>
-<text class="a28" x="22" y="131">Note: 8 engine(s) unavailable (cipherscope, cryptoscan, astgrep, semgrep, cryptodeps, cdxgen, syft, cbomkit-theia) — run &#x27;oqs-scanner engines doctor&#x27;.</text>
-<text class="a29" x="22" y="148"> Missing coverage: source AST analysis, dependency/SBOM inventory</text>
-<text class="a30" x="22" y="165">  ✓ keyfile done in 0s (1 raw finding(s))</text>
-<text class="a31" x="22" y="182">  ✓ config-scanner done in 0s (10 raw finding(s))</text>
-<text class="a32" x="22" y="199">Scan completed in 3ms — 11 findings</text>
-<text class="a33" x="22" y="233">OQS Scanner v0.1.0 — /tmp/myapp</text>
-<text class="a34" x="22" y="250">Engines: config-scanner, keyfile</text>
-<text class="a35" x="22" y="267">────────────────────────────────────────────────────────────────────────────────</text>
-<text class="a36" x="22" y="284">Legend: [QV]=Vulnerable [QW]=Weakened [QS]=Safe [QR]=Resistant [DEP]=Deprecated [HNDL:IMM/DEF]=Harvest-Now-Decrypt-Later [PQC]=PQC-negotiated [EFFORT:</text>
-<text class="a37" x="22" y="301">S/M/C]=Migration effort (Simple/Moderate/Complex)</text>
-<text class="a38" x="22" y="335">TYPE         IDENTIFIER                   FILE                           LINE     DETAILS</text>
-<text class="a39" x="22" y="352">────────────────────────────────────────────────────────────────────────────────</text>
-<text class="a40" x="22" y="369">algorithm    RSA-2048                     /tmp/myapp/deploy/server.key   1        asymmetric, 2048-bit → ML-DSA-65 [QV] [HNDL:IMM] [EFFORT:C]</text>
-<text class="a41" x="22" y="386">algorithm    X25519                       /tmp/myapp/deploy/nginx.conf   7        key-exchange → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]</text>
-<text class="a42" x="22" y="403">algorithm    ECDH                         /tmp/myapp/deploy/nginx.conf   7        key-exchange, 256-bit → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]</text>
-<text class="a43" x="22" y="420">algorithm    ECDHE                        /tmp/myapp/deploy/nginx.conf   8        key-exchange → ML-KEM-768 [QV] [HNDL:IMM] [CFG] [EFFORT:M]</text>
-<text class="a44" x="22" y="437">algorithm    RSA                          /tmp/myapp/deploy/nginx.conf   8        asymmetric → ML-DSA-65 [QV] [HNDL:IMM] [CFG] [EFFORT:C]</text>
-<text class="a45" x="22" y="454">algorithm    TLSv1.2                      /tmp/myapp/deploy/nginx.conf   6        protocol → TLS 1.3 [QV] [HNDL:IMM] [CFG] [EFFORT:C]</text>
-<text class="a46" x="22" y="471">algorithm    AES-128-GCM                  /tmp/myapp/deploy/nginx.conf   8        symmetric, 128-bit, GCM → AES-256 [QW] [CFG] [EFFORT:S]</text>
-<text class="a47" x="22" y="488">algorithm    TLSv1.3                      /tmp/myapp/deploy/nginx.conf   6        protocol [QR] [CFG]</text>
-<text class="a48" x="22" y="505">algorithm    SHA-256                      /tmp/myapp/deploy/nginx.conf   8        hash [QR] [CFG]</text>
-<text class="a49" x="22" y="522">algorithm    AES-256-GCM                  /tmp/myapp/deploy/nginx.conf   8        symmetric, 256-bit, GCM [QR] [CFG]</text>
-<text class="a50" x="22" y="539">algorithm    SHA-384                      /tmp/myapp/deploy/nginx.conf   8        hash [QR] [CFG]</text>
-<text class="a51" x="22" y="573">────────────────────────────────────────────────────────────────────────────────</text>
-<text class="a52" x="22" y="590">Total: 11 findings (11 algorithms, 0 dependencies)</text>
-<text class="a53" x="22" y="607">Quantum: 6 vulnerable, 1 weakened, 4 safe/resistant, 0 deprecated</text>
-<text class="a54" x="22" y="624">HNDL Risk: 6 immediate (key exchange, by 2030), 0 deferred (signatures, by 2035)</text>
-<text class="a55" x="22" y="641">Quantum Readiness Score: 65/100 (Grade: C)</text>
-<text class="a56" x="22" y="675">Tip: run with --format html for a detailed report, or --compliance cnsa-2.0 to evaluate CNSA 2.0 posture.</text>
-<g class="a57"><text x="22" y="709"><tspan class="g bd">/tmp/myapp $</tspan></text><rect class="blink" x="115.9" y="698" width="7.2" height="15"/></g>
+<rect x=".5" y=".5" width="1130" height="1122" rx="6" fill="#111113" stroke="#27272a"/>
+<line x1="1" y1="28.5" x2="1130" y2="28.5" stroke="#27272a"/>
+<text class="title" x="22" y="19">oqs-scanner, ~/demo-app</text>
+<text x="22" y="53"><tspan class="dim">~/demo-app $</tspan> <tspan class="cmd">oqs-scanner scan --path .</tspan></text>
+<text x="22" y="70">Scanning ~/demo-app with 3 engine(s)...</text>
+<text x="22" y="87">  • astgrep (tier 1/pattern, c, cpp, csharp, go, java, javascript, python, rust, typescript)</text>
+<text x="22" y="104">  • config-scanner (tier 1/pattern, yaml, json, properties, env, toml, xml, ini, hcl)</text>
+<text x="22" y="121">  • keyfile (tier 1/pattern, (artifacts))</text>
+<text x="22" y="138">Note: 6 engine(s) unavailable (cipherscope, cryptoscan, cryptodeps, cdxgen, syft, cbomkit-theia) — run &#x27;oqs-scanner engines doctor&#x27;. Missing coverage:</text>
+<text x="22" y="155"> dependency/SBOM inventory</text>
+<text x="22" y="172">  ✓ keyfile done in 0s (0 raw finding(s))</text>
+<text x="22" y="189">  ✓ config-scanner done in 0s (12 raw finding(s))</text>
+<text x="22" y="206">  ✓ astgrep done in 47ms (3 raw finding(s))</text>
+<text x="22" y="223">Scan completed in 51ms — 15 findings</text>
+<text x="22" y="257">OQS Scanner v0.1.0 — ~/demo-app</text>
+<text x="22" y="274">Engines: astgrep, config-scanner, keyfile</text>
+<text x="22" y="291">15 findings: 9 critical, 1 high, 1 medium, 3 low, 1 info · Quantum Readiness 52/100 (C)</text>
+<text x="22" y="325">Fix first:</text>
+<text x="22" y="342">  1. <tspan class="bd">deploy/nginx.conf:6</tspan>  <tspan class="dim">(5 findings, 4 critical, 2 HNDL immediate)</tspan></text>
+<text x="22" y="359">     ECDHE, RSA, 3DES, SHA-1, AES-128-GCM → ML-KEM-768 (and 4 other targets)</text>
+<text x="22" y="376">  2. <tspan class="bd">deploy/nginx.conf:5</tspan>  <tspan class="dim">(3 findings, 1 critical, 1 HNDL immediate)</tspan></text>
+<text x="22" y="393">     TLSv1.2, TLSv1.1, TLS 1.3 disabled (ssl_protocols) → TLS 1.3</text>
+<text x="22" y="410">  3. <tspan class="bd">deploy/nginx.conf:7</tspan>  <tspan class="dim">(3 findings, 2 critical, 2 HNDL immediate)</tspan></text>
+<text x="22" y="427">     ECDH, X25519, No hybrid key exchange (ssl_ecdh_curve) → ML-KEM-768</text>
+<text x="22" y="444">  4. <tspan class="bd">app/tokens.py:8</tspan>  <tspan class="dim">(1 finding, critical, 1 HNDL immediate)</tspan></text>
+<text x="22" y="461">     RSA-2048 → ML-KEM-768</text>
+<text x="22" y="478">  5. <tspan class="bd">app/tokens.py:16</tspan>  <tspan class="dim">(1 finding, critical)</tspan></text>
+<text x="22" y="495">     MD5 → SHA-256</text>
+<text x="22" y="512">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="22" y="529">SEV      ALGORITHM              LOCATION            DETAILS</text>
+<text x="22" y="546">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="22" y="563"><tspan class="r bd">CRITICAL</tspan> RSA-2048               app/tokens.py:8     pke, 2048-bit → ML-KEM-768 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [EFFORT:C]</text>
+<text x="22" y="580"><tspan class="r bd">CRITICAL</tspan> ECDHE                  deploy/nginx.conf:6 key-exchange → ML-KEM-768 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] [EFFORT:M]</text>
+<text x="22" y="597"><tspan class="r bd">CRITICAL</tspan> RSA                    deploy/nginx.conf:6 asymmetric → ML-DSA-65 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] [EFFORT:C]</text>
+<text x="22" y="614"><tspan class="r bd">CRITICAL</tspan> ECDH                   deploy/nginx.conf:7 key-exchange, 256-bit → ML-KEM-768 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] [EFFORT:M]</text>
+<text x="22" y="631"><tspan class="r bd">CRITICAL</tspan> X25519                 deploy/nginx.conf:7 key-exchange → ML-KEM-768 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] [EFFORT:M]</text>
+<text x="22" y="648"><tspan class="r bd">CRITICAL</tspan> MD5                    app/tokens.py:16    hash → SHA-256 <tspan class="dim">[DEP]</tspan> [EFFORT:S]</text>
+<text x="22" y="665"><tspan class="r bd">CRITICAL</tspan> TLSv1.1                deploy/nginx.conf:5 protocol → TLS 1.3 <tspan class="dim">[DEP]</tspan> [CFG] [EFFORT:S]</text>
+<text x="22" y="682"><tspan class="r bd">CRITICAL</tspan> 3DES                   deploy/nginx.conf:6 symmetric → AES-256-GCM <tspan class="dim">[DEP]</tspan> [CFG] [EFFORT:S]</text>
+<text x="22" y="699"><tspan class="r bd">CRITICAL</tspan> SHA-1                  deploy/nginx.conf:6 hash → SHA-256 <tspan class="dim">[DEP]</tspan> [CFG] [EFFORT:S]</text>
+<text x="22" y="716"><tspan class="r">HIGH    </tspan> ECDSA                  app/tokens.py:12    signature, P-256 → ML-DSA-65 <tspan class="r bd">[QV]</tspan> [HNDL:DEF] [EFFORT:M]</text>
+<text x="22" y="733"><tspan class="y">MEDIUM  </tspan> TLSv1.2                deploy/nginx.conf:5 protocol → TLS 1.3 <tspan class="r bd">[QV]</tspan> [HNDL:IMM] [CFG] [EFFORT:C]</text>
+<text x="22" y="750">LOW      TLS 1.3 disabled (ssl_protocols) deploy/nginx.conf:5 agility setting [CFG]</text>
+<text x="22" y="767">LOW      AES-128-GCM            deploy/nginx.conf:6 symmetric, 128-bit, GCM → AES-256 <tspan class="y">[QW]</tspan> [CFG] [EFFORT:S]</text>
+<text x="22" y="784">LOW      No hybrid key exchange (ssl_ecdh_curve) deploy/nginx.conf:7 agility setting [CFG]</text>
+<text x="22" y="801"><tspan class="dim">1 safe/info finding hidden (--all to show)</tspan></text>
+<text x="22" y="818"><tspan class="dim">Legend: [QV]=quantum-vulnerable  [QW]=quantum-weakened  [DEP]=deprecated  [HNDL:IMM/DEF]=harvest-now-decrypt-later exposure (immediate/deferred)  [CFG</tspan></text>
+<text x="22" y="835"><tspan class="dim">]=config file  [EFFORT:S/M/C]=migration effort (simple/moderate/complex)</tspan></text>
+<text x="22" y="869">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="22" y="886">Total: 15 findings (13 algorithms, 0 dependencies) — 14 shown, 1 hidden</text>
+<text x="22" y="903">Quantum: 7 vulnerable, 1 weakened, 1 safe/resistant, 4 deprecated</text>
+<text x="22" y="920">HNDL Risk: <tspan class="r bd">6</tspan> immediate (key exchange, by 2030), <tspan class="y">1</tspan> deferred (signatures, by 2035)</text>
+<text x="22" y="937">Quantum Readiness Score: <tspan class="y">52/100</tspan> (Grade: <tspan class="y">C</tspan>)</text>
+<text x="22" y="954">Crypto-Agility Score:    <tspan class="y bd">30/100</tspan> (Grade: <tspan class="y bd">D</tspan>)</text>
+<text x="22" y="971">  <tspan class="dim">algorithm indirection 50 · negotiation &amp; hybrid readiness 0 · library pqc readiness n/a · size headroom n/a · inventory coverage 40</tspan></text>
+<text x="22" y="988">Top fixes for crypto-agility:</text>
+<text x="22" y="1005">  1. Enable TLS 1.3 at deploy/nginx.conf:5 (ssl_protocols=TLSv1.1 TLSv1.2): hybrid ML-KEM key exchange exists only in TLS 1.3</text>
+<text x="22" y="1022">  2. Add X25519MLKEM768 as the first entry of ssl_ecdh_curve at deploy/nginx.conf:7, keeping the classical entries as fallback</text>
+<text x="22" y="1039">  3. Replace 1 hardcoded RSA call site in app/tokens.py with an algorithm name read from configuration (or one crypto wrapper), so ML-KEM-768 can be s</text>
+<text x="22" y="1056">witched on without touching every call site</text>
+<text x="22" y="1090"><tspan class="dim">Tip: --explain shows the recommended fix for each finding; --format html writes a detailed report; --compliance us-eo-14412,nsa-pqc-immediate-actions </tspan></text>
+<text x="22" y="1107"><tspan class="dim">checks the EO 14412 dates and the NSA immediate actions.</tspan></text>
 </svg>

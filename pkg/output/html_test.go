@@ -2,8 +2,10 @@ package output
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
@@ -52,10 +54,11 @@ func TestWriteHTML_BasicOutput(t *testing.T) {
 
 	must := []string{
 		"<!DOCTYPE html>",
-		"OQS Scanner Report",
+		"<title>OQS Scanner Report: myproject</title>",
+		"<main",
 		"<table",
 		"Quantum Readiness Score",
-		"CNSA 2.0 Migration Timeline",
+		"Deadlines",
 	}
 	for _, want := range must {
 		if !strings.Contains(out, want) {
@@ -140,8 +143,8 @@ func TestWriteHTML_DataFlowPath(t *testing.T) {
 	out := render(t, result)
 
 	checks := []string{
-		"<details>",
-		"data flow",
+		`class="flow-path"`,
+		"Data flow (2 steps)",
 		"crypto.go:10",
 		"server.go:55",
 		"key generated",
@@ -165,8 +168,8 @@ func TestWriteHTML_EmptyDataFlowPath(t *testing.T) {
 
 	out := render(t, result)
 
-	if strings.Contains(out, "<details>") {
-		t.Error("expected no <details> element when DataFlowPath is empty")
+	if strings.Contains(out, `class="flow-path"`) || strings.Contains(out, "Data flow (") {
+		t.Error("expected no data-flow block when DataFlowPath is empty")
 	}
 }
 
@@ -193,11 +196,11 @@ func TestWriteHTML_AllQuantumRisks(t *testing.T) {
 		risk findings.QuantumRisk
 		cls  string
 	}{
-		{findings.QRVulnerable, "badge-vulnerable"},
-		{findings.QRWeakened, "badge-weakened"},
-		{findings.QRSafe, "badge-safe"},
-		{findings.QRResistant, "badge-resistant"},
-		{findings.QRDeprecated, "badge-deprecated"},
+		{findings.QRVulnerable, `class="chip risk-vulnerable"`},
+		{findings.QRWeakened, `class="chip risk-weakened"`},
+		{findings.QRSafe, `class="chip risk-safe"`},
+		{findings.QRResistant, `class="chip risk-resistant"`},
+		{findings.QRDeprecated, `class="chip risk-deprecated"`},
 	}
 
 	for _, tc := range cases {
@@ -249,30 +252,32 @@ func TestWriteHTML_EnginesList(t *testing.T) {
 	}
 }
 
-// TestGradeColor verifies gradeColorFunc returns the correct CSS colors.
-func TestGradeColor(t *testing.T) {
+// TestGradeClass verifies gradeClassFunc: dark-on-tint classes per grade,
+// and no "good" (green) class for a partial score or while criticals exist.
+func TestGradeClass(t *testing.T) {
 	cases := []struct {
-		grade string
-		want  string
+		grade                string
+		partial, hasCritical bool
+		want                 string
 	}{
-		{"A+", "#22c55e"},
-		{"A", "#22c55e"},
-		{"A-", "#22c55e"},
-		{"B+", "#3b82f6"},
-		{"B", "#3b82f6"},
-		{"B-", "#3b82f6"},
-		{"C+", "#eab308"},
-		{"C", "#eab308"},
-		{"C-", "#eab308"},
-		{"D+", "#f97316"},
-		{"D", "#f97316"},
-		{"F", "#ef4444"},
+		{"A+", false, false, "good"},
+		{"A", false, false, "good"},
+		{"A-", false, false, "good"},
+		{"A", false, true, "neutral"},
+		{"A", true, false, "partial"},
+		{"A", true, true, "partial"},
+		{"B+", false, false, "neutral"},
+		{"B", false, true, "neutral"},
+		{"C", false, false, "mid"},
+		{"C-", false, true, "mid"},
+		{"D+", false, false, "poor"},
+		{"F", false, false, "bad"},
+		{"F", true, false, "partial"},
 	}
-
 	for _, tc := range cases {
-		got := gradeColorFunc(tc.grade)
-		if got != tc.want {
-			t.Errorf("gradeColorFunc(%q) = %q, want %q", tc.grade, got, tc.want)
+		if got := gradeClassFunc(tc.grade, tc.partial, tc.hasCritical); got != tc.want {
+			t.Errorf("gradeClassFunc(%q, partial=%v, critical=%v) = %q, want %q",
+				tc.grade, tc.partial, tc.hasCritical, got, tc.want)
 		}
 	}
 }
@@ -363,23 +368,48 @@ func TestWriteHTML_DependencyFinding(t *testing.T) {
 	}
 }
 
-// TestWriteHTML_CNSATimeline verifies CNSA 2.0 section is present.
-// Timeline follows the NSA May 2025 phased schedule — software/firmware
-// signing + traditional networking complete by 2030, everything else
-// (web/cloud, OS, niche/custom apps) complete by 2033.
-func TestWriteHTML_CNSATimeline(t *testing.T) {
-	out := render(t, basicResult())
+// TestWriteHTML_Deadlines verifies the "Deadlines" block: dates read from
+// pkg/compliance, each with its source, and nothing that is already past.
+func TestWriteHTML_Deadlines(t *testing.T) {
+	res := basicResult()
+	res.FinishedAt = time.Date(2026, 12, 9, 10, 30, 0, 0, time.UTC)
+	out := render(t, res)
 
-	checks := []string{
-		"2025",
-		"2030",
-		"2033",
-		"CNSA 2.0",
+	if strings.Contains(out, "CNSA 2.0 Migration Timeline") {
+		t.Error("the hard-coded CNSA timeline box must be gone")
 	}
-	for _, want := range checks {
-		if !strings.Contains(out, want) {
-			t.Errorf("CNSA timeline section missing %q", want)
+	i := strings.Index(out, `id="deadlines"`)
+	if i < 0 {
+		t.Fatal("Deadlines block missing")
+	}
+	block := out[i:]
+	block = block[:strings.Index(block, "</section>")]
+	for _, want := range []string{"2030-12-31", "2031-12-31", "2033-12-31", "EO 14412", "CNSA 2.0"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("Deadlines block missing %q", want)
 		}
+	}
+	for _, past := range []string{"2025-01-01", "2026-01-01", "2026-12-02"} {
+		if strings.Contains(block, past) {
+			t.Errorf("Deadlines block lists the past date %s", past)
+		}
+	}
+
+	// Every listed date is after the scan, and they are in order.
+	ds := htmlDeadlines(res.FinishedAt)
+	if len(ds) == 0 {
+		t.Fatal("no deadlines")
+	}
+	for k, d := range ds {
+		if d.Date <= "2026-12-09" || d.Source == "" || d.Description == "" {
+			t.Errorf("bad deadline %+v", d)
+		}
+		if k > 0 && ds[k-1].Date > d.Date {
+			t.Errorf("deadlines out of order: %s before %s", ds[k-1].Date, d.Date)
+		}
+	}
+	if got := htmlDeadlines(time.Date(2040, 1, 1, 0, 0, 0, 0, time.UTC)); len(got) != 0 {
+		t.Errorf("no deadline is after 2040, got %v", got)
 	}
 }
 
@@ -440,14 +470,12 @@ func TestWriteHTML_CorroboratedBy(t *testing.T) {
 // TestWriteHTML_ReachableBadges verifies reachability badges render with correct classes and labels.
 func TestWriteHTML_ReachableBadges(t *testing.T) {
 	cases := []struct {
-		reach    findings.Reachability
-		wantClass string
-		wantLabel string
-		sortKey   string
+		reach findings.Reachability
+		want  string
 	}{
-		{findings.ReachableYes, "badge-reachable", "Yes", "0"},
-		{findings.ReachableNo, "badge-unreachable", "No", "2"},
-		{findings.ReachableUnknown, "badge-unknown", "Unknown", "1"},
+		{findings.ReachableYes, `class="reach-reachable">Yes<`},
+		{findings.ReachableNo, `class="reach-unreachable">No<`},
+		{findings.ReachableUnknown, `class="reach-unknown">Unknown<`},
 	}
 
 	for _, tc := range cases {
@@ -462,14 +490,9 @@ func TestWriteHTML_ReachableBadges(t *testing.T) {
 
 			out := render(t, result)
 
-			if !strings.Contains(out, tc.wantClass) {
-				t.Errorf("reachable=%s: expected badge class %q in output", tc.reach, tc.wantClass)
-			}
-			if !strings.Contains(out, tc.wantLabel) {
-				t.Errorf("reachable=%s: expected label %q in output", tc.reach, tc.wantLabel)
-			}
-			if !strings.Contains(out, `data-sort="`+tc.sortKey+`"`) {
-				t.Errorf("reachable=%s: expected data-sort=%q in output", tc.reach, tc.sortKey)
+			// Reachability lives in the expandable detail row.
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("reachable=%s: expected %q in output", tc.reach, tc.want)
 			}
 		})
 	}
@@ -515,26 +538,6 @@ func TestReachLabel(t *testing.T) {
 	}
 }
 
-// TestReachSort verifies reachSortFunc returns correct numeric sort keys.
-func TestReachSort(t *testing.T) {
-	cases := []struct {
-		reach findings.Reachability
-		want  int
-	}{
-		{findings.ReachableYes, 0},
-		{findings.ReachableNo, 2},
-		{findings.ReachableUnknown, 1},
-		{"", 1},
-	}
-
-	for _, tc := range cases {
-		got := reachSortFunc(tc.reach)
-		if got != tc.want {
-			t.Errorf("reachSortFunc(%q) = %d, want %d", tc.reach, got, tc.want)
-		}
-	}
-}
-
 // TestHTML_MigrationColumnExists verifies that when a finding carries migration
 // data the HTML report contains the Migration column header, the target
 // algorithm name, a collapsible <details> element, and the snippet language.
@@ -556,10 +559,11 @@ func TestHTML_MigrationColumnExists(t *testing.T) {
 	out := render(t, result)
 
 	checks := []string{
-		"Migration",              // column header in thead
-		"ML-KEM-768",            // target algorithm name appears in output
-		"<details>",             // collapsible snippet element
-		"go",                    // snippet language in summary line
+		"Algorithm &rarr; Target",   // column header in thead
+		"ML-KEM-768",                // target algorithm name appears in output
+		`class="snippet"`,           // snippet block in the detail row
+		"Migration example (go)",    // snippet language
+		`<pre class="after">kemkem`, // the replacement code
 	}
 	for _, want := range checks {
 		if !strings.Contains(out, want) {
@@ -584,5 +588,296 @@ func TestHTML_MigrationColumnEmptyDash(t *testing.T) {
 	// The template renders &mdash; for nil MigrationSnippet.
 	if !strings.Contains(out, "&mdash;") {
 		t.Error("expected &mdash; in Migration column when MigrationSnippet is nil")
+	}
+}
+
+// htmlEmojiRunes reports the emoji code points in s: the pictographic
+// planes, the dingbat/misc-symbol block and the emoji variation selector.
+func htmlEmojiRunes(s string) []string {
+	var found []string
+	for _, r := range s {
+		switch {
+		case r >= 0x1F000 && r <= 0x1FAFF, r >= 0x2600 && r <= 0x27BF, r == 0xFE0F, r == 0x200D,
+			r >= 0x2B00 && r <= 0x2BFF, r == 0x25B6, r == 0x25C0, r == 0x231A, r == 0x231B:
+			found = append(found, fmt.Sprintf("U+%04X", r))
+		}
+	}
+	return found
+}
+
+// richHTMLResult covers every branch of the template: guidance, snippets,
+// data flow, agility notes, safe findings.
+func richHTMLResult() ScanResult {
+	rsa := algFinding("RSA-2048", findings.QRVulnerable, findings.SevCritical)
+	rsa.Location = findings.Location{File: "/src/myproject/services/payments/internal/crypto/keys/session_keys.go", Line: 118}
+	rsa.HNDLRisk = "immediate"
+	rsa.TargetAlgorithm, rsa.TargetStandard = "ML-KEM-768", "FIPS 203"
+	rsa.MigrationEffort = findings.EffortComplex
+	rsa.Recommendation = "HNDL risk: IMMEDIATE. Migrate to ML-KEM (FIPS 203)."
+	rsa.MigrationSnippet = &findings.MigrationSnippet{Language: "go", Before: "rsa.GenerateKey(rand.Reader, 2048)", After: "mlkem.GenerateKey768()", Explanation: "Use ML-KEM."}
+	rsa.CorroboratedBy = []string{"semgrep"}
+	rsa.DataFlowPath = []findings.FlowStep{{File: "a.go", Line: 1, Message: "source"}}
+	rsa2 := rsa
+	rsa2.Location = findings.Location{File: "/src/myproject/b.go", Line: 7}
+	rsa2.DataFlowPath = nil
+	low := algFinding("AES-128", findings.QRWeakened, findings.SevLow)
+	low.MigrationEffort = findings.EffortSimple
+	safe := algFinding("ML-KEM-768", findings.QRSafe, findings.SevInfo)
+	note := findings.UnifiedFinding{
+		Location:      findings.Location{File: "/src/myproject/nginx.conf", Line: 1},
+		RawIdentifier: findings.AgilityNoteTLSPinned + "ssl_protocols=TLSv1.2",
+		Severity:      findings.SevLow, SourceEngine: "config-scanner",
+	}
+	return BuildResult("1.0.0", "/src/myproject", []string{"astgrep", "config-scanner"},
+		[]findings.UnifiedFinding{rsa, rsa2, low, safe, note})
+}
+
+func TestWriteHTML_NoGradientsNoEmoji(t *testing.T) {
+	for name, res := range map[string]ScanResult{"rich": richHTMLResult(), "empty": basicResult()} {
+		out := render(t, res)
+		if strings.Contains(strings.ToLower(out), "gradient") {
+			t.Errorf("%s: the report must not use gradients", name)
+		}
+		for _, banned := range []string{"box-shadow", "drop-shadow", "text-shadow", "@keyframes"} {
+			if strings.Contains(out, banned) {
+				t.Errorf("%s: the report must not use %s", name, banned)
+			}
+		}
+		if e := htmlEmojiRunes(out); len(e) > 0 {
+			t.Errorf("%s: the report contains emoji code points %v", name, e)
+		}
+	}
+	tmpl, err := htmlTemplateFS.ReadFile("templates/report.html.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := htmlEmojiRunes(string(tmpl)); len(e) > 0 {
+		t.Errorf("the template contains emoji code points %v", e)
+	}
+}
+
+func TestWriteHTML_FindingsTableHasFiveColumns(t *testing.T) {
+	out := render(t, richHTMLResult())
+	i := strings.Index(out, `<table id="findings-table"`)
+	if i < 0 {
+		t.Fatal("findings table missing")
+	}
+	table := out[i:]
+	head := table[strings.Index(table, "<thead>"):strings.Index(table, "</thead>")]
+	if n := strings.Count(head, "<th "); n != 5 {
+		t.Errorf("findings table has %d header columns, want 5:\n%s", n, head)
+	}
+	if n := strings.Count(head, `scope="col"`); n != 5 {
+		t.Errorf("every header needs scope=col, got %d", n)
+	}
+	mustOrder(t, head, ">Severity<", ">Algorithm &rarr; Target<", ">Location<", ">Risk<", ">Effort<")
+	// Sortable headers are buttons.
+	if n := strings.Count(head, `<button type="button">`); n != 5 {
+		t.Errorf("want 5 header buttons, got %d", n)
+	}
+	// Every item is one main row of 5 cells plus a detail row spanning them.
+	body := table[strings.Index(table, "</thead>"):strings.Index(table, "</table>")]
+	if got, want := strings.Count(body, `<tr class="detail"`), 5; got != want {
+		t.Errorf("want %d detail rows, got %d", want, got)
+	}
+	if got, want := strings.Count(body, `<td colspan="5">`), 5; got != want {
+		t.Errorf("want %d full-width detail cells, got %d", want, got)
+	}
+	first := body[strings.Index(body, "<tr>"):strings.Index(body, `<tr class="detail"`)]
+	if n := strings.Count(first, "<td"); n != 5 {
+		t.Errorf("a finding row has %d cells, want 5:\n%s", n, first)
+	}
+}
+
+func TestWriteHTML_RowContent(t *testing.T) {
+	out := render(t, richHTMLResult())
+	for _, want := range []string{
+		// One combined risk chip.
+		`<span class="dot dot-vulnerable"></span>Vulnerable · HNDL now</span>`,
+		// Location: relative path:line, shortened in the middle, full path in the title.
+		`title="services/payments/internal/crypto/keys/session_keys.go:118"`,
+		`…`,
+		`session_keys.go:118</td>`,
+		// Effort is plain text.
+		`data-sort="complex">Complex</td>`,
+		// The row's button opens its detail row.
+		`aria-expanded="false" aria-controls="f-0">RSA-2048</button>`,
+		`<tr class="detail" id="f-0">`,
+		// Detail content.
+		`<dt>Confidence</dt><dd>high</dd>`,
+		`<dt>Engine</dt><dd>cipherscope</dd>`,
+		`<dt>Corroborated by</dt><dd>semgrep</dd>`,
+		// Agility notes get a readable name.
+		`TLS 1.3 disabled (ssl_protocols)`,
+		// Accessibility structure.
+		`<main class="container">`, `<caption>`, `<summary>Occurrences (5)</summary>`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report missing %q", want)
+		}
+	}
+	if strings.Contains(out, "badge-effort") || strings.Contains(out, "tls-max-version") {
+		t.Error("effort must be neutral text and raw agility ids must not show")
+	}
+}
+
+func TestWriteHTML_GuidanceOncePerAlgorithm(t *testing.T) {
+	out := render(t, richHTMLResult())
+	const rec = "HNDL risk: IMMEDIATE. Migrate to ML-KEM (FIPS 203)."
+	if n := strings.Count(out, rec); n != 1 {
+		t.Errorf("the algorithm guidance must appear once, found %d times", n)
+	}
+	summary := out[strings.Index(out, `<table id="algorithm-summary"`):strings.Index(out, `<table id="findings-table"`)]
+	for _, want := range []string{`aria-controls="guide-rsa-2048">RSA-2048</button>`, `<tr class="detail" id="guide-rsa-2048">`, rec, "mlkem.GenerateKey768()"} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("summary table missing %q", want)
+		}
+	}
+	// Both RSA occurrences link to the guidance instead of repeating it.
+	if n := strings.Count(out, `<a class="guide-link" href="#guide-rsa-2048">See RSA-2048 guidance</a>`); n != 2 {
+		t.Errorf("want 2 guidance links, got %d", n)
+	}
+}
+
+func TestWriteHTML_OwnRecommendationKeptWhenItDiffers(t *testing.T) {
+	a := algFinding("RSA", findings.QRVulnerable, findings.SevHigh)
+	a.Recommendation = "General RSA guidance."
+	b := algFinding("RSA", findings.QRVulnerable, findings.SevHigh)
+	b.Location.Line = 50
+	b.Recommendation = "This call site reads the algorithm from `cfg`."
+	out := render(t, BuildResult("1.0.0", "/src", nil, []findings.UnifiedFinding{a, b}))
+	if n := strings.Count(out, "General RSA guidance."); n != 1 {
+		t.Errorf("shared guidance shown %d times, want 1", n)
+	}
+	if !strings.Contains(out, "<dt>Recommendation</dt><dd>This call site reads the algorithm from `cfg`.</dd>") {
+		t.Error("a finding-specific recommendation must stay in its detail row")
+	}
+}
+
+func TestWriteHTML_PartialScore(t *testing.T) {
+	low := algFinding("AES-128", findings.QRWeakened, findings.SevLow)
+	res := BuildResult("1.0.0", "/src/myproject", []string{"config-scanner"}, []findings.UnifiedFinding{low})
+	if res.QRS == nil || !strings.HasPrefix(res.QRS.Grade, "A") {
+		t.Fatalf("fixture must score an A, got %+v", res.QRS)
+	}
+
+	full := render(t, res)
+	if strings.Contains(full, `id="partial-notice"`) || !strings.Contains(full, `class="grade grade-good"`) {
+		t.Error("a complete A without criticals is the green grade, with no notice")
+	}
+
+	res.QRS.Partial = true
+	res.QRS.PartialReason = "no source-code engine ran"
+	out := render(t, res)
+	for _, want := range []string{
+		`<div class="notice" role="note" id="partial-notice">`,
+		"source code was not analysed (no source-code engine ran)",
+		"This score covers config, key and dependency files only",
+		"oqs-scanner engines doctor",
+		`class="grade grade-partial"`,
+		`<span class="grade-caption">Partial</span>`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("partial report missing %q", want)
+		}
+	}
+	if strings.Contains(out, `class="grade grade-good"`) {
+		t.Error("a partial grade must not be rendered green")
+	}
+	// The notice is above the score.
+	mustOrder(t, out, `id="partial-notice"`, `id="h-score"`)
+}
+
+func TestWriteHTML_NoGreenGradeWithCriticals(t *testing.T) {
+	res := BuildResult("1.0.0", "/src", nil, []findings.UnifiedFinding{algFinding("MD5", findings.QRDeprecated, findings.SevCritical)})
+	if res.QRS == nil {
+		t.Skip("no QRS computed")
+	}
+	res.QRS.Score, res.QRS.Grade = 93, "A"
+	if out := render(t, res); strings.Contains(out, `class="grade grade-good"`) {
+		t.Error("an A must not be green while critical findings exist")
+	}
+}
+
+func TestWriteHTML_FixFirstList(t *testing.T) {
+	out := render(t, richHTMLResult())
+	i := strings.Index(out, `id="fix-first"`)
+	if i < 0 {
+		t.Fatal("Fix first section missing")
+	}
+	// Above the detailed tables.
+	if j := strings.Index(out, `id="algorithm-summary"`); j < i {
+		t.Error("Fix first must come before the tables")
+	}
+	block := out[i:]
+	block = block[:strings.Index(block, "</section>")]
+	if n := strings.Count(block, "<li>"); n < 1 || n > FixFirstMax {
+		t.Errorf("Fix first lists %d items, want 1..%d", n, FixFirstMax)
+	}
+	mustOrder(t, block, "<ol>", "session_keys.go:118", "1 finding, critical, 1 HNDL immediate", "RSA-2048 → ML-KEM-768")
+
+	if empty := render(t, basicResult()); strings.Contains(empty, `id="fix-first"`) {
+		t.Error("no Fix first section without actionable findings")
+	}
+}
+
+func TestWriteHTML_TitleAndGeneratedTime(t *testing.T) {
+	res := basicResult()
+	res.Target = "/very/long/absolute/path/to/myproject"
+	res.FinishedAt = time.Date(2026, 12, 9, 10, 30, 0, 0, time.UTC)
+	out := render(t, res)
+	if !strings.Contains(out, "<title>OQS Scanner Report: myproject</title>") {
+		t.Error("the title must use the target's basename")
+	}
+	if !strings.Contains(out, "<dt>Generated</dt> <dd>2026-12-09 10:30 UTC</dd>") {
+		t.Error("Generated must be the scan's finish time")
+	}
+	// The full path is still shown once, in the header.
+	if !strings.Contains(out, "<dd>/very/long/absolute/path/to/myproject</dd>") {
+		t.Error("the full target path must stay in the header")
+	}
+
+	// Zero FinishedAt falls back to the render time.
+	res.FinishedAt = time.Time{}
+	if out := render(t, res); !strings.Contains(out, "<dt>Generated</dt> <dd>"+time.Now().Format("2006-01-02")) {
+		t.Error("Generated must fall back to now")
+	}
+}
+
+func TestHTMLHelpers(t *testing.T) {
+	if got := midEllipsis("short.go:1", 46); got != "short.go:1" {
+		t.Errorf("short path changed: %q", got)
+	}
+	long := "services/payments/internal/crypto/keys/session_keys.go:118"
+	got := midEllipsis(long, 46)
+	if n := len([]rune(got)); n != 46 {
+		t.Errorf("midEllipsis length = %d, want 46 (%q)", n, got)
+	}
+	if !strings.HasPrefix(got, "services/") || !strings.HasSuffix(got, "session_keys.go:118") || !strings.Contains(got, "…") {
+		t.Errorf("midEllipsis must keep both ends: %q", got)
+	}
+	if got := midEllipsis("한글경로/파일이름이아주아주긴경우.go:12", 12); len([]rune(got)) != 12 {
+		t.Errorf("midEllipsis must count runes: %q", got)
+	}
+	for in, want := range map[string]string{"RSA-2048": "rsa-2048", "AES 128/CBC": "aes-128-cbc", "!!": "", "TLSv1.2": "tlsv1-2"} {
+		if got := htmlSlug(in); got != want {
+			t.Errorf("htmlSlug(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{"/src/myproject": "myproject", "/src/myproject/": "myproject", ".": ".", "https://example.com/x": "https://example.com/x"} {
+		if got := htmlTargetName(in); got != want {
+			t.Errorf("htmlTargetName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWriteHTML_GuidanceAnchorsAreUnique(t *testing.T) {
+	a := algFinding("AES 128", findings.QRWeakened, findings.SevLow)
+	a.Recommendation = "x"
+	b := algFinding("AES-128", findings.QRWeakened, findings.SevLow)
+	b.Recommendation = "y"
+	rep := buildHTMLReport(BuildResult("1.0.0", "/src", nil, []findings.UnifiedFinding{a, b}))
+	if len(rep.Groups) != 2 || rep.Groups[0].Anchor == rep.Groups[1].Anchor || rep.Groups[0].Anchor == "" {
+		t.Errorf("anchors must be unique and non-empty: %+v", rep.Groups)
 	}
 }

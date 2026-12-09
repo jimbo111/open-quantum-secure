@@ -202,21 +202,22 @@ func TestClassify_RSAKeySizeLadder(t *testing.T) {
 		wantHNDL    string
 		wantTarget  string
 	}{
-		// Standard NIST-recommended sizes. ML-DSA-65 is the floor (review
-		// SCANNER_REVIEW_2026-07-05.md finding A1 — below-3072 used to be
-		// ML-DSA-44, contradicting classify.go's recommendation text).
-		{"RSA-1024 default prim", 1024, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-65"},
-		{"RSA-2048 default prim", 2048, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-65"},
-		{"RSA-3072 default prim", 3072, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-65"},
-		{"RSA-4096 default prim", 4096, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-87"},
-		{"RSA-8192 large key", 8192, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-87"},
+		// RSA with no usable primitive is rated HNDL-immediate, so its target
+		// is the key-establishment replacement (ML-KEM), never ML-DSA alone
+		// (DQ-03). Below 2048 bits it is classically weak: Critical (DQ-04).
+		{"RSA-1024 default prim", 1024, RiskVulnerable, SeverityCritical, HNDLImmediate, "ML-KEM-768"},
+		{"RSA-2048 default prim", 2048, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-KEM-768"},
+		{"RSA-3072 default prim", 3072, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-KEM-768"},
+		{"RSA-4096 default prim", 4096, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-KEM-1024"},
+		{"RSA-8192 large key", 8192, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-KEM-1024"},
 		// Off-by-one boundaries
-		{"RSA-1023 unusual", 1023, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-65"},
-		{"RSA-2049 unusual", 2049, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-65"},
+		{"RSA-1023 unusual", 1023, RiskVulnerable, SeverityCritical, HNDLImmediate, "ML-KEM-768"},
+		{"RSA-2047 below floor", 2047, RiskVulnerable, SeverityCritical, HNDLImmediate, "ML-KEM-768"},
+		{"RSA-2049 unusual", 2049, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-KEM-768"},
 		// Edge: zero keySize → no key-size info, still vulnerable
-		{"RSA-0 no size", 0, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-65"},
+		{"RSA-0 no size", 0, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-KEM-768"},
 		// Edge: negative keySize — must not panic
-		{"RSA negative size", -1, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-DSA-65"},
+		{"RSA negative size", -1, RiskVulnerable, SeverityHigh, HNDLImmediate, "ML-KEM-768"},
 	}
 
 	for _, tt := range tests {

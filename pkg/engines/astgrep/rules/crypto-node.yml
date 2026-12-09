@@ -249,6 +249,23 @@ rules:
     message: "WebCrypto crypto.subtle.generateKey: $ALGO"
     severity: warning
 
+  # @noble/post-quantum: ml_kem768.keygen(), ml_kem768.encapsulate(pk),
+  # ml_dsa65.sign(msg, sk), slh_dsa_sha2_128f.keygen(). The object name is
+  # the parameter set, captured as $ALGO.
+  - id: crypto-node-noble-post-quantum
+    language: javascript
+    rule:
+      pattern: $ALGO.$FN($$$ARGS)
+    constraints:
+      ALGO:
+        regex: "^(ml_kem(512|768|1024)|ml_dsa(44|65|87)|slh_dsa_[a-z0-9_]+)$"
+      FN:
+        regex: "^(keygen|encapsulate|decapsulate|sign|verify)$"
+    message: "@noble/post-quantum usage: $ALGO"
+    severity: info
+    metadata:
+      primitive: kem
+
   # --- TypeScript ---
   - id: crypto-node-create-hash-ts
     language: typescript
@@ -479,3 +496,20 @@ rules:
         - pattern: "crypto.subtle.generateKey({ name: $ALGO, $$$ }, $EXT, $USAGES)"
     message: "WebCrypto crypto.subtle.generateKey: $ALGO"
     severity: warning
+
+  # @noble/post-quantum: ml_kem768.keygen(), ml_kem768.encapsulate(pk),
+  # ml_dsa65.sign(msg, sk), slh_dsa_sha2_128f.keygen(). The object name is
+  # the parameter set, captured as $ALGO.
+  - id: crypto-node-noble-post-quantum-ts
+    language: typescript
+    rule:
+      pattern: $ALGO.$FN($$$ARGS)
+    constraints:
+      ALGO:
+        regex: "^(ml_kem(512|768|1024)|ml_dsa(44|65|87)|slh_dsa_[a-z0-9_]+)$"
+      FN:
+        regex: "^(keygen|encapsulate|decapsulate|sign|verify)$"
+    message: "@noble/post-quantum usage: $ALGO"
+    severity: info
+    metadata:
+      primitive: kem

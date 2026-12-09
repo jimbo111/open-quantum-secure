@@ -59,3 +59,20 @@ void rsa_keygen_by_name(void) {
 void rsa_keygen_default_size(void) {
 	EVP_PKEY_CTX *kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL); // want: crypto-openssl-evp-pkey-ctx-new-id-cpp => RSA
 }
+
+void pqc_keygen(const char *alg) {
+	EVP_PKEY *k1 = EVP_PKEY_Q_keygen(NULL, NULL, "ML-KEM-768"); // want: crypto-openssl-evp-pkey-q-keygen-cpp => ML-KEM-768 prim=kem
+	EVP_PKEY *k2 = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", (size_t)2048); // want: crypto-openssl-evp-pkey-q-keygen-cpp => RSA prim=pke
+	EVP_PKEY *k3 = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-256"); // want: crypto-openssl-evp-pkey-q-keygen-cpp => ECDSA prim=signature
+	EVP_PKEY *k4 = EVP_PKEY_Q_keygen(NULL, NULL, "ML-DSA-65"); // want: crypto-openssl-evp-pkey-q-keygen-cpp => ML-DSA-65 prim=signature
+	EVP_PKEY_free(k1); // nohit: crypto-openssl-evp-pkey-q-keygen-cpp
+	OQS_KEM *kem = OQS_KEM_new(OQS_KEM_alg_ml_kem_768); // want: crypto-openssl-oqs-kem-new-cpp => ML-KEM-768 prim=kem
+	OQS_KEM *kem2 = OQS_KEM_new(OQS_KEM_alg_kyber_768); // want: crypto-openssl-oqs-kem-new-cpp => Kyber768 prim=kem
+	OQS_KEM *kem3 = OQS_KEM_new("ML-KEM-1024"); // want: crypto-openssl-oqs-kem-new-cpp => ML-KEM-1024 prim=kem
+	OQS_KEM *kem4 = OQS_KEM_new(alg); // want: crypto-openssl-oqs-kem-new-cpp => -
+	OQS_KEM_free(kem); // nohit: crypto-openssl-oqs-kem-new-cpp
+	OQS_SIG *sig = OQS_SIG_new(OQS_SIG_alg_ml_dsa_65); // want: crypto-openssl-oqs-sig-new-cpp => ML-DSA-65 prim=signature
+	OQS_SIG *sig2 = OQS_SIG_new(OQS_SIG_alg_slh_dsa_pure_sha2_128s); // want: crypto-openssl-oqs-sig-new-cpp => SLH-DSA prim=signature
+	OQS_SIG *sig3 = OQS_SIG_new(OQS_SIG_alg_falcon_512); // want: crypto-openssl-oqs-sig-new-cpp => Falcon prim=signature
+	OQS_SIG_free(sig); // nohit: crypto-openssl-oqs-sig-new-cpp
+}

@@ -267,7 +267,7 @@ func TestHTMLAndTable_AgilitySection(t *testing.T) {
 	if err := WriteHTML(&html, empty); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(html.String(), "Overall: <span class=\"agility-na\">not assessed</span>") {
+	if !strings.Contains(html.String(), "Overall: <strong>not assessed</strong>") {
 		t.Error("HTML must state that agility was not assessed")
 	}
 }

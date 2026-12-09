@@ -83,6 +83,8 @@ func runScanner(t *testing.T, dir string, env []string, args ...string) (int, st
 	return code, stdout.String(), stderr.String()
 }
 
+const legacyNginxFixture = "server {\n  listen 443 ssl;\n  ssl_protocols TLSv1 TLSv1.2;\n  ssl_ciphers ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA;\n}\n"
+
 const nginxFixture = "server {\n  listen 443 ssl;\n  ssl_protocols TLSv1.2 TLSv1.3;\n  ssl_ciphers ECDHE-RSA-AES256-GCM-SHA384;\n}\n"
 
 func writeFixture(t *testing.T, dir, name, body string) {
@@ -853,7 +855,9 @@ func TestCIFiles_ParseAndUseNativeWriters(t *testing.T) {
 // asks for them with --include-tests.
 func TestComplianceAndAnnotationsIgnoreTestFilesByDefault(t *testing.T) {
 	dir := t.TempDir()
-	writeFixture(t, dir, "testdata/nginx.conf", nginxFixture)
+	// Broken today (TLS 1.0, 3DES), so the run fails on its own merits and
+	// not on a future CNSA 2.0 date, which is only a warning.
+	writeFixture(t, dir, "testdata/nginx.conf", legacyNginxFixture)
 	gha := []string{"GITHUB_ACTIONS=true"}
 	scan := func(extra ...string) (int, string) {
 		args := append([]string{"scan", dir, "--format", "json", "--output", filepath.Join(t.TempDir(), "r.json"),

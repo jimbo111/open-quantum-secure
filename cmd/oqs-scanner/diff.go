@@ -33,6 +33,7 @@ func diffCmd() *cobra.Command {
 		outputFile        string
 		excludePatterns   []string
 		noConfig          bool
+		policyFile        string
 		requireSourceEng  bool
 		incremental       bool
 		cachePath         string
@@ -142,6 +143,11 @@ Examples:
 				if err != nil {
 					return fmt.Errorf("load config: %w", err)
 				}
+			}
+			// --policy replaces the repository's policy with a centrally
+			// supplied one, and applies with --no-config too.
+			if err := applyPolicyFile(&cfg, policyFile); err != nil {
+				return err
 			}
 			applyCommonConfigFallbacks(cmd, cfg, &format, &timeout, &maxFileMB, &engineNames, &excludePatterns, &failOn)
 			if err := validateFailOn(failOn); err != nil {
@@ -322,7 +328,7 @@ Examples:
 				ZeekSSLPath:            zeekSSLPath,
 				ZeekX509Path:           zeekX509Path,
 				SuricataEvePath:        suricataEvePath,
-				SkipFiles:              reportSkipFiles(outputFile, extraOutputs, ci.baselinePath),
+				SkipFiles:              append(reportSkipFiles(outputFile, extraOutputs, ci.baselinePath), policySkipFiles(policyFile)...),
 			}
 			// --no-config means "do not trust repo-supplied scanner settings";
 			// that covers a checked-in .oqs-ignore as much as .oqs-scanner.yaml.
@@ -399,6 +405,14 @@ Examples:
 				)...,
 			)
 
+			// Evaluate policy and compliance before writing, so the reports
+			// record the verdicts that gate this run. With --baseline only
+			// the new findings are evaluated. Printing and the exit code
+			// follow once the reports are written.
+			gated, gatedResult := gatedView(results, scanResult)
+			gates := computeGates(ciMode, cfg, failOn, complianceFlags, results, gated, gatedResult)
+			gates.attach(&scanResult)
+
 			if err := writeOutput(cmd, format, outputFile, scanResult, false); err != nil {
 				return err
 			}
@@ -434,25 +448,10 @@ Examples:
 				sendWebhook(webhookURL, wPayload)
 			}
 
-			// Run both evaluations — compliance violations are always printed
-			// even if policy also fails (both produce exit code 1).
-			// With --baseline only the new findings are evaluated.
-			gated, gatedResult := gatedView(results, scanResult)
-			switch ciMode {
-			case "silent":
-				// Skip policy and compliance output; findings saved to history only.
-			case "advisory":
-				evaluatePolicyAdvisory(cfg, failOn, gated, gatedResult)
-				evaluateComplianceAdvisory(complianceFlags, results, gated)
-			default: // "blocking"
-				policyErr := evaluatePolicy(cfg, failOn, gated, gatedResult)
-				complianceErr := evaluateCompliance(complianceFlags, results, gated)
-				if policyErr != nil {
-					return policyErr
-				}
-				return complianceErr
-			}
-			return nil
+			// Print the verdicts computed above and gate on them. Compliance
+			// violations are always printed, even if the policy also fails
+			// (both produce exit code 1).
+			return gates.report(os.Stderr)
 		},
 	}
 
@@ -474,6 +473,7 @@ Examples:
 	cmd.Flags().StringVar(&outputFile, "output", "", "Write output to file instead of stdout (see --output-format for additional reports from the same scan)")
 	cmd.Flags().StringSliceVar(&excludePatterns, "exclude", nil, "Glob patterns to exclude")
 	cmd.Flags().BoolVar(&noConfig, "no-config", false, "Skip loading .oqs-scanner.yaml config (use in CI to prevent policy bypass)")
+	addPolicyFileFlag(cmd, &policyFile)
 	cmd.Flags().BoolVar(&incremental, "incremental", false, "Enable incremental mode: cache scan results and skip unchanged files on repeat runs")
 	cmd.Flags().StringVar(&cachePath, "cache-path", "", cachePathFlagHelp)
 	cmd.Flags().BoolVar(&noCache, "no-cache", false, "Force full diff scan, ignore and do not update the incremental cache")

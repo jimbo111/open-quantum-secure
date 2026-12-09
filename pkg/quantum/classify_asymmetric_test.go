@@ -43,8 +43,8 @@ func TestClassifyAsymmetric_RSA(t *testing.T) {
 				algName:   "RSA-1024",
 				primitive: "",
 				keySize:   1024,
-				wantSev:   SeverityHigh,
-				wantRec:   []string{"RSA", "quantum-vulnerable", "ML-DSA"},
+				wantSev:   SeverityCritical, // classically weak (DQ-04)
+				wantRec:   []string{"Classically weak", "RSA", "quantum-vulnerable", "ML-DSA"},
 			},
 			{
 				name:      "RSA-2048 default primitive",

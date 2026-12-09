@@ -93,7 +93,7 @@ func TestWriteHTML_SeverityAndRiskSortRanks(t *testing.T) {
 			t.Errorf("missing severity sort rank %q", want)
 		}
 	}
-	if !strings.Contains(out, `data-sort="0"><span class="badge badge-vulnerable"`) {
+	if !strings.Contains(out, `data-sort="0"><span class="chip risk-vulnerable"`) {
 		t.Error("missing quantum-risk sort rank for vulnerable")
 	}
 }

@@ -26,6 +26,8 @@ func rootCmd() *cobra.Command {
 
 	root.AddCommand(scanCmd())
 	root.AddCommand(diffCmd())
+	root.AddCommand(checkCmd())
+	root.AddCommand(inventoryCmd())
 	root.AddCommand(versionCmd())
 	root.AddCommand(enginesCmd())
 	root.AddCommand(loginCmd())

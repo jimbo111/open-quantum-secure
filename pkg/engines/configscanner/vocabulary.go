@@ -912,7 +912,11 @@ func matchCryptoParams(filePath string, kvPairs []KeyValue) []findings.UnifiedFi
 		// enabled. A value whose tokens are all unknown/excluded correctly
 		// yields nothing.
 		if kind, ok := probe.listValueKind(); ok {
+			signatureList := probe.namesSignatureList()
 			for _, a := range decomposeListKeyValue(kind, kv.Value) {
+				if signatureList && a.Primitive == "asymmetric" {
+					a.Primitive = "signature"
+				}
 				result = append(result, newConfigFinding(filePath, kv, findings.Algorithm{
 					Name:      a.Name,
 					Primitive: a.Primitive,

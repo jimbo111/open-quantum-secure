@@ -55,6 +55,8 @@ func TestBuildReportData_Compliant(t *testing.T) {
 }
 
 func TestBuildReportData_NonCompliant(t *testing.T) {
+	// After every CNSA 2.0 date, so quantum-vulnerable findings block.
+	setClock(t, 2034, time.January, 1)
 	ff := []findings.UnifiedFinding{
 		algFinding("RSA-2048", "asymmetric", 2048, findings.QRVulnerable, "immediate"),
 		algFinding("SHA-256", "hash", 256, findings.QRResistant, ""),
@@ -165,6 +167,8 @@ func TestBuildReportData_MultipleViolations(t *testing.T) {
 }
 
 func TestBuildReportData_DependencyFinding(t *testing.T) {
+	// After every CNSA 2.0 date, so quantum-vulnerable findings block.
+	setClock(t, 2034, time.January, 1)
 	ff := []findings.UnifiedFinding{
 		{
 			Dependency:    &findings.Dependency{Library: "openssl-1.0.2"},
@@ -220,6 +224,8 @@ func TestGenerateMarkdown_PassStatus(t *testing.T) {
 }
 
 func TestGenerateMarkdown_FailStatus(t *testing.T) {
+	// After every CNSA 2.0 date, so quantum-vulnerable findings block.
+	setClock(t, 2034, time.January, 1)
 	ff := []findings.UnifiedFinding{
 		algFinding("RSA-2048", "asymmetric", 2048, findings.QRVulnerable, "immediate"),
 	}
@@ -258,6 +264,8 @@ func TestGenerateMarkdown_EmptyFindings(t *testing.T) {
 }
 
 func TestGenerateMarkdown_MultipleViolations(t *testing.T) {
+	// After every CNSA 2.0 date, so quantum-vulnerable findings block.
+	setClock(t, 2034, time.January, 1)
 	ff := []findings.UnifiedFinding{
 		algFinding("RSA-2048", "asymmetric", 2048, findings.QRVulnerable, "immediate"),
 		algFinding("ECDH", "key-exchange", 0, findings.QRVulnerable, "deferred"),

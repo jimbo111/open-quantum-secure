@@ -65,13 +65,18 @@ func policyFindingLabel(f *findings.UnifiedFinding, target string) string {
 //	  ...
 //	  +106 more
 //
-// Per-finding rules other than fail-on are grouped by message. Aggregate
+// A user-defined rule ("rule:<id>") is one message too. The other
+// per-finding rules are grouped by message. Aggregate
 // violations (min-qrs, require-pqc, ...) carry no finding and print as is.
 // Every line starts with prefix.
 func printPolicyViolations(w io.Writer, prefix string, violations []policy.Violation, failOn, target string) {
 	type group struct {
-		rule, message string
-		findings      []*findings.UnifiedFinding
+		rule, message, advisory string
+		// mixed is true when the grouped violations carry different
+		// messages (a user-defined rule's generated message names each
+		// finding's algorithm).
+		mixed    bool
+		findings []*findings.UnifiedFinding
 	}
 	var groups []*group
 	var aggregates []*policy.Violation
@@ -83,14 +88,19 @@ func printPolicyViolations(w io.Writer, prefix string, violations []policy.Viola
 			continue
 		}
 		key := v.Rule + "\x00" + v.Message
-		if v.Rule == "fail-on" {
-			key = v.Rule // messages differ only by the finding's severity
+		if v.Rule == "fail-on" || strings.HasPrefix(v.Rule, policy.RulePrefix) {
+			// fail-on messages differ only by the finding's severity; a
+			// user-defined rule is one message however many algorithms
+			// it matched.
+			key = v.Rule
 		}
 		g, ok := index[key]
 		if !ok {
-			g = &group{rule: v.Rule, message: v.Message}
+			g = &group{rule: v.Rule, message: v.Message, advisory: v.Advisory}
 			index[key] = g
 			groups = append(groups, g)
+		} else if g.message != v.Message {
+			g.mixed = true
 		}
 		g.findings = append(g.findings, v.Finding)
 	}
@@ -125,6 +135,11 @@ func printPolicyViolations(w io.Writer, prefix string, violations []policy.Viola
 				}
 			}
 			head = fmt.Sprintf("%d %s at or above %s (%s)", n, noun, failOn, strings.Join(parts, ", "))
+		} else if g.mixed {
+			head = fmt.Sprintf("%d %s not allowed by this rule", n, noun)
+			if g.advisory != "" {
+				head += " (" + g.advisory + ")"
+			}
 		} else {
 			head = fmt.Sprintf("%s (%d %s)", g.message, n, noun)
 		}

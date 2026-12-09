@@ -157,6 +157,8 @@ func (e *Engine) scanConfigFile(path string) ([]findings.UnifiedFinding, error) 
 	// ingested — see detect.go).
 	case directiveConfigs[base] || isDirectivePath(path):
 		kvPairs, err = parseDirectives(data)
+	case isHAProxyConfig(path):
+		kvPairs, err = parseHAProxy(data)
 	case base == "java.security":
 		kvPairs, err = parseProperties(data)
 	case iniStyleConfConfigs[base]:

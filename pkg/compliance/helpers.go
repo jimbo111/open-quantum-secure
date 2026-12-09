@@ -295,3 +295,23 @@ func sha2StrictVerdict(upper string, keySize int) sha2Verdict {
 	}
 	return sha2OK
 }
+
+// classicallyBrokenRe matches algorithm families that are insecure today on
+// classical grounds, independent of any post-quantum schedule. "DES" also
+// covers 3DES/TDES/DESede; it cannot match AES.
+var classicallyBrokenRe = regexp.MustCompile(`MD[245]\b|MD[245][^0-9]|RIPEMD|\bSHA[-_]?1(?:$|[^0-9])|HMACSHA1(?:$|[^0-9])|DES|RC[24]|BLOWFISH|\bIDEA\b`)
+
+// classicallyBroken reports whether f is broken or disallowed today on
+// classical grounds: the classifier marked it deprecated (other than
+// pre-standard PQC, which is a migration, not a break), or its name is a
+// broken family even when the finding arrived unclassified.
+func classicallyBroken(f *findings.UnifiedFinding) bool {
+	if f.Algorithm == nil {
+		return false
+	}
+	upper := strings.ToUpper(f.Algorithm.Name)
+	if f.QuantumRisk == findings.QRDeprecated && !isPreStandardPQCName(upper) {
+		return true
+	}
+	return classicallyBrokenRe.MatchString(upper)
+}

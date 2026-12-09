@@ -147,3 +147,21 @@ func certUnresolvedKey(tmpl *x509.Certificate, pub crypto.PublicKey, signer cryp
 	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, signer) // want: crypto-go-x509-create-certificate => -
 	csr, _ := x509.CreateCertificateRequest(rand.Reader, req, signer)      // nohit: crypto-go-x509-create-certificate
 }
+
+func jwtSigning(claims jwt.Claims, method jwt.SigningMethod) {
+	t1 := jwt.NewWithClaims(jwt.SigningMethodRS256, claims) // want: crypto-go-jwt-signing-method => RSA prim=signature
+	t2 := jwt.NewWithClaims(jwt.SigningMethodPS384, claims) // want: crypto-go-jwt-signing-method => RSA prim=signature
+	t3 := jwt.NewWithClaims(jwt.SigningMethodES256, claims) // want: crypto-go-jwt-signing-method => ECDSA prim=signature
+	t4 := jwt.NewWithClaims(jwt.SigningMethodHS512, claims) // want: crypto-go-jwt-signing-method => HMAC-SHA512 prim=mac
+	t5 := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims) // want: crypto-go-jwt-signing-method => Ed25519 prim=signature
+	t6 := jwt.NewWithClaims(method, claims)                 // nohit: crypto-go-jwt-signing-method
+	t7 := jwt.SigningMethodNone                             // nohit: crypto-go-jwt-signing-method
+}
+
+func circlPQC() {
+	pk, sk, _ := mlkem768.GenerateKeyPair(rand.Reader) // want: crypto-go-circl-pqc => ML-KEM-768 prim=kem
+	pub, priv, _ := mldsa65.GenerateKey(rand.Reader)   // want: crypto-go-circl-pqc => ML-DSA-65 prim=signature
+	scheme := kyber768.Scheme()                        // want: crypto-go-circl-pqc => Kyber768 prim=kem
+	ct := make([]byte, mlkem768.CiphertextSize)        // nohit: crypto-go-circl-pqc
+	k4, _ := other.GenerateKey(rand.Reader)            // nohit: crypto-go-circl-pqc
+}

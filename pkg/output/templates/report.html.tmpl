@@ -4,511 +4,570 @@
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>OQS Scanner Report — {{.Target}}</title>
+<title>{{.Title}}</title>
 <style>
+/* oqs-tokens:start (one token set for the HTML report and the dashboard; keep both copies identical) */
+:root{
+  color-scheme:light dark;
+  --bg:#f7f7f8;--surface:#ffffff;--border:#e4e4e7;--text:#18181b;--secondary:#52525b;--accent:#2563eb;
+  --critical:#b91c1c;--critical-bg:#fef2f2;
+  --high:#c2410c;--high-bg:#fff7ed;
+  --medium:#a16207;--medium-bg:#fefce8;
+  --neutral:#52525b;--neutral-bg:#f4f4f5;
+  --safe:#15803d;--safe-bg:#f0fdf4;
+  --notice:#78350f;--notice-bg:#fffbeb;--notice-border:#d97706;
+  --radius:6px;
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#111113;--surface:#18181b;--border:#27272a;--text:#e4e4e7;--secondary:#a1a1aa;--accent:#60a5fa;
+    --critical:#f87171;--critical-bg:#2c1516;
+    --high:#fb923c;--high-bg:#2b1a0d;
+    --medium:#eab308;--medium-bg:#27200a;
+    --neutral:#a1a1aa;--neutral-bg:#27272a;
+    --safe:#4ade80;--safe-bg:#10261a;
+    --notice:#fcd34d;--notice-bg:#2a2008;--notice-border:#b45309;
+  }
+}
+/* oqs-tokens:end */
+
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body {
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background: #f8fafc;
-  color: #1e293b;
+  font-family: var(--font);
+  font-size: 14px;
+  background: var(--bg);
+  color: var(--text);
   line-height: 1.5;
-  padding: 24px;
+  padding: 24px 16px;
 }
-h1 { font-size: 1.75rem; font-weight: 700; color: #0f172a; }
-h2 { font-size: 1.125rem; font-weight: 600; color: #1e293b; margin-bottom: 12px; }
+a { color: var(--accent); }
+code, pre, .mono { font-family: var(--mono); }
+code { font-size: 0.9285em; }
+h1 { font-size: 20px; font-weight: 600; }
+h2 { font-size: 15px; font-weight: 600; margin-bottom: 12px; }
+h3 { font-size: 14px; font-weight: 600; }
 .container { max-width: 1200px; margin: 0 auto; }
-.header { margin-bottom: 24px; }
-.meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 8px;
-  font-size: 0.875rem;
-  color: #64748b;
-}
-.meta span { display: flex; align-items: center; gap: 4px; }
 .card {
-  background: #ffffff;
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04);
-  padding: 20px 24px;
-  margin-bottom: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 20px;
+  margin-bottom: 16px;
 }
+.note { font-size: 13px; color: var(--secondary); margin-bottom: 8px; }
+.muted { color: var(--secondary); }
+.count { font-weight: 400; color: var(--secondary); }
+.sr-only, caption {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* QRS Score Card */
-.score-card {
-  display: flex;
-  align-items: center;
-  gap: 24px;
+/* Header */
+.header .target { font-weight: 400; color: var(--secondary); overflow-wrap: anywhere; }
+.meta {
+  display: flex; flex-wrap: wrap; gap: 4px 20px;
+  margin-top: 8px; font-size: 13px; color: var(--secondary);
+  overflow-wrap: anywhere;
 }
-.score-number {
-  font-size: 3rem;
-  font-weight: 800;
-  color: #0f172a;
-  line-height: 1;
+.meta div { min-width: 0; }
+.meta dt { display: inline; font-weight: 600; }
+.meta dd { display: inline; }
+
+/* Partial-scan notice */
+.notice {
+  background: var(--notice-bg);
+  border: 1px solid var(--notice-border);
+  border-left-width: 4px;
+  color: var(--notice);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 16px;
 }
-.score-label { font-size: 0.875rem; color: #64748b; margin-top: 4px; }
-.grade-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.5rem;
-  font-weight: 700;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  color: #ffffff;
+.notice strong { display: block; }
+.notice code { color: inherit; }
+
+/* Score and tiles */
+.overview { display: flex; gap: 0 16px; flex-wrap: wrap; }
+.overview .score { flex: 0 0 auto; min-width: 250px; }
+.overview .risk { flex: 1 1 320px; min-width: 0; }
+.score-card { display: flex; align-items: center; gap: 20px; }
+.score-number { font-size: 40px; font-weight: 700; line-height: 1; }
+.score-number span { font-size: 18px; font-weight: 400; color: var(--secondary); }
+.score-label { font-size: 12px; color: var(--secondary); margin-top: 6px; }
+.score-na { font-size: 28px; font-weight: 600; color: var(--secondary); }
+.grade {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 48px; height: 48px; padding: 0 10px;
+  font-size: 22px; font-weight: 700;
+  border-radius: var(--radius); border: 1px solid transparent;
 }
-.score-na { font-size: 2rem; font-weight: 600; color: #94a3b8; }
+.grade-sm { min-width: 0; height: auto; padding: 0 6px; font-size: 12px; }
+.grade-good    { background: var(--safe-bg); color: var(--safe); border-color: var(--safe); }
+.grade-neutral { background: var(--neutral-bg); color: var(--text); border-color: var(--border); }
+.grade-mid     { background: var(--medium-bg); color: var(--medium); border-color: var(--medium); }
+.grade-poor    { background: var(--high-bg); color: var(--high); border-color: var(--high); }
+.grade-bad     { background: var(--critical-bg); color: var(--critical); border-color: var(--critical); }
+.grade-partial { background: transparent; color: var(--secondary); border: 2px dashed var(--secondary); }
+.grade-wrap { text-align: center; }
+.grade-caption { display: block; font-size: 12px; font-weight: 600; color: var(--secondary); margin-top: 4px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 10px; }
+.tile { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+.tile .num { font-size: 24px; font-weight: 600; line-height: 1.1; color: var(--text); }
+.tile .label { font-size: 12px; color: var(--secondary); margin-top: 4px; display: flex; align-items: center; gap: 6px; }
+
+/* Markers: one small coloured dot carries the status; numbers stay in the text colour */
+.dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--neutral); }
+.dot-vulnerable { background: var(--critical); }
+.dot-deprecated { background: var(--high); }
+.dot-weakened   { background: var(--medium); }
+.dot-safe       { background: var(--safe); }
+.dot-resistant  { background: transparent; border: 2px solid var(--safe); }
+.dot-unknown    { background: transparent; border: 2px solid var(--neutral); }
+
+/* Badges and chips */
+.badge {
+  display: inline-block; padding: 1px 8px; border-radius: var(--radius);
+  font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em;
+  white-space: nowrap; background: var(--neutral-bg); color: var(--neutral);
+}
+.badge-critical { background: var(--critical-bg); color: var(--critical); }
+.badge-high     { background: var(--high-bg); color: var(--high); }
+.badge-medium   { background: var(--medium-bg); color: var(--medium); }
+.badge-low, .badge-info, .badge-unknown { background: var(--neutral-bg); color: var(--neutral); }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 1px 8px; border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: 12px; color: var(--text); background: var(--surface);
+}
+.std { color: var(--secondary); font-size: 12px; }
+.arrow { color: var(--secondary); }
+
+/* Fix first */
+.fixfirst ol { list-style: none; counter-reset: fix; }
+.fixfirst li { counter-increment: fix; display: grid; grid-template-columns: 28px minmax(0, 1fr); padding: 8px 0; border-top: 1px solid var(--border); }
+.fixfirst li:first-child { border-top: 0; padding-top: 0; }
+.fixfirst li::before { content: counter(fix) "."; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.fixfirst .where { font-family: var(--mono); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.fixfirst .why { font-size: 12px; color: var(--secondary); margin-left: 8px; white-space: nowrap; }
+.fixfirst .what { overflow-wrap: anywhere; }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th {
+  text-align: left; padding: 0; font-size: 12px; font-weight: 600; color: var(--secondary);
+  border-bottom: 1px solid var(--border); vertical-align: bottom;
+}
+th > span, th > button { display: block; padding: 8px 10px; }
+th > button {
+  width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer;
+}
+th > button::after { content: ""; display: inline-block; margin-left: 6px; border: 4px solid transparent; vertical-align: middle; opacity: 0.45; border-top-color: currentColor; border-bottom-width: 0; }
+th > button:hover { color: var(--text); }
+th[aria-sort="ascending"] > button, th[aria-sort="descending"] > button { color: var(--text); }
+th[aria-sort="ascending"] > button::after { opacity: 1; border-top-width: 0; border-bottom: 4px solid currentColor; }
+th[aria-sort="descending"] > button::after { opacity: 1; }
+td { padding: 8px 10px; vertical-align: top; overflow-wrap: anywhere; }
+tbody.item > tr:first-child > td { border-top: 1px solid var(--border); }
+thead + tbody.item > tr:first-child > td { border-top: 0; }
+td.num, th.num > button, th.num > span { text-align: right; font-variant-numeric: tabular-nums; }
+.loc { font-family: var(--mono); font-size: 13px; }
+.no-findings { text-align: center; padding: 24px; color: var(--secondary); }
+
+col.c-sev { width: 104px; } col.c-risk { width: 200px; } col.c-effort { width: 100px; }
+col.c-loc { width: 36%; }
+col.s-num { width: 112px; } col.s-sev { width: 130px; } col.s-risk { width: 200px; } col.s-effort { width: 100px; }
+col.s-target { width: 24%; }
+col.a-dim { width: 26%; } col.a-score { width: 150px; }
+col.d-date { width: 110px; } col.d-src { width: 28%; }
+
+/* Row disclosure */
+.row-toggle {
+  font: inherit; font-weight: 600; color: var(--text); background: none; border: 0; padding: 0;
+  cursor: pointer; text-align: left; overflow-wrap: anywhere;
+}
+.row-toggle::before {
+  content: ""; display: inline-block; margin-right: 8px; vertical-align: middle;
+  border: 4px solid transparent; border-left-color: var(--secondary); border-right-width: 0;
+}
+.row-toggle[aria-expanded="true"]::before { border: 4px solid transparent; border-top-color: var(--secondary); border-bottom-width: 0; margin-right: 6px; }
+.row-toggle:hover { color: var(--accent); }
+.name-plain { font-weight: 600; }
+.to-target { display: block; margin-left: 12px; font-size: 13px; }
+tr.detail { display: none; }
+tr.detail.open { display: table-row; }
+tr.detail > td { padding: 4px 10px 14px 22px; }
+.detail-body { border-left: 2px solid var(--border); padding-left: 14px; }
+.detail-body dl { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 12px; font-size: 13px; }
+.detail-body dt { color: var(--secondary); }
+.detail-body dd { min-width: 0; overflow-wrap: anywhere; }
+.guidance p { max-width: 90ch; }
+.snippet { margin-top: 10px; }
+.snippet-title { font-size: 13px; font-weight: 600; }
+.snippet-label { font-size: 12px; color: var(--secondary); margin: 6px 0 2px; }
+pre {
+  background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 8px 10px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+pre.after { border-left: 3px solid var(--safe); }
+.flow-step { font-size: 12.5px; }
+
+/* Occurrences disclosure */
+details.occurrences > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+details.occurrences > summary:hover { color: var(--accent); }
 
 /* Crypto-agility */
-table.agility td { white-space: normal; max-width: none; overflow: visible; text-overflow: unset; }
-table.agility td.agility-score { white-space: nowrap; font-weight: 700; }
-.agility-bar { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: #e2e8f0; vertical-align: middle; margin-right: 8px; overflow: hidden; }
-.agility-bar span { display: block; height: 100%; }
-.agility-evidence { margin: 6px 0 0; padding-left: 18px; color: #64748b; font-size: 0.8125rem; }
-.agility-actions { margin: 8px 0 0; padding-left: 22px; }
-.agility-actions li { margin-bottom: 6px; }
-.agility-na { color: #94a3b8; font-weight: 600; }
+.bar { display: inline-block; width: 80px; height: 6px; border-radius: 3px; background: var(--neutral-bg); vertical-align: middle; margin-right: 8px; overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--neutral); }
+.bar-good span { background: var(--safe); }
+.bar-mid span  { background: var(--medium); }
+.bar-bad span  { background: var(--critical); }
+.agility-score { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.evidence { margin: 6px 0 0; padding-left: 18px; color: var(--secondary); font-size: 13px; }
+.actions { margin: 8px 0 0; padding-left: 22px; }
+.actions li { margin-bottom: 6px; }
 
-/* Risk Breakdown */
-.risk-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.risk-box {
-  flex: 1;
-  min-width: 120px;
-  text-align: center;
-  padding: 16px 12px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-}
-.risk-box .count {
-  font-size: 2rem;
-  font-weight: 700;
-  line-height: 1;
-}
-.risk-box .label {
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-top: 4px;
-  color: #64748b;
-}
-.risk-vulnerable { border-top: 3px solid #ef4444; }
-.risk-vulnerable .count { color: #ef4444; }
-.risk-weakened { border-top: 3px solid #f97316; }
-.risk-weakened .count { color: #f97316; }
-.risk-safe { border-top: 3px solid #22c55e; }
-.risk-safe .count { color: #22c55e; }
-.risk-resistant { border-top: 3px solid #3b82f6; }
-.risk-resistant .count { color: #3b82f6; }
-.risk-deprecated { border-top: 3px solid #94a3b8; }
-.risk-deprecated .count { color: #94a3b8; }
-
-/* Findings Table */
-.table-wrapper { overflow-x: auto; }
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-th {
-  text-align: left;
-  padding: 10px 12px;
-  background: #f1f5f9;
-  font-weight: 600;
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #64748b;
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-  border-bottom: 2px solid #e2e8f0;
-}
-th:hover { background: #e2e8f0; }
-th.sort-asc::after { content: ' \2191'; color: #3b82f6; }
-th.sort-desc::after { content: ' \2193'; color: #3b82f6; }
-td {
-  padding: 10px 12px;
-  border-bottom: 1px solid #f1f5f9;
-  vertical-align: top;
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-td:nth-child(6) {
-  max-width: none;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: unset;
-  min-width: 200px;
-}
-td:nth-child(7) {
-  max-width: none;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: unset;
-  min-width: 200px;
-}
-tr:last-child td { border-bottom: none; }
-tr:nth-child(even) { background: #f8fafc; }
-tr:hover td { background: #eff6ff; }
-.no-findings {
-  text-align: center;
-  padding: 32px;
-  color: #64748b;
-  font-size: 0.875rem;
+/* Phone: every table row becomes a stacked block */
+@media (max-width: 719px) {
+  body { padding: 12px 8px; }
+  .card { padding: 14px 12px; }
+  .overview .score { flex: 1 1 100%; }
+  table, tbody, tr { display: block; width: 100%; }
+  tbody.item > tr:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+  td { display: block; flex: 0 1 auto; min-width: 0; }
+  td.full { flex: 1 1 100%; }
+  td.grow { flex: 1 1 0; }
+  colgroup { display: none; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+  tbody.item { padding: 10px 0; border-top: 1px solid var(--border); }
+  thead + tbody.item { border-top: 0; padding-top: 0; }
+  tbody.item > tr:first-child > td { border-top: 0; }
+  td, tr.detail > td { padding: 2px 0; }
+  td.num { text-align: left; }
+  td[data-label]::before { content: attr(data-label) ": "; color: var(--secondary); font-size: 12px; }
+  td:empty { display: none; }
+  tr.detail { display: none; }
+  tr.detail.open { display: block; }
+  tr.detail > td { padding-top: 8px; }
+  .detail-body dl { grid-template-columns: 1fr; gap: 0; }
+  .detail-body dd { margin-bottom: 6px; }
+  .to-target { margin-left: 12px; }
+  .fixfirst .why { display: block; margin-left: 0; white-space: normal; }
 }
 
-/* Risk / severity badges */
-.badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 9999px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-.badge-vulnerable { background: #fee2e2; color: #991b1b; }
-.badge-weakened   { background: #ffedd5; color: #9a3412; }
-.badge-safe       { background: #dcfce7; color: #166534; }
-.badge-resistant  { background: #dbeafe; color: #1e40af; }
-.badge-deprecated { background: #f1f5f9; color: #475569; }
-.badge-unknown    { background: #f1f5f9; color: #64748b; }
-.badge-critical   { background: #fee2e2; color: #991b1b; }
-.badge-high       { background: #ffedd5; color: #9a3412; }
-.badge-medium     { background: #fef9c3; color: #854d0e; }
-.badge-low        { background: #dcfce7; color: #166534; }
-.badge-info       { background: #f0f9ff; color: #075985; }
-.badge-reachable   { background: #fef3c7; color: #92400e; }
-.badge-unreachable { background: #f1f5f9; color: #475569; }
-.badge-hndl-immediate { background: #fee2e2; color: #991b1b; }
-.badge-hndl-deferred  { background: #fef9c3; color: #854d0e; }
-.badge-effort-complex  { background: #fee2e2; color: #991b1b; }
-.badge-effort-moderate { background: #fef9c3; color: #854d0e; }
-.badge-effort-simple   { background: #dcfce7; color: #166534; }
-.note { font-size: 0.8125rem; color: #64748b; margin-bottom: 8px; }
-.std { color: #64748b; font-size: 0.75rem; }
-details.occurrences > summary { font-size: 0.875rem; margin-bottom: 8px; }
-
-/* Data Flow */
-details { margin-top: 6px; }
-summary {
-  cursor: pointer;
-  font-size: 0.75rem;
-  color: #3b82f6;
-  font-weight: 500;
-}
-summary:hover { text-decoration: underline; }
-.flow-path {
-  margin-top: 8px;
-  padding-left: 12px;
-  border-left: 2px solid #e2e8f0;
-}
-.flow-step {
-  font-size: 0.75rem;
-  padding: 3px 0;
-  color: #475569;
-}
-.flow-step .step-loc { font-weight: 600; color: #1e293b; font-family: monospace; }
-.flow-step .step-msg { margin-left: 6px; }
-
-/* CNSA Timeline */
-.timeline-box {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 8px;
-  padding: 16px 20px;
-}
-.timeline-box h3 { font-size: 0.875rem; font-weight: 600; color: #1e40af; margin-bottom: 8px; }
-.timeline-items { display: flex; flex-wrap: wrap; gap: 16px; }
-.timeline-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.875rem;
-}
-.timeline-year {
-  font-weight: 700;
-  font-size: 1rem;
-  color: #1e40af;
-  min-width: 36px;
-}
-.timeline-desc { color: #1e293b; }
-.timeline-link { display: block; margin-top: 8px; font-size: 0.8rem; color: #3b82f6; }
-.timeline-link:hover { text-decoration: underline; }
 @media print {
-  body { font-size: 11px; }
-  .card, .risk-box { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  th { background: #f1f5f9 !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .badge { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  td { white-space: normal; max-width: none; }
-  pre { background: #f8f8f8 !important; color: #111 !important; border: 1px solid #ccc !important; }
+  :root {
+    --bg:#ffffff;--surface:#ffffff;--border:#d4d4d8;--text:#18181b;--secondary:#52525b;--accent:#18181b;
+    --critical:#b91c1c;--critical-bg:#fef2f2;--high:#c2410c;--high-bg:#fff7ed;--medium:#a16207;--medium-bg:#fefce8;
+    --neutral:#52525b;--neutral-bg:#f4f4f5;--safe:#15803d;--safe-bg:#f0fdf4;
+    --notice:#78350f;--notice-bg:#fffbeb;--notice-border:#d97706;
+  }
+  body { font-size: 11px; padding: 0; }
+  .card, .notice, .badge, .grade, .dot, .bar { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .card { break-inside: auto; }
+  table { table-layout: fixed; width: 100%; }
+  tbody.item { break-inside: avoid; }
+  tr.detail { display: table-row !important; }
+  .row-toggle::before, th > button::after { display: none; }
+  a { text-decoration: none; }
 }
 </style>
+<noscript><style>tr.detail { display: table-row; }</style></noscript>
 </head>
 <body>
-<div class="container">
+<main class="container">
 
-  <!-- Header -->
-  <div class="card header">
-    <h1>OQS Scanner Report</h1>
-    <div class="meta">
-      <span><strong>Version:</strong>&nbsp;{{.Version}}</span>
-      <span><strong>Target:</strong>&nbsp;{{.Target}}</span>
-      <span><strong>Generated:</strong>&nbsp;{{now}}</span>
-      {{if .ScanDuration}}<span><strong>Duration:</strong>&nbsp;{{.ScanDuration}}</span>{{end}}
-      <span><strong>Engines:</strong>&nbsp;{{joinStrings .Engines ", "}}</span>
-    </div>
+  <header class="card header">
+    <h1>OQS Scanner Report <span class="target" title="{{.Target}}">{{.TargetName}}</span></h1>
+    <dl class="meta">
+      <div><dt>Target</dt> <dd>{{.Target}}</dd></div>
+      <div><dt>Generated</dt> <dd>{{.Generated}}</dd></div>
+      {{if .ScanDuration}}<div><dt>Duration</dt> <dd>{{.ScanDuration}}</dd></div>{{end}}
+      <div><dt>Engines</dt> <dd>{{joinStrings .Engines ", "}}</dd></div>
+      <div><dt>Version</dt> <dd>{{.Version}}</dd></div>
+    </dl>
+  </header>
+
+  {{if .Partial}}
+  <div class="notice" role="note" id="partial-notice">
+    <strong>Partial scan: source code was not analysed ({{.PartialReason}}).</strong>
+    This score covers config, key and dependency files only, so it can look better than the code deserves.
+    Run <code>oqs-scanner engines doctor</code> to see which source engines are missing, install one with <code>oqs-scanner engines install</code>, then scan again.
   </div>
+  {{end}}
 
-  <!-- QRS Score + Risk Breakdown -->
-  <div style="display:flex; gap:20px; flex-wrap:wrap;">
-
-    <!-- QRS Score Card -->
-    <div class="card" style="flex:0 0 auto; min-width:240px;">
-      <h2>Quantum Readiness Score</h2>
+  <div class="overview">
+    <section class="card score" aria-labelledby="h-score">
+      <h2 id="h-score">Quantum Readiness Score</h2>
       {{with .QRS}}
       <div class="score-card">
         <div>
-          <div class="score-number">{{.Score}}<span style="font-size:1.5rem;color:#94a3b8;">/100</span></div>
-          <div class="score-label">Quantum Readiness Score</div>
+          <div class="score-number">{{.Score}}<span>/100</span></div>
+          <div class="score-label">{{if $.Partial}}Partial score: config, key and dependency files only{{else}}0 is worst, 100 is best{{end}}</div>
         </div>
-        <div class="grade-badge" style="background:{{gradeColor .Grade}}" aria-label="Grade {{.Grade}}">{{.Grade}}</div>
+        <div class="grade-wrap">
+          <div class="grade grade-{{$.GradeClass}}" aria-label="Grade {{.Grade}}{{if $.Partial}} (partial){{end}}">{{.Grade}}</div>
+          {{if $.Partial}}<span class="grade-caption">Partial</span>{{end}}
+        </div>
       </div>
       {{else}}
       <div class="score-card">
         <div class="score-na">N/A</div>
       </div>
       {{end}}
-    </div>
+    </section>
 
-    <!-- Risk Breakdown -->
-    <div class="card" style="flex:1; min-width:320px;">
-      <h2>Risk Breakdown</h2>
-      <div class="risk-grid">
-        <div class="risk-box risk-vulnerable">
-          <div class="count">{{.Summary.QuantumVulnerable}}</div>
-          <div class="label">Vulnerable</div>
+    <section class="card risk" aria-labelledby="h-risk">
+      <h2 id="h-risk">Risk Breakdown</h2>
+      <div class="tiles">
+        {{range .Tiles}}
+        <div class="tile">
+          <div class="num">{{.Count}}</div>
+          <div class="label"><span class="dot dot-{{.Class}}"></span>{{.Label}}</div>
         </div>
-        <div class="risk-box risk-weakened">
-          <div class="count">{{.Summary.QuantumWeakened}}</div>
-          <div class="label">Weakened</div>
-        </div>
-        <div class="risk-box risk-safe">
-          <div class="count">{{.Summary.QuantumSafe}}</div>
-          <div class="label">Safe</div>
-        </div>
-        <div class="risk-box risk-resistant">
-          <div class="count">{{.Summary.QuantumResistant}}</div>
-          <div class="label">Resistant</div>
-        </div>
-        <div class="risk-box risk-deprecated">
-          <div class="count">{{.Summary.Deprecated}}</div>
-          <div class="label">Deprecated</div>
-        </div>
+        {{end}}
       </div>
-    </div>
+    </section>
   </div>
 
-  <!-- Crypto-agility: how hard the inventory is to migrate -->
+  {{if .FixFirst}}
+  <section class="card fixfirst" id="fix-first" aria-labelledby="h-fix">
+    <h2 id="h-fix">Fix first</h2>
+    <p class="note">One edit per location. Ranked by harvest-now-decrypt-later exposure, then severity, then how many findings the edit clears.</p>
+    <ol>
+      {{range .FixFirst}}
+      <li>
+        <div>
+          <span class="where">{{.Location}}</span><span class="why">{{.Summary}}</span>
+          <div class="what">{{.Change 8}}</div>
+        </div>
+      </li>
+      {{end}}
+    </ol>
+  </section>
+  {{end}}
+
   {{with .Agility}}
-  <div class="card" id="crypto-agility">
-    <h2>Crypto-agility</h2>
+  <section class="card" id="crypto-agility" aria-labelledby="h-agility">
+    <h2 id="h-agility">Crypto-agility</h2>
     <p class="note">How hard is this cryptography to replace? Each dimension is scored 0&ndash;100 from the evidence listed; a dimension the scan could not observe is marked &ldquo;not assessed&rdquo; and left out of the overall score.
-      {{if .Assessed}}Overall: <strong>{{.Score}}/100</strong> <span class="badge" style="background:{{gradeColor .Grade}};color:#fff">{{.Grade}}</span>{{else}}Overall: <span class="agility-na">not assessed</span> (nothing to assess beyond inventory coverage).{{end}}</p>
-    <div class="table-wrapper">
-      <table class="agility">
-        <thead><tr><th>Dimension</th><th>Score</th><th>Evidence</th></tr></thead>
-        <tbody>
-        {{range .Dimensions}}
-          <tr>
-            <td><strong>{{.Name}}</strong></td>
-            {{if .Assessed}}
-            <td class="agility-score"><span class="agility-bar"><span style="width:{{.Score}}%;background:{{agilityColor .Score}}"></span></span>{{.Score}}</td>
-            <td>{{.Summary}}
-              {{if .Evidence}}<ul class="agility-evidence">{{range .Evidence}}<li>{{.}}</li>{{end}}</ul>{{end}}</td>
-            {{else}}
-            <td class="agility-score"><span class="agility-na">not assessed</span></td>
-            <td>{{.Reason}}</td>
-            {{end}}
-          </tr>
-        {{end}}
-        </tbody>
-      </table>
-    </div>
+      {{if .Assessed}}Overall: <strong>{{.Score}}/100</strong> <span class="grade grade-sm grade-{{gradeClass .Grade false $.HasCritical}}">{{.Grade}}</span>{{else}}Overall: <strong>not assessed</strong> (nothing to assess beyond inventory coverage).{{end}}</p>
+    <table class="agility">
+      <caption>Crypto-agility score by dimension</caption>
+      <colgroup><col class="a-dim"><col class="a-score"><col></colgroup>
+      <thead><tr><th scope="col"><span>Dimension</span></th><th scope="col"><span>Score</span></th><th scope="col"><span>Evidence</span></th></tr></thead>
+      {{range .Dimensions}}
+      <tbody class="item">
+        <tr>
+          <td class="full"><strong>{{.Name}}</strong></td>
+          {{if .Assessed}}
+          <td class="agility-score"><span class="bar bar-{{agilityBar .Score}}"><span style="width:{{.Score}}%"></span></span>{{.Score}}</td>
+          <td class="full">{{.Summary}}
+            {{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li>{{.}}</li>{{end}}</ul>{{end}}</td>
+          {{else}}
+          <td class="agility-score muted">not assessed</td>
+          <td class="full">{{.Reason}}</td>
+          {{end}}
+        </tr>
+      </tbody>
+      {{end}}
+    </table>
     {{if .Actions}}
-    <h3 style="margin-top:16px;font-size:0.9375rem;">Top actions</h3>
-    <ol class="agility-actions">
-      {{range .Actions}}<li>{{.Action}}{{if .Evidence}} <span style="color:#64748b;font-size:0.8125rem;">({{joinStrings .Evidence ", "}})</span>{{end}}</li>{{end}}
+    <h3 style="margin-top:16px">Top actions</h3>
+    <ol class="actions">
+      {{range .Actions}}<li>{{.Action}}{{if .Evidence}} <span class="std">({{joinStrings .Evidence ", "}})</span>{{end}}</li>{{end}}
     </ol>
     {{end}}
-    <p class="note" style="margin-top:12px;">{{.Method}}</p>
-  </div>
+    <p class="note" style="margin-top:12px">{{.Method}}</p>
+  </section>
   {{end}}
 
-  <!-- Executive summary: one row per algorithm / library -->
   {{if .Groups}}
-  <div class="card">
-    <h2>Migration summary by algorithm</h2>
-    <p class="note">Each row groups every occurrence of one algorithm or library, most severe first. "Migrate to" is the recommended post-quantum replacement.</p>
-    <div class="table-wrapper">
-      <table id="algorithm-summary" class="sortable">
-        <thead>
-          <tr>
-            <th data-col="0">Algorithm</th>
-            <th data-col="1">Occurrences</th>
-            <th data-col="2">Files</th>
-            <th data-col="3">Worst severity</th>
-            <th data-col="4">Quantum risk</th>
-            <th data-col="5">Migrate to</th>
-            <th data-col="6">HNDL / effort</th>
-          </tr>
-        </thead>
-        <tbody>
-          {{range .Groups}}
-          <tr>
-            <td>{{.Name}}</td>
-            <td data-sort="{{.Count}}">{{.Count}}</td>
-            <td data-sort="{{.Files}}">{{.Files}}</td>
-            <td data-sort="{{sevRank .WorstSeverity}}"><span class="badge badge-{{sevColor .WorstSeverity}}">{{if .WorstSeverity}}{{.WorstSeverity}}{{else}}&mdash;{{end}}</span></td>
-            <td data-sort="{{riskRank .WorstRisk}}"><span class="badge badge-{{riskColor .WorstRisk}}">{{riskLabel .WorstRisk}}</span></td>
-            <td>{{if .TargetAlgorithm}}<strong>{{.TargetAlgorithm}}</strong>{{if .TargetStandard}} <span class="std">({{.TargetStandard}})</span>{{end}}{{else}}&mdash;{{end}}</td>
-            <td>{{if .HNDLRisk}}<span class="badge badge-hndl-{{.HNDLRisk}}">HNDL {{.HNDLRisk}}</span>{{end}} {{if .MigrationEffort}}<span class="badge badge-effort-{{.MigrationEffort}}">{{.MigrationEffort}}</span>{{end}}</td>
-          </tr>
-          {{end}}
-        </tbody>
-      </table>
-    </div>
+  <section class="card" aria-labelledby="h-summary">
+    <h2 id="h-summary">Migration summary by algorithm</h2>
+    <p class="note">One row per algorithm or library, most severe first. Open a row for the migration guidance; it is shown here once instead of on every occurrence.</p>
+    <table id="algorithm-summary" class="sortable">
+      <caption>Findings grouped by algorithm, with the recommended replacement</caption>
+      <colgroup><col><col class="s-num"><col class="s-num"><col class="s-sev"><col class="s-risk"><col class="s-target"><col class="s-effort"></colgroup>
+      <thead>
+        <tr>
+          <th scope="col" data-col="0"><button type="button">Algorithm</button></th>
+          <th scope="col" data-col="1" class="num"><button type="button">Occurrences</button></th>
+          <th scope="col" data-col="2" class="num"><button type="button">Files</button></th>
+          <th scope="col" data-col="3"><button type="button">Worst severity</button></th>
+          <th scope="col" data-col="4"><button type="button">Quantum risk</button></th>
+          <th scope="col" data-col="5"><button type="button">Migrate to</button></th>
+          <th scope="col" data-col="6"><button type="button">Effort</button></th>
+        </tr>
+      </thead>
+      {{range .Groups}}
+      <tbody class="item">
+        <tr>
+          <td class="full" data-sort="{{.Name}}">{{if .HasGuidance}}<button type="button" class="row-toggle" aria-expanded="false" aria-controls="{{.Anchor}}">{{.Name}}</button>{{else}}<span class="name-plain">{{.Name}}</span>{{end}}</td>
+          <td class="num" data-label="Occurrences" data-sort="{{.Count}}">{{.Count}}</td>
+          <td class="num" data-label="Files" data-sort="{{.Files}}">{{.Files}}</td>
+          <td data-sort="{{sevRank .WorstSeverity}}"><span class="badge badge-{{sevColor .WorstSeverity}}">{{if .WorstSeverity}}{{.WorstSeverity}}{{else}}&mdash;{{end}}</span></td>
+          <td data-sort="{{riskRank .WorstRisk}}"><span class="chip"><span class="dot dot-{{riskColor .WorstRisk}}"></span>{{riskLabel .WorstRisk}}{{if eq .HNDLRisk "immediate"}} &middot; HNDL now{{else if eq .HNDLRisk "deferred"}} &middot; HNDL later{{end}}</span></td>
+          <td class="full" data-label="Migrate to" data-sort="{{.TargetAlgorithm}}">{{if .TargetAlgorithm}}<strong>{{.TargetAlgorithm}}</strong>{{if .TargetStandard}} <span class="std">({{.TargetStandard}})</span>{{end}}{{else}}&mdash;{{end}}</td>
+          <td data-label="Effort" data-sort="{{.MigrationEffort}}">{{if .MigrationEffort}}{{effortText .MigrationEffort}}{{else}}&mdash;{{end}}</td>
+        </tr>
+        {{if .HasGuidance}}
+        <tr class="detail" id="{{.Anchor}}">
+          <td colspan="7">
+            <div class="detail-body guidance">
+              <h3>How to migrate {{.Name}}</h3>
+              {{if .Recommendation}}<p>{{.Recommendation}}</p>{{end}}
+              {{range .Snippets}}
+              <div class="snippet">
+                <div class="snippet-title">{{.Language}}: {{.Explanation}}</div>
+                <div class="snippet-label">Before</div>
+                <pre>{{.Before}}</pre>
+                <div class="snippet-label">After</div>
+                <pre class="after">{{.After}}</pre>
+              </div>
+              {{end}}
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+      {{end}}
+    </table>
     {{if .GroupsTruncated}}<p class="note">{{.GroupsTruncated}} further algorithms are not shown; see the JSON or CSV output.</p>{{end}}
-  </div>
+  </section>
   {{end}}
 
-  <!-- Findings Table -->
-  <div class="card">
-    <h2>Findings <span style="font-weight:400;color:#64748b;font-size:0.9rem;">({{.Summary.TotalFindings}} total)</span></h2>
+  <section class="card" aria-labelledby="h-findings">
+    <h2 id="h-findings">Findings <span class="count">({{.Summary.TotalFindings}} total)</span></h2>
     {{if .Rows}}
     {{if .RowsTruncated}}<p class="note">This report is showing the {{.MaxRows}} most severe of {{len .Findings}} occurrences ({{.RowsTruncated}} not shown). Use <code>--format json</code> or <code>--format csv</code> for the full list.</p>{{end}}
     <details class="occurrences"{{if le (len .Rows) 200}} open{{end}}>
-    <summary>Show {{len .Rows}} individual occurrences</summary>
-    <div class="table-wrapper">
-      <table id="findings-table" class="sortable">
-        <thead>
-          <tr>
-            <th data-col="0">File</th>
-            <th data-col="1">Line</th>
-            <th data-col="2">Identifier</th>
-            <th data-col="3">Quantum Risk</th>
-            <th data-col="4">Severity</th>
-            <th data-col="5">Recommendation</th>
-            <th data-col="6">Migrate to</th>
-            <th data-col="7">Migration</th>
-            <th data-col="8">Confidence</th>
-            <th data-col="9">Engine</th>
-            <th data-col="10">Corroborated By</th>
-            <th data-col="11">Reachable</th>
-          </tr>
-        </thead>
-        <tbody>
-          {{range .Rows}}
-          <tr>
-            <td title="{{.Location.File}}">{{shortPath .Location.File}}</td>
-            <td data-sort="{{.Location.Line}}">{{if gt .Location.Line 0}}{{.Location.Line}}{{else}}-{{end}}</td>
-            <td data-sort="{{if .Algorithm}}{{.Algorithm.Name}}{{else if .Dependency}}{{.Dependency.Library}}{{else}}{{.RawIdentifier}}{{end}}">
-              {{if .Algorithm}}{{.Algorithm.Name}}{{else if .Dependency}}{{.Dependency.Library}}{{else}}{{.RawIdentifier}}{{end}}
-              {{if hasFlowPath .DataFlowPath}}
-              <details>
-                <summary>data flow ({{len .DataFlowPath}} steps)</summary>
-                <div class="flow-path">
+    <summary>Occurrences ({{len .Rows}})</summary>
+    <table id="findings-table" class="sortable">
+      <caption>Every occurrence, with severity, migration target, location, risk and effort</caption>
+      <colgroup><col class="c-sev"><col><col class="c-loc"><col class="c-risk"><col class="c-effort"></colgroup>
+      <thead>
+        <tr>
+          <th scope="col" data-col="0"><button type="button">Severity</button></th>
+          <th scope="col" data-col="1"><button type="button">Algorithm &rarr; Target</button></th>
+          <th scope="col" data-col="2"><button type="button">Location</button></th>
+          <th scope="col" data-col="3"><button type="button">Risk</button></th>
+          <th scope="col" data-col="4"><button type="button">Effort</button></th>
+        </tr>
+      </thead>
+      {{range .Rows}}
+      <tbody class="item">
+        <tr>
+          <td data-sort="{{sevRank .Severity}}"><span class="badge badge-{{sevColor .Severity}}">{{if .Severity}}{{.Severity}}{{else}}unrated{{end}}</span></td>
+          <td class="grow" data-sort="{{.Name}}">
+            <button type="button" class="row-toggle" aria-expanded="false" aria-controls="f-{{.Idx}}">{{.Name}}</button>
+            {{if .TargetAlgorithm}}<span class="to-target"><span class="arrow">&rarr;</span> {{.TargetAlgorithm}}{{if .TargetStandard}} <span class="std">({{.TargetStandard}})</span>{{end}}</span>{{end}}
+          </td>
+          <td class="loc full" data-sort="{{.LocFull}}" title="{{.LocFull}}">{{.LocShort}}</td>
+          <td data-sort="{{riskRank .QuantumRisk}}"><span class="chip risk-{{.RiskClass}}" aria-label="Quantum risk: {{.RiskText}}"><span class="dot dot-{{.RiskClass}}"></span>{{.RiskText}}</span></td>
+          <td data-label="Effort" data-sort="{{.MigrationEffort}}">{{.EffortText}}</td>
+        </tr>
+        <tr class="detail" id="f-{{.Idx}}">
+          <td colspan="5">
+            <div class="detail-body">
+              <dl>
+                {{if .GuideAnchor}}<dt>Guidance</dt><dd><a class="guide-link" href="#{{.GuideAnchor}}">See {{.Name}} guidance</a></dd>{{end}}
+                {{if .OwnRecommendation}}<dt>Recommendation</dt><dd>{{.OwnRecommendation}}</dd>{{end}}
+                <dt>Location</dt><dd class="mono">{{.Location.File}}{{if .Location.InnerPath}}!{{.Location.InnerPath}}{{end}}{{if gt .Location.Line 0}}:{{.Location.Line}}{{end}}</dd>
+                <dt>Confidence</dt><dd>{{if .Confidence}}{{.Confidence}}{{else}}&mdash;{{end}}</dd>
+                <dt>Engine</dt><dd>{{if .SourceEngine}}{{.SourceEngine}}{{else}}&mdash;{{end}}</dd>
+                <dt>Corroborated by</dt><dd>{{if .CorroboratedBy}}{{joinStrings .CorroboratedBy ", "}}{{else}}&mdash;{{end}}</dd>
+                <dt>Reachable</dt><dd class="reach-{{reachBadge .Reachable}}">{{reachLabel .Reachable}}</dd>
+                {{if hasFlowPath .DataFlowPath}}
+                <dt>Data flow ({{len .DataFlowPath}} steps)</dt>
+                <dd class="flow-path">
                   {{range .DataFlowPath}}
-                  <div class="flow-step">
-                    <span class="step-loc">{{.File}}:{{.Line}}</span>
-                    {{if .Message}}<span class="step-msg">&#8212; {{.Message}}</span>{{end}}
-                  </div>
+                  <div class="flow-step"><span class="mono">{{.File}}:{{.Line}}</span>{{if .Message}} &#8212; {{.Message}}{{end}}</div>
                   {{end}}
-                </div>
-              </details>
+                </dd>
+                {{end}}
+              </dl>
+              {{with .MigrationSnippet}}
+              <div class="snippet">
+                <div class="snippet-title">Migration example ({{.Language}}): {{.Explanation}}</div>
+                <div class="snippet-label">Before</div>
+                <pre>{{.Before}}</pre>
+                <div class="snippet-label">After</div>
+                <pre class="after">{{.After}}</pre>
+              </div>
               {{end}}
-            </td>
-            <td data-sort="{{riskRank .QuantumRisk}}"><span class="badge badge-{{riskColor .QuantumRisk}}" aria-label="Quantum risk: {{riskLabel .QuantumRisk}}">{{riskLabel .QuantumRisk}}</span></td>
-            <td data-sort="{{sevRank .Severity}}"><span class="badge badge-{{sevColor .Severity}}">{{.Severity}}</span></td>
-            <td data-sort="{{if .Recommendation}}{{.Recommendation}}{{end}}" title="{{if .Recommendation}}{{.Recommendation}}{{end}}">{{if .Recommendation}}{{.Recommendation}}{{else}}&mdash;{{end}}</td>
-            <td data-sort="{{.TargetAlgorithm}}">{{if .TargetAlgorithm}}{{.TargetAlgorithm}}{{if .TargetStandard}} <span class="std">({{.TargetStandard}})</span>{{end}}{{else}}&mdash;{{end}}{{if .HNDLRisk}} <span class="badge badge-hndl-{{.HNDLRisk}}">HNDL {{.HNDLRisk}}</span>{{end}}{{if .MigrationEffort}} <span class="badge badge-effort-{{.MigrationEffort}}">{{.MigrationEffort}}</span>{{end}}</td>
-            <td data-sort="{{if .MigrationSnippet}}1{{else}}0{{end}}">
-              {{if .MigrationSnippet}}
-              <details>
-                <summary>{{.MigrationSnippet.Language}}: {{.MigrationSnippet.Explanation}}</summary>
-                <div style="margin-top:0.5rem;">
-                  <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:0.25rem;">Before:</div>
-                  <pre style="background:#1e293b;color:#e2e8f0;padding:0.5rem;border-radius:4px;font-size:0.8125rem;overflow-x:auto;">{{.MigrationSnippet.Before}}</pre>
-                  <div style="font-size:0.75rem;color:#94a3b8;margin:0.25rem 0;">After:</div>
-                  <pre style="background:#022c22;color:#6ee7b7;padding:0.5rem;border-radius:4px;font-size:0.8125rem;overflow-x:auto;">{{.MigrationSnippet.After}}</pre>
-                </div>
-              </details>
-              {{else}}&mdash;{{end}}
-            </td>
-            <td>{{.Confidence}}</td>
-            <td>{{.SourceEngine}}</td>
-            <td data-sort="{{if .CorroboratedBy}}{{joinStrings .CorroboratedBy ","}}{{end}}">{{if .CorroboratedBy}}{{joinStrings .CorroboratedBy ", "}}{{else}}&mdash;{{end}}</td>
-            <td data-sort="{{reachSort .Reachable}}"><span class="badge badge-{{reachBadge .Reachable}}">{{reachLabel .Reachable}}</span></td>
-          </tr>
-          {{end}}
-        </tbody>
-      </table>
-    </div>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+      {{end}}
+    </table>
     </details>
     {{else}}
     <div class="no-findings">No findings detected.</div>
     {{end}}
-  </div>
+  </section>
 
-  <!-- CNSA 2.0 Timeline (NSA CSI on CNSA 2.0, May 2025 update) -->
-  <div class="timeline-box">
-    <h3>CNSA 2.0 Migration Timeline</h3>
-    <div class="timeline-items">
-      <div class="timeline-item">
-        <span class="timeline-year">2025</span>
-        <span class="timeline-desc">Begin transition: software/firmware signing, web browsers + servers, cloud services</span>
-      </div>
-      <div class="timeline-item">
-        <span class="timeline-year">2026</span>
-        <span class="timeline-desc">Begin transition: traditional networking equipment</span>
-      </div>
-      <div class="timeline-item">
-        <span class="timeline-year">2027</span>
-        <span class="timeline-desc">Begin transition: operating systems, niche / custom apps + infrastructure</span>
-      </div>
-      <div class="timeline-item">
-        <span class="timeline-year">2030</span>
-        <span class="timeline-desc">Complete transition: software/firmware signing + traditional networking</span>
-      </div>
-      <div class="timeline-item">
-        <span class="timeline-year">2033</span>
-        <span class="timeline-desc">Complete transition: web + cloud, operating systems, niche / custom apps + infrastructure</span>
-      </div>
-    </div>
-    <a class="timeline-link" href="https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF" target="_blank" rel="noopener noreferrer">
-      NSA CNSA 2.0 Reference (PDF)
-    </a>
-  </div>
+  {{if .Deadlines}}
+  <section class="card" id="deadlines" aria-labelledby="h-deadlines">
+    <h2 id="h-deadlines">Deadlines</h2>
+    <p class="note">Dates still ahead of this scan, as evaluated by <code>--compliance us-eo-14412</code> and <code>--compliance cnsa-2.0</code>. They apply to US federal and national security systems; check which, if any, bind you.</p>
+    <table class="deadlines">
+      <caption>Upcoming post-quantum migration deadlines and their sources</caption>
+      <colgroup><col class="d-date"><col><col class="d-src"></colgroup>
+      <thead><tr><th scope="col"><span>Date</span></th><th scope="col"><span>Requirement</span></th><th scope="col"><span>Source</span></th></tr></thead>
+      {{range .Deadlines}}
+      <tbody class="item">
+        <tr>
+          <td class="mono">{{.Date}}</td>
+          <td class="full">{{.Description}}</td>
+          <td class="full" data-label="Source">{{.Source}}</td>
+        </tr>
+      </tbody>
+      {{end}}
+    </table>
+  </section>
+  {{end}}
 
-</div>
+</main>
 
 <script>
 (function() {
-  // Sort keys are read once per sort into an array (row.cells is O(1)),
-  // instead of querying the DOM inside the comparator.
-  function sortKey(row, col) {
-    var cell = row.cells[col];
+  // Row disclosure: a button in the row opens the detail row below it.
+  function setOpen(btn, open) {
+    var row = document.getElementById(btn.getAttribute('aria-controls'));
+    if (!row) return;
+    row.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  document.addEventListener('click', function(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var btn = t.closest('.row-toggle');
+    if (btn) {
+      setOpen(btn, btn.getAttribute('aria-expanded') !== 'true');
+      return;
+    }
+    var link = t.closest('a.guide-link');
+    if (link) openTarget(link.getAttribute('href').slice(1));
+  });
+  // A "See X guidance" link opens the algorithm's guidance row before the
+  // browser scrolls to it.
+  function openTarget(id) {
+    var row = id && document.getElementById(id);
+    if (!row || !row.classList.contains('detail')) return;
+    var btn = document.querySelector('.row-toggle[aria-controls="' + id + '"]');
+    if (btn) setOpen(btn, true);
+    else row.classList.add('open');
+  }
+  if (location.hash) openTarget(location.hash.slice(1));
+
+  // Sorting: each item is one <tbody> (the row plus its detail row), so the
+  // pair moves together. Keys are read once per sort.
+  function sortKey(item, col) {
+    var cell = item.rows[0] && item.rows[0].cells[col];
     if (!cell) return '';
     var attr = cell.getAttribute('data-sort');
     var v = attr !== null ? attr : (cell.textContent || '');
@@ -516,17 +575,16 @@ summary:hover { text-decoration: underline; }
   }
 
   function makeSortable(table) {
-    var headers = table.querySelectorAll('th');
-    var tbody = table.tBodies[0];
+    var headers = table.querySelectorAll('thead th[data-col]');
     var sortCol = -1;
     var sortAsc = true;
 
     function sortTable(col, asc) {
-      var rows = Array.prototype.slice.call(tbody.rows);
-      var keyed = rows.map(function(r) {
-        var k = sortKey(r, col);
+      var items = Array.prototype.slice.call(table.tBodies);
+      var keyed = items.map(function(it) {
+        var k = sortKey(it, col);
         var n = parseFloat(k);
-        return { row: r, key: k, num: isNaN(n) ? null : n };
+        return { item: it, key: k, num: isNaN(n) ? null : n };
       });
       keyed.sort(function(a, b) {
         var d;
@@ -538,16 +596,15 @@ summary:hover { text-decoration: underline; }
         return asc ? d : -d;
       });
       var frag = document.createDocumentFragment();
-      keyed.forEach(function(k) { frag.appendChild(k.row); });
-      tbody.appendChild(frag);
+      keyed.forEach(function(k) { frag.appendChild(k.item); });
+      table.appendChild(frag);
     }
 
     Array.prototype.forEach.call(headers, function(th) {
-      th.setAttribute('tabindex', '0');
-      th.setAttribute('role', 'columnheader');
       th.setAttribute('aria-sort', 'none');
-
-      function doSort() {
+      var btn = th.querySelector('button');
+      if (!btn) return;
+      btn.addEventListener('click', function() {
         var col = parseInt(th.getAttribute('data-col'), 10);
         if (sortCol === col) {
           sortAsc = !sortAsc;
@@ -555,21 +612,9 @@ summary:hover { text-decoration: underline; }
           sortCol = col;
           sortAsc = true;
         }
-        Array.prototype.forEach.call(headers, function(h) {
-          h.classList.remove('sort-asc', 'sort-desc');
-          h.setAttribute('aria-sort', 'none');
-        });
-        th.classList.add(sortAsc ? 'sort-asc' : 'sort-desc');
+        Array.prototype.forEach.call(headers, function(h) { h.setAttribute('aria-sort', 'none'); });
         th.setAttribute('aria-sort', sortAsc ? 'ascending' : 'descending');
         sortTable(col, sortAsc);
-      }
-
-      th.addEventListener('click', doSort);
-      th.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          doSort();
-        }
       });
     });
   }

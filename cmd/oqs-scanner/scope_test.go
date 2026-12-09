@@ -165,3 +165,24 @@ func TestPolicyInputs_DropsNonProduction(t *testing.T) {
 		t.Errorf("with CountNonProduction: err = %v, want errFailOn", err)
 	}
 }
+
+// A dependency's capability list (no call shown in the code) and uses the
+// code declares non-security are left out of the policy gates, as they are
+// of compliance: an advisory rule or maxQuantumVulnerable must not fail a
+// build on them.
+func TestPolicyInputs_DropsCapabilityOnlyAndNonSecurity(t *testing.T) {
+	ff := []findings.UnifiedFinding{
+		{Location: findings.Location{File: "main.go"}, Algorithm: &findings.Algorithm{Name: "RSA"}, QuantumRisk: findings.QRVulnerable},
+		{Location: findings.Location{File: "go.mod"}, Algorithm: &findings.Algorithm{Name: "ECDSA"}, QuantumRisk: findings.QRVulnerable, CapabilityOnly: true},
+		{Location: findings.Location{File: "cache.py"}, Algorithm: &findings.Algorithm{Name: "MD5"}, QuantumRisk: findings.QRDeprecated, NonSecurityUse: true},
+	}
+	sr := output.ScanResult{}
+	sr.Summary.QuantumVulnerable = 2
+	kept, sum := policyInputs(ff, sr)
+	if len(kept) != 1 || kept[0].Location.File != "main.go" {
+		t.Errorf("kept = %+v, want only main.go", kept)
+	}
+	if sum.QuantumVulnerable != 1 {
+		t.Errorf("QuantumVulnerable = %d, want 1 (capability-only finding not counted)", sum.QuantumVulnerable)
+	}
+}

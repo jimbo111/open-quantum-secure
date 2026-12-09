@@ -167,7 +167,9 @@ func TestLoadManifest_Remote(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	m, fallback, _, err := LoadManifest(context.Background(), ts.URL, ts.Client())
+	// test-engine is not pinned in the embedded manifest, so the remote
+	// manifest is only accepted with the explicit opt-in.
+	m, fallback, _, err := LoadManifestWithOptions(context.Background(), ts.URL, ts.Client(), LoadOptions{AllowUnpinnedRemote: true})
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}

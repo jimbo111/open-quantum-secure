@@ -97,23 +97,48 @@ func LoadEmbeddedManifest() (*Manifest, error) {
 	return parseManifest(embeddedManifest)
 }
 
-// LoadManifest fetches a remote manifest from url. If the fetch fails or url is
-// empty, it falls back to the embedded manifest. The remoteErr return value
-// contains the remote fetch error (if any) for diagnostic logging by callers.
+// LoadOptions tunes LoadManifestWithOptions.
+type LoadOptions struct {
+	// AllowUnpinnedRemote accepts engines, newer versions and platforms from
+	// a remote manifest that the embedded manifest does not pin. It never
+	// relaxes the rollback or checksum-mismatch checks.
+	AllowUnpinnedRemote bool
+}
+
+// LoadManifest is LoadManifestWithOptions with the default (strict) options.
 func LoadManifest(ctx context.Context, url string, client *http.Client) (manifest *Manifest, fallback bool, remoteErr error, err error) {
-	if url != "" && client != nil {
-		m, fetchErr := fetchRemoteManifest(ctx, url, client)
-		if fetchErr == nil {
-			return m, false, nil, nil // remote success
-		}
-		remoteErr = fetchErr
-		// Fall back to embedded on any remote failure.
-	}
-	m, err := LoadEmbeddedManifest()
+	return LoadManifestWithOptions(ctx, url, client, LoadOptions{})
+}
+
+// LoadManifestWithOptions returns the engine manifest to install from.
+//
+// With an empty url (the default) or a nil client it returns the manifest
+// embedded in the binary, with fallback=true. With a url it fetches the remote
+// manifest and validates it against the embedded one (ValidateRemoteManifest):
+// the embedded manifest is the trust root, so the remote may not change a
+// pinned checksum or roll a version back, and may only add what is not pinned
+// when opts.AllowUnpinnedRemote is set.
+//
+// A fetch failure (network, HTTP status, malformed JSON) falls back to the
+// embedded manifest and is reported in remoteErr. A validation failure is a
+// hard error (a *ManifestValidationError in err): the remote manifest was
+// reachable and is wrong, so it is never papered over with a silent fallback.
+func LoadManifestWithOptions(ctx context.Context, url string, client *http.Client, opts LoadOptions) (manifest *Manifest, fallback bool, remoteErr error, err error) {
+	embedded, err := LoadEmbeddedManifest()
 	if err != nil {
-		return nil, false, remoteErr, err
+		return nil, false, nil, err
 	}
-	return m, true, remoteErr, nil // fallback
+	if url == "" || client == nil {
+		return embedded, true, nil, nil
+	}
+	remote, fetchErr := fetchRemoteManifest(ctx, url, client)
+	if fetchErr != nil {
+		return embedded, true, fetchErr, nil
+	}
+	if err := ValidateRemoteManifest(remote, embedded, opts.AllowUnpinnedRemote); err != nil {
+		return nil, false, nil, err
+	}
+	return remote, false, nil, nil
 }
 
 // fetchRemoteManifest downloads and parses a manifest from the given URL.

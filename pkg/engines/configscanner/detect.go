@@ -86,6 +86,7 @@ var wellKnownConfigs = map[string]bool{
 	"ipsec.conf":   true, // strongSwan/Libreswan (key=value syntax)
 	// Extensionless well-known basenames (would otherwise be rejected by
 	// the extension gate below).
+	"haproxy.cfg":   true, // HAProxy (see parseHAProxy)
 	"sshd_config":   true, // OpenSSH server (directive syntax)
 	"ssh_config":    true, // OpenSSH client (directive syntax)
 	"java.security": true, // JDK security properties (jdk.tls.*, jdk.certpath.*)
@@ -276,7 +277,7 @@ func isConfigFile(path string) bool {
 		return true
 	}
 
-	if isDirectivePath(path) {
+	if isDirectivePath(path) || isHAProxyConfig(path) {
 		return true
 	}
 

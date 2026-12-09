@@ -1,6 +1,10 @@
 package astgrep
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
+)
 
 // Value-generic rules carry one static primitive but match several algorithm
 // families; the primitive must follow the algorithm the code actually names.
@@ -95,6 +99,14 @@ func TestRefinePrimitive(t *testing.T) {
 		{"RSA-PSS", "pke", "signature"},
 		{"RSASSA-PKCS1-v1_5", "pke", "signature"},
 		{"RSA-OAEP", "signature", "pke"},
+		// RSA is never a cipher, hash or MAC primitive (DQ-08).
+		{"RSA", "symmetric", "pke"},
+		{"RSA/ECB/PKCS1Padding", "symmetric", "pke"},
+		{"RSA/ECB/OAEPWithSHA-256AndMGF1Padding", "symmetric", "pke"},
+		{"RSA", "hash", "pke"},
+		{"RSA", "mac", "pke"},
+		{"RSA", "asymmetric", "asymmetric"},
+		{"RSA", "", ""},
 		{"AES", "pke", "symmetric"},
 		{"AES", "symmetric", "symmetric"},
 		{"HMAC", "pke", "mac"},
@@ -133,4 +145,31 @@ func embeddedRuleMetaForTest(t *testing.T) map[string]ruleMeta {
 		cleanup()
 	}
 	return meta
+}
+
+// Java Cipher.getInstance("RSA/ECB/PKCS1Padding") comes from the cipher
+// rule, whose static primitive is "symmetric": RSA encryption is key
+// transport, so the finding is pke and migrates to ML-KEM (DQ-08).
+func TestNormalize_JavaRSACipherIsPKE(t *testing.T) {
+	for _, tc := range []struct{ ruleID, text, wantPrim string }{
+		{"crypto-java-cipher", `"RSA/ECB/PKCS1Padding"`, "pke"},
+		{"crypto-java-cipher", `"RSA"`, "pke"},
+		{"crypto-java-cipher-provider", `"RSA/ECB/OAEPPadding"`, "pke"},
+		{"crypto-java-cipher", `"AES/GCM/NoPadding"`, "symmetric"},
+	} {
+		m := rawMatch{RuleID: tc.ruleID, MetaVars: rawMetaVars{"ALGO": {Text: tc.text}}}
+		for _, meta := range []map[string]ruleMeta{nil, embeddedRuleMetaForTest(t)} {
+			uf := normalize(m, meta)
+			if uf.Algorithm == nil || uf.Algorithm.Primitive != tc.wantPrim {
+				t.Fatalf("%s %s: got %+v, want primitive %s", tc.ruleID, tc.text, uf.Algorithm, tc.wantPrim)
+			}
+			if tc.wantPrim != "pke" {
+				continue
+			}
+			c := quantum.ClassifyAlgorithm(uf.Algorithm.Name, uf.Algorithm.Primitive, uf.Algorithm.KeySize)
+			if c.Severity != quantum.SeverityCritical || c.TargetAlgorithm != "ML-KEM-768" || c.HNDLRisk != quantum.HNDLImmediate {
+				t.Errorf("%s: classified %s / %s / %s, want critical / ML-KEM-768 / immediate", tc.text, c.Severity, c.TargetAlgorithm, c.HNDLRisk)
+			}
+		}
+	}
 }

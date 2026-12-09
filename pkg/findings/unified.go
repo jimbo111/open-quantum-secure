@@ -127,6 +127,14 @@ type UnifiedFinding struct {
 	// and neither scored nor evaluated for compliance (see SecurityUseOnly).
 	NonSecurityUse bool `json:"nonSecurityUse,omitempty"`
 
+	// CapabilityOnly is true for an algorithm finding that only says a
+	// dependency is able to perform the algorithm (a dependency scanner's
+	// capability list at the manifest line): no call into it was shown
+	// reachable and no source engine found the algorithm in the code. Such a
+	// finding is informational and is neither scored nor evaluated for
+	// compliance (see SecurityUseOnly).
+	CapabilityOnly bool `json:"capabilityOnly,omitempty"`
+
 	// CountNonProduction is set on every finding of a scan run with
 	// --include-tests: test/generated findings are then scored and gated
 	// like production code (see IsNonProduction). Never serialized.
