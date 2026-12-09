@@ -410,21 +410,6 @@ func loadEmbeddedRuleDocs() ([][]byte, error) {
 	return docs, nil
 }
 
-// concatExternalRules reads every .yml file in dir and joins them as multi-doc
-// YAML. Files using the wrapper `rules:` format are flattened; bare single-rule
-// files are passed through unchanged.
-func concatExternalRules(dir string) (string, func(), map[string]ruleMeta, error) {
-	docs, err := loadExternalRuleDocs(dir)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	path, cleanup, err := writeRulesTempFile(docs)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	return path, cleanup, ruleMetaFromDocs(docs), nil
-}
-
 // loadExternalRuleDocs returns the rules of every .yml file in dir, one YAML
 // doc per rule.
 func loadExternalRuleDocs(dir string) ([][]byte, error) {
