@@ -19,10 +19,10 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           # go.mod names the minimum Go; build and test with the newest
@@ -61,16 +61,16 @@ jobs:
       contents: read
       pull-requests: read  # only-new-issues reads the pull request diff
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v8
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.5
           only-new-issues: true
@@ -80,10 +80,10 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           # go.mod names the minimum Go; build and test with the newest
@@ -116,10 +116,10 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           # go.mod names the minimum Go; build and test with the newest
@@ -213,7 +213,7 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # cipherscope, cryptoscan, cryptodeps and cbomkit-theia are separate
       # projects that users install themselves. This job installs the
@@ -225,7 +225,7 @@ jobs:
       # it is built first with its own toolchain; the next setup-go step puts
       # the repository's Go back on PATH for the tests.
       - name: Set up Go for building cbomkit-theia
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
           cache: false
@@ -238,7 +238,7 @@ jobs:
           echo "$RUNNER_TEMP/engines/bin" >> "$GITHUB_PATH"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           # go.mod names the minimum Go; build and test with the newest
@@ -295,10 +295,10 @@ jobs:
     # Only run on pull requests - pushes to main update the baseline instead.
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           # go.mod names the minimum Go; build and test with the newest
