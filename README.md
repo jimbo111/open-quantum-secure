@@ -96,12 +96,30 @@ cipherscope, cryptoscan, cryptodeps and cbomkit-theia are tested in CI
 against their upstream releases.
 
 </td></tr>
+<tr><td valign="top">
+
+**React to a new advisory in minutes.** [Policy rules](#policy-file) turn
+"no RSA below 3072 bits" or "no P-256 in the payment service" into a gate
+without a scanner release. `oqs-scanner check` applies a policy or a
+framework to a saved JSON report without rescanning, and
+`oqs-scanner inventory diff` lists what was added and resolved between two
+reports.
+
+</td><td valign="top">
+
+**Fix first, then the rest.** The table and HTML report open with the five
+locations whose fix clears the most risk. CNSA 2.0, NIST IR 8547 and
+EO 14412 deadlines that have not passed yet are warnings. Broken algorithms
+still fail now. Release binaries are signed with cosign (keyless) and carry
+SLSA build provenance.
+
+</td></tr>
 </table>
 
 ## Quick start
 
 ```bash
-# 1. Install: pre-built binary (needs bash), go install, or from source
+# 1. Install: latest release binary (needs bash), go install (current main), or from source
 curl -sSL https://raw.githubusercontent.com/jimbo111/open-quantum-secure/main/install.sh | bash
 go install github.com/jimbo111/open-quantum-secure/cmd/oqs-scanner@latest
 git clone https://github.com/jimbo111/open-quantum-secure.git && cd open-quantum-secure && go build -o oqs-scanner ./cmd/oqs-scanner
@@ -145,7 +163,7 @@ oqs-scanner scan --path . --scan-type all --binary-path ./dist/app     # source 
 
 ```mermaid
 flowchart LR
-    CLI["oqs-scanner CLI<br/>scan · diff · compliance-report"] --> ORCH["Orchestrator<br/>engine selection · timeouts · cache"]
+    CLI["oqs-scanner CLI<br/>scan · diff · check · compliance-report"] --> ORCH["Orchestrator<br/>engine selection · timeouts · cache"]
 
     subgraph FILE["File engines (--path)"]
         direction TB
@@ -297,20 +315,25 @@ with nothing to assess passes.
 
 **Compliance gates.** Running with `--compliance` adds a pass/fail section
 per framework, and the exit code follows `--ci-mode`. Here is the same demo
-directory checked against CNSA 2.0 (real output, trimmed):
+directory checked against CNSA 2.0 (real output, trimmed). Algorithms that
+are already broken fail now; migrations due in 2030 or later are warnings
+until their date passes:
 
 ```text
 $ oqs-scanner scan --path . --compliance cnsa-2.0
 ...
-CNSA 2.0 Compliance: FAIL (8 violations)
-  [cnsa2-quantum-vulnerable] RSA-2048 is quantum-vulnerable and not approved for CNSA 2.0; migrate to an approved PQC algorithm (server.key:1)
-  [cnsa2-quantum-vulnerable] X25519 is quantum-vulnerable and not approved for CNSA 2.0; migrate to an approved PQC algorithm (nginx.conf:7)
+CNSA 2.0 Compliance: FAIL (4 violations, 9 warnings)
+  FAIL [cnsa2-quantum-vulnerable] MD5 is deprecated and not approved for CNSA 2.0; migrate to an approved PQC algorithm (app/tokens.py:16)
+  FAIL [cnsa2-quantum-vulnerable] 3DES is deprecated and not approved for CNSA 2.0; migrate to an approved PQC algorithm (deploy/nginx.conf:6)
   ...
-  [cnsa2-symmetric-key-size] CNSA 2.0 requires AES-256 (or equivalent 256-bit symmetric); AES-128-GCM has insufficient key size — upgrade to AES-256 (nginx.conf:8)
-  [cnsa2-hash-output-size] CNSA 2.0 requires SHA-384 or SHA-512; SHA-256 has insufficient output size — upgrade to SHA-384 or SHA-512 (nginx.conf:8)
-$ echo $?
-1
+  WARN [cnsa2-quantum-vulnerable] RSA-2048 is quantum-vulnerable and not approved for CNSA 2.0; migrate to an approved PQC algorithm (app/tokens.py:8)
+  WARN [cnsa2-quantum-vulnerable] X25519 is quantum-vulnerable and not approved for CNSA 2.0; migrate to an approved PQC algorithm (deploy/nginx.conf:7)
+  WARN [cnsa2-symmetric-key-size] CNSA 2.0 requires AES-256 (or equivalent 256-bit symmetric); AES-128-GCM has insufficient key size — upgrade to AES-256 (deploy/nginx.conf:6)
+Exit 1: cnsa-2.0 FAIL (4 violations, 9 warnings). Use --ci-mode advisory to report without failing.
 ```
+
+To fail on the warnings too, set `OQS_COMPLIANCE_STRICT=1` (or pass
+`--compliance-strict` to `check` and `compliance-report`).
 
 ## Reference
 
@@ -447,6 +470,7 @@ needs.
 | Flag | What it does |
 |---|---|
 | `--compliance id[,id]` | Enforce one or more frameworks, or `all` |
+| `--policy FILE` | Enforce a central [policy file](#policy-file). It replaces the policy in `.oqs-scanner.yaml` and still applies with `--no-config`. |
 | `--baseline FILE` | An earlier `--format json` or `sarif` report. Findings already in it are marked `unchanged` and are not evaluated by `--fail-on`, policy or `--compliance`; only new findings can fail the run. A report from a version with an older fingerprint format is rejected. |
 | `--ci-mode blocking\|advisory\|silent` | `blocking` (default) exits 1 on violations. `advisory` warns and exits 0. `silent` prints no policy output and exits 0. |
 | `--fail-on critical\|high\|medium\|low` | Exit 1 if any finding is at or above this severity |
@@ -469,6 +493,49 @@ mode) for the findings that fail it.
 `oqs-scanner diff` scans only changed files: `--base REF`, `--staged`
 (pre-commit) or `--changed-files FILE`, and `--changed-lines-only` keeps only
 findings on added or modified lines.
+
+</details>
+
+<details>
+<summary><b>Policy file</b> — your own rules, applied to a scan or a saved report</summary>
+
+<br>
+
+<a id="policy-file"></a>A policy file holds the keys of the `policy:` section of
+`.oqs-scanner.yaml` at the top level: `failOn`, `allowedAlgorithms`,
+`blockedAlgorithms`, `requirePQC`, `maxQuantumVulnerable`, `minQRS`,
+`minAgility` and `rules`. A rule is a match plus a severity. Every finding it
+matches is a `rule:<id>` violation that fails the run.
+
+```yaml
+# org-policy.yaml
+failOn: critical
+rules:
+  - id: no-small-rsa
+    advisory: "internal crypto standard 4.2"   # shown in the violation
+    match:
+      algorithm: [RSA]          # also matches RSA-2048, RSA-PSS, ...
+      keySizeBelow: 3072
+  - id: no-p256-in-app
+    severity: medium            # critical | high (default) | medium | low
+    match:
+      curve: [P-256]            # also matches secp256r1 and prime256v1
+      path: ["app/**"]
+```
+
+Match fields are `algorithm`, `primitive`, `curve`, `keySizeBelow`,
+`quantumRisk`, `path` and `source` (engine names). Every field you set must
+match; any entry within a list is enough.
+
+```bash
+oqs-scanner scan --path . --no-config --policy org-policy.yaml
+oqs-scanner check --report inventory.json --policy org-policy.yaml   # no rescan
+oqs-scanner check --report inventory.json --compliance us-eo-14412 --format json
+```
+
+`check` reads a report written by `scan --format json`, applies the same
+gates as `scan` and exits 1 when the policy or a framework fails. It does
+not read the scanned repository's `.oqs-scanner.yaml`.
 
 </details>
 
@@ -526,7 +593,7 @@ jobs:
           fetch-depth: 0              # optional: in diff mode the action fetches the base branch tip itself
       - name: OQS Scanner
         id: scan
-        uses: jimbo111/open-quantum-secure@v2
+        uses: jimbo111/open-quantum-secure@main   # pin a commit SHA for reproducible runs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -600,6 +667,8 @@ high or critical finding.
 oqs-scanner diff --path . --base main            # PR mode: scan only files changed since a ref
 oqs-scanner diff --staged --fail-on high         # pre-commit: scan the staged files
 oqs-scanner compliance-report --compliance all   # markdown compliance report
+oqs-scanner check --report scan.json --policy p.yaml   # re-gate a saved report, no rescan
+oqs-scanner inventory diff old.json new.json     # findings added and resolved (table, json, csv)
 oqs-scanner dashboard                            # local dashboard on http://127.0.0.1:8899
 oqs-scanner trends  --project my-org/my-repo     # QRS trend over recent scans
 oqs-scanner history --project my-org/my-repo     # scan history (~/.oqs/history/)
@@ -613,6 +682,11 @@ oqs-scanner version
 
 The dashboard listens on loopback only by default (`--addr` changes that). It
 reads local history only and sends no telemetry.
+
+`--engines-dir DIR` (or `OQS_ENGINES_DIR`) points every command at a
+directory of engine binaries and extra rule packs. The directory must be
+outside the scanned path, and the working directory is never searched
+implicitly.
 
 </details>
 
