@@ -593,7 +593,7 @@ jobs:
           fetch-depth: 0              # optional: in diff mode the action fetches the base branch tip itself
       - name: OQS Scanner
         id: scan
-        uses: jimbo111/open-quantum-secure@main   # pin a commit SHA for reproducible runs
+        uses: jimbo111/open-quantum-secure@v2     # floating major tag; pin v2.2.0 or a commit SHA to freeze
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
