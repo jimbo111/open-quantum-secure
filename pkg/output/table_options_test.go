@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 	"github.com/jimbo111/open-quantum-secure/pkg/quantum"
@@ -268,5 +269,65 @@ func TestNewTableWriter_UsesOptions(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "src/safe.go:3") {
 		t.Errorf("writer ignored its options:\n%s", buf.String())
+	}
+}
+
+// Every finding row keeps LOCATION under its header, whatever the length of
+// the name: an agility setting's directive key moves to DETAILS instead of
+// widening the ALGORITHM cell, and other long names are truncated.
+func TestTable_LongNamesKeepColumnsAligned(t *testing.T) {
+	ff := []findings.UnifiedFinding{
+		{
+			Location: findings.Location{File: "/repo/cfg/application.yml", Line: 4}, Severity: findings.SevMedium,
+			RawIdentifier: findings.AgilityNoteTLSPinned + "server.ssl.enabled-protocols=TLSv1.2",
+		},
+		{
+			Location: findings.Location{File: "/repo/cfg/nginx.conf", Line: 12}, Severity: findings.SevMedium,
+			RawIdentifier: findings.AgilityNoteNoHybridKex + "ssl_ecdh_curve=X25519:prime256v1",
+		},
+		{
+			Location: findings.Location{File: "/repo/src/a.go", Line: 3}, Severity: findings.SevHigh,
+			Algorithm:   &findings.Algorithm{Name: strings.Repeat("X", 40)},
+			QuantumRisk: findings.QRVulnerable,
+		},
+		{
+			Location: findings.Location{File: "/repo/src/b.go", Line: 7}, Severity: findings.SevCritical,
+			Algorithm: &findings.Algorithm{Name: "RSA-2048"}, QuantumRisk: findings.QRVulnerable,
+		},
+	}
+	out := renderTable(t, ff, TableOptions{})
+	lines := strings.Split(out, "\n")
+	col := -1
+	for _, l := range lines {
+		if strings.HasPrefix(l, "SEV ") {
+			col = utf8.RuneCountInString(l[:strings.Index(l, "LOCATION")])
+		}
+	}
+	if col < 0 {
+		t.Fatalf("no header row:\n%s", out)
+	}
+	rows := map[string]string{
+		"cfg/application.yml:4": "server.ssl.enabled-protocols",
+		"cfg/nginx.conf:12":     "ssl_ecdh_curve",
+		"src/a.go:3":            "",
+		"src/b.go:7":            "",
+	}
+	for loc, setting := range rows {
+		var row string
+		for _, l := range lines {
+			if strings.Contains(l, " "+loc+" ") {
+				row = l
+			}
+		}
+		if row == "" {
+			t.Errorf("no row for %s:\n%s", loc, out)
+			continue
+		}
+		if got := utf8.RuneCountInString(row[:strings.Index(row, " "+loc+" ")+1]); got != col {
+			t.Errorf("%s starts at column %d, header LOCATION at %d:\n%s", loc, got, col, out)
+		}
+		if setting != "" && !strings.Contains(row, setting) {
+			t.Errorf("row for %s lost the setting %q:\n%s", loc, setting, out)
+		}
 	}
 }

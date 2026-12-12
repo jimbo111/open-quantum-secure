@@ -227,8 +227,9 @@ func TestTable_HNDLImmediateFirstWithinSeverityBand(t *testing.T) {
 
 func TestTable_AgilityRowHasReadableName(t *testing.T) {
 	out := renderTable(t, fixFirstFixture(), TableOptions{})
-	if !strings.Contains(out, "LOW      TLS 1.3 disabled (ssl_protocols) cfg/nginx.conf:1") {
-		t.Errorf("agility row must show a readable, untruncated name:\n%s", out)
+	// The directive is in DETAILS, so the name fits the ALGORITHM column.
+	if !strings.Contains(out, "LOW      TLS 1.3 disabled       cfg/nginx.conf:1 agility setting ssl_protocols") {
+		t.Errorf("agility row must show a readable name and its directive:\n%s", out)
 	}
 	if strings.Contains(out, "tls-max-version") {
 		t.Errorf("raw agility id leaked into the table:\n%s", out)
