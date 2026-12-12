@@ -276,3 +276,86 @@ func TestInstallScript_ChecksumMismatchAlwaysFails(t *testing.T) {
 		}
 	}
 }
+
+// cosignStub mimics `cosign version` and `cosign verify-blob` for the
+// version in COSIGN_STUB_VERSION (default v2.5.0). Like the real v2.4+, a
+// v2 stub reads a Sigstore bundle only when --new-bundle-format is passed
+// (v2 defaults the flag to false); before v2.4 the flag does not exist.
+// cosign v3 reads the bundle by default and deprecates the flag, hiding it
+// from --help; the v3 stub rejects it, as a cosign that has removed it will.
+const cosignStub = `#!/bin/sh
+v=${COSIGN_STUB_VERSION:-v2.5.0}
+case "$1" in
+version)
+  echo "cosign: A tool for Container Signing, Verification and Storage in an OCI registry" >&2
+  echo "GitVersion:    $v" >&2
+  exit 0 ;;
+verify-blob) shift ;;
+*) exit 2 ;;
+esac
+flag=
+for a in "$@"; do
+  [ "$a" = --new-bundle-format ] && flag=1
+done
+case "$v" in
+v2.[0-3].*) exit 1 ;;
+v2.*) [ -n "$flag" ] ;;
+*) [ -z "$flag" ] ;;
+esac
+`
+
+func (e *installEnv) withCosignStub() {
+	e.t.Helper()
+	if err := os.WriteFile(filepath.Join(e.stubBin, "cosign"), []byte(cosignStub), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	e.writeAsset("checksums.txt.sigstore.json", []byte("{}"))
+}
+
+func TestInstallScript_CosignReadsSigstoreBundle(t *testing.T) {
+	e := newInstallEnv(t)
+	e.writeChecksums(e.goodHash(), e.binaryName)
+	e.withCosignStub()
+	code, out := e.run(e.hostPath(), "OQS_REQUIRE_SIGNATURE=1")
+	e.wantInstalled(t, code, out)
+	if !strings.Contains(out, "Signature on checksums.txt verified.") {
+		t.Errorf("signature not reported as verified:\n%s", out)
+	}
+}
+
+// cosign v3 hides the deprecated --new-bundle-format from --help; it must
+// not be mistaken for a cosign too old to read the bundle.
+func TestInstallScript_Cosign3ReadsSigstoreBundle(t *testing.T) {
+	e := newInstallEnv(t)
+	e.writeChecksums(e.goodHash(), e.binaryName)
+	e.withCosignStub()
+	code, out := e.run(e.hostPath(), "COSIGN_STUB_VERSION=v3.1.6", "OQS_REQUIRE_SIGNATURE=1")
+	e.wantInstalled(t, code, out)
+	if !strings.Contains(out, "Signature on checksums.txt verified.") {
+		t.Errorf("signature not reported as verified:\n%s", out)
+	}
+}
+
+func TestInstallScript_OldCosignSkipsSignature(t *testing.T) {
+	e := newInstallEnv(t)
+	e.writeChecksums(e.goodHash(), e.binaryName)
+	e.withCosignStub()
+	code, out := e.run(e.hostPath(), "COSIGN_STUB_VERSION=v2.2.4")
+	e.wantInstalled(t, code, out)
+	if !strings.Contains(out, "older than v2.4") {
+		t.Errorf("no warning about the old cosign:\n%s", out)
+	}
+}
+
+func TestInstallScript_OldCosignRefusedWhenSignatureRequired(t *testing.T) {
+	e := newInstallEnv(t)
+	e.writeChecksums(e.goodHash(), e.binaryName)
+	e.withCosignStub()
+	code, out := e.run(e.hostPath(), "COSIGN_STUB_VERSION=v2.2.4", "OQS_REQUIRE_SIGNATURE=1")
+	if code == 0 || e.installed() {
+		t.Fatalf("install.sh installed despite OQS_REQUIRE_SIGNATURE=1 and an old cosign (exit %d)\n%s", code, out)
+	}
+	if !strings.Contains(out, "too old to read Sigstore bundles") {
+		t.Errorf("refusal does not name the cause:\n%s", out)
+	}
+}

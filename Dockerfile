@@ -14,8 +14,11 @@ RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /oqs-s
 # Stage 2: Runtime with semgrep + ast-grep
 FROM python:3.13-slim
 
-# Install semgrep (pinned version)
-RUN pip install --no-cache-dir semgrep==1.113.0 && \
+# Install semgrep (pinned version). setuptools is pinned with it: semgrep's
+# OpenTelemetry instrumentation imports pkg_resources, which setuptools 81+
+# removed. `semgrep --version` fails the build if semgrep cannot start.
+RUN pip install --no-cache-dir semgrep==1.113.0 setuptools==75.8.0 && \
+    semgrep --version && \
     rm -rf /root/.cache
 
 # Install runtime dependencies that must persist:
