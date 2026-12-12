@@ -12,7 +12,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /oqs-scanner ./cmd/oqs-scanner/
 
 # Stage 2: Runtime with semgrep + ast-grep
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 # Install semgrep (pinned version). setuptools is pinned with it: semgrep's
 # OpenTelemetry instrumentation imports pkg_resources, which setuptools 81+
