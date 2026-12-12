@@ -191,27 +191,35 @@ func tableName(f *findings.UnifiedFinding) (name, note string) {
 	return "(unknown)", ""
 }
 
-// agilityNoteName is the readable ALGORITHM cell of a synthetic agility
-// finding: "TLS 1.3 disabled (ssl_protocols)" rather than the raw
+// agilityNoteName is the readable name of a synthetic agility finding:
+// "TLS 1.3 disabled (ssl_protocols)" rather than the raw
 // "tls-max-version:ssl_protocols=TLSv1 TLSv1.1 TLSv1.2" identifier. The
 // directive's value is left out; it is on the same line as the finding.
 func agilityNoteName(f *findings.UnifiedFinding) string {
+	name, setting := agilityNoteParts(f)
+	if setting != "" {
+		return name + " (" + setting + ")"
+	}
+	return name
+}
+
+// agilityNoteParts splits an agility finding's readable name into the fixed
+// description ("TLS 1.3 disabled") and the directive it was found on
+// ("ssl_protocols"), empty when there is none.
+func agilityNoteParts(f *findings.UnifiedFinding) (name, setting string) {
 	directive := func(prefix string) string {
 		key, _, _ := strings.Cut(strings.TrimPrefix(f.RawIdentifier, prefix), "=")
-		if key = strings.TrimSpace(key); key != "" {
-			return " (" + key + ")"
-		}
-		return ""
+		return strings.TrimSpace(key)
 	}
 	switch {
 	case f.IsCodeTLSPin():
-		return "TLS capped below 1.3"
+		return "TLS capped below 1.3", ""
 	case strings.HasPrefix(f.RawIdentifier, findings.AgilityNoteTLSPinned):
-		return "TLS 1.3 disabled" + directive(findings.AgilityNoteTLSPinned)
+		return "TLS 1.3 disabled", directive(findings.AgilityNoteTLSPinned)
 	case strings.HasPrefix(f.RawIdentifier, findings.AgilityNoteNoHybridKex):
-		return "No hybrid key exchange" + directive(findings.AgilityNoteNoHybridKex)
+		return "No hybrid key exchange", directive(findings.AgilityNoteNoHybridKex)
 	}
-	return strings.TrimPrefix(f.RawIdentifier, findings.AgilityNotePrefix)
+	return strings.TrimPrefix(f.RawIdentifier, findings.AgilityNotePrefix), ""
 }
 
 func (p painter) severityCell(sev findings.Severity, width int) string {
@@ -412,6 +420,15 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 	for _, i := range shown {
 		f := &result.Findings[i]
 		name, note := tableName(f)
+		if f.IsAgilityNote() || f.IsCodeTLSPin() {
+			// The directive is a config key path of any length
+			// ("server.ssl.enabled-protocols"): it goes to DETAILS, so the
+			// ALGORITHM cell holds only the short description.
+			var setting string
+			if name, setting = agilityNoteParts(f); setting != "" {
+				note += " " + setting
+			}
+		}
 		loc := tableLocation(f, base)
 		if n := utf8.RuneCountInString(name); n > nameW && n <= maxNameW {
 			nameW = n
@@ -438,16 +455,11 @@ func WriteTableWithOptions(w io.Writer, result ScanResult, opts TableOptions) er
 		if n := utf8.RuneCountInString(r.loc); n < locW {
 			pad = strings.Repeat(" ", locW-n)
 		}
-		// The column widens to fit names up to maxNameW. An agility row's
-		// readable name ("TLS 1.3 disabled (ssl_protocols)") is printed whole
-		// even past that; it pushes only its own row out of alignment.
-		name := r.name
-		if !r.f.IsAgilityNote() && !r.f.IsCodeTLSPin() {
-			name = truncate(name, nameW)
-		}
+		// The column widens to fit names up to maxNameW; longer ones are
+		// truncated so every row stays aligned.
 		fmt.Fprintf(w, "%s %-*s %s%s %s\n",
 			p.severityCell(r.f.Severity, sevW),
-			nameW, name,
+			nameW, truncate(r.name, nameW),
 			r.loc, pad,
 			r.det,
 		)
