@@ -159,12 +159,12 @@ jobs:
         run: pipx install uv==0.13.12
 
       # Same version as the Dockerfile (TestSemgrepVersionPinsAgree), on the
-      # same Python minor (python:3.12-slim). uv venvs carry no setuptools,
+      # same Python minor (python:3.13-slim). uv venvs carry no setuptools,
       # and semgrep's OpenTelemetry instrumentation imports pkg_resources.
       - name: Install pinned semgrep
         run: |
           set -eu
-          uv venv -q -p 3.12 --managed-python "$RUNNER_TEMP/sgvenv"
+          uv venv -q -p 3.13 --managed-python "$RUNNER_TEMP/sgvenv"
           uv pip install -q -p "$RUNNER_TEMP/sgvenv/bin/python" semgrep==1.113.0 setuptools==75.8.0
           echo "$RUNNER_TEMP/sgvenv/bin" >> "$GITHUB_PATH"
 
