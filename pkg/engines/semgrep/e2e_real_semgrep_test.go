@@ -65,8 +65,10 @@ func TestE2E_RealSemgrep_AcceptsFlagsAndRules(t *testing.T) {
 	}
 }
 
-// The semgrep version CI installs for the e2e job must be the one the
-// Docker image ships.
+// The semgrep CI installs for the e2e job must be the one the Docker image
+// ships, with the same setuptools: semgrep 1.113.0's OpenTelemetry
+// instrumentation imports pkg_resources, which setuptools 81+ no longer
+// provides, so an unpinned setuptools leaves semgrep unable to start.
 func TestSemgrepVersionPinsAgree(t *testing.T) {
 	read := func(rel string) string {
 		data, err := os.ReadFile(filepath.Join("..", "..", "..", rel))
@@ -75,16 +77,22 @@ func TestSemgrepVersionPinsAgree(t *testing.T) {
 		}
 		return string(data)
 	}
-	pin := regexp.MustCompile(`semgrep==([0-9][0-9A-Za-z.]*)`)
-	docker := pin.FindStringSubmatch(read("Dockerfile"))
-	ci := pin.FindStringSubmatch(read(filepath.Join(".github", "workflows", "ci.yml")))
-	if docker == nil {
-		t.Fatal("Dockerfile does not pin semgrep==<version>")
-	}
-	if ci == nil {
-		t.Fatal(".github/workflows/ci.yml does not pin semgrep==<version>")
-	}
-	if docker[1] != ci[1] {
-		t.Errorf("semgrep pins differ: Dockerfile %s, ci.yml %s", docker[1], ci[1])
+	dockerfile := read("Dockerfile")
+	ciYAML := read(filepath.Join(".github", "workflows", "ci.yml"))
+	for _, pkg := range []string{"semgrep", "setuptools"} {
+		pin := regexp.MustCompile(pkg + `==([0-9][0-9A-Za-z.]*)`)
+		docker := pin.FindStringSubmatch(dockerfile)
+		ci := pin.FindStringSubmatch(ciYAML)
+		if docker == nil {
+			t.Errorf("Dockerfile does not pin %s==<version>", pkg)
+			continue
+		}
+		if ci == nil {
+			t.Errorf(".github/workflows/ci.yml does not pin %s==<version>", pkg)
+			continue
+		}
+		if docker[1] != ci[1] {
+			t.Errorf("%s pins differ: Dockerfile %s, ci.yml %s", pkg, docker[1], ci[1])
+		}
 	}
 }
