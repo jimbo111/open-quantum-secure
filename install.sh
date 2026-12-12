@@ -99,12 +99,33 @@ sha256_of() {
   fi
 }
 
+# cosign_bundle_flag — print the flag cosign needs to read the Sigstore
+# (protobuf) bundle the release workflow writes: --new-bundle-format on
+# v2.4 to v2.x, nothing on v3+, which reads it by default and deprecates the
+# flag (hiding it from --help). Fails for cosign before v2.4, which cannot
+# read the bundle, and for a cosign whose version cannot be read.
+cosign_bundle_flag() {
+  local v major minor
+  v=$(cosign version 2>&1 | sed -n 's/^GitVersion:[[:space:]]*v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
+  [ -n "$v" ] || return 1
+  major=${v%%.*}
+  minor=${v#*.}
+  if [ "$major" -ge 3 ]; then
+    return 0
+  fi
+  if [ "$major" -eq 2 ] && [ "$minor" -ge 4 ]; then
+    echo "--new-bundle-format"
+    return 0
+  fi
+  return 1
+}
+
 # verify_signature VERSION DIR — check the keyless cosign signature that the
 # release workflow puts on checksums.txt. Best effort unless
 # OQS_REQUIRE_SIGNATURE=1: without cosign, or for a release that predates
 # signing, the SHA-256 check above is the only verification.
 verify_signature() {
-  local version="$1" dir="$2" bundle_url
+  local version="$1" dir="$2" bundle_url bundle_flag
   bundle_url="https://github.com/${REPO}/releases/download/${version}/checksums.txt.sigstore.json"
 
   if ! command -v cosign >/dev/null 2>&1; then
@@ -120,17 +141,14 @@ verify_signature() {
     warn "No signature bundle published for ${version} — checksums.txt signature not checked"
     return 0
   fi
-  # The release workflow writes a Sigstore (protobuf) bundle. cosign v2.4+
-  # reads it only with --new-bundle-format (v3 defaults to it); older cosign
-  # cannot read it at all.
-  if ! cosign verify-blob --help 2>&1 | grep -q -- '--new-bundle-format'; then
+  if ! bundle_flag=$(cosign_bundle_flag); then
     if [ "${OQS_REQUIRE_SIGNATURE:-}" = "1" ]; then
       error "OQS_REQUIRE_SIGNATURE=1 but this cosign is too old to read Sigstore bundles (need v2.4 or later)"
     fi
     warn "cosign is older than v2.4 and cannot read the signature bundle — checksums.txt signature not checked"
     return 0
   fi
-  cosign verify-blob --new-bundle-format \
+  cosign verify-blob ${bundle_flag:+"$bundle_flag"} \
     --bundle "${dir}/checksums.txt.sigstore.json" \
     --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${version}" \
     --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
