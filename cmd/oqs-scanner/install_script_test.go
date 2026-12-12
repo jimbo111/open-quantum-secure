@@ -276,3 +276,63 @@ func TestInstallScript_ChecksumMismatchAlwaysFails(t *testing.T) {
 		}
 	}
 }
+
+// cosignStub mimics cosign verify-blob. With COSIGN_STUB_OLD set it behaves
+// like cosign before v2.4: --new-bundle-format is unknown. Otherwise it
+// behaves like cosign v2.4+, which reads a Sigstore bundle only when
+// --new-bundle-format is passed (v2 defaults the flag to false).
+const cosignStub = `#!/bin/sh
+[ "$1" = verify-blob ] || exit 2
+shift
+if [ "$1" = --help ]; then
+  [ -n "$COSIGN_STUB_OLD" ] || echo "    --new-bundle-format=false:"
+  exit 0
+fi
+for a in "$@"; do
+  [ "$a" = --new-bundle-format ] && exit 0
+done
+exit 1
+`
+
+func (e *installEnv) withCosignStub() {
+	e.t.Helper()
+	if err := os.WriteFile(filepath.Join(e.stubBin, "cosign"), []byte(cosignStub), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	e.writeAsset("checksums.txt.sigstore.json", []byte("{}"))
+}
+
+func TestInstallScript_CosignReadsSigstoreBundle(t *testing.T) {
+	e := newInstallEnv(t)
+	e.writeChecksums(e.goodHash(), e.binaryName)
+	e.withCosignStub()
+	code, out := e.run(e.hostPath(), "OQS_REQUIRE_SIGNATURE=1")
+	e.wantInstalled(t, code, out)
+	if !strings.Contains(out, "Signature on checksums.txt verified.") {
+		t.Errorf("signature not reported as verified:\n%s", out)
+	}
+}
+
+func TestInstallScript_OldCosignSkipsSignature(t *testing.T) {
+	e := newInstallEnv(t)
+	e.writeChecksums(e.goodHash(), e.binaryName)
+	e.withCosignStub()
+	code, out := e.run(e.hostPath(), "COSIGN_STUB_OLD=1")
+	e.wantInstalled(t, code, out)
+	if !strings.Contains(out, "older than v2.4") {
+		t.Errorf("no warning about the old cosign:\n%s", out)
+	}
+}
+
+func TestInstallScript_OldCosignRefusedWhenSignatureRequired(t *testing.T) {
+	e := newInstallEnv(t)
+	e.writeChecksums(e.goodHash(), e.binaryName)
+	e.withCosignStub()
+	code, out := e.run(e.hostPath(), "COSIGN_STUB_OLD=1", "OQS_REQUIRE_SIGNATURE=1")
+	if code == 0 || e.installed() {
+		t.Fatalf("install.sh installed despite OQS_REQUIRE_SIGNATURE=1 and an old cosign (exit %d)\n%s", code, out)
+	}
+	if !strings.Contains(out, "too old to read Sigstore bundles") {
+		t.Errorf("refusal does not name the cause:\n%s", out)
+	}
+}
