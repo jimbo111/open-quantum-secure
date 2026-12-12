@@ -120,7 +120,17 @@ verify_signature() {
     warn "No signature bundle published for ${version} — checksums.txt signature not checked"
     return 0
   fi
-  cosign verify-blob \
+  # The release workflow writes a Sigstore (protobuf) bundle. cosign v2.4+
+  # reads it only with --new-bundle-format (v3 defaults to it); older cosign
+  # cannot read it at all.
+  if ! cosign verify-blob --help 2>&1 | grep -q -- '--new-bundle-format'; then
+    if [ "${OQS_REQUIRE_SIGNATURE:-}" = "1" ]; then
+      error "OQS_REQUIRE_SIGNATURE=1 but this cosign is too old to read Sigstore bundles (need v2.4 or later)"
+    fi
+    warn "cosign is older than v2.4 and cannot read the signature bundle — checksums.txt signature not checked"
+    return 0
+  fi
+  cosign verify-blob --new-bundle-format \
     --bundle "${dir}/checksums.txt.sigstore.json" \
     --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${version}" \
     --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
