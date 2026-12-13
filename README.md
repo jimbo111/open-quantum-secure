@@ -221,7 +221,7 @@ own licenses. The scanner never bundles them and only discovers them on
 | `config-scanner` | embedded | always | YAML, JSON, `.properties`, `.env`, TOML, XML, INI, HCL, plus nginx/Apache/sshd/krb5/IPsec crypto directives |
 | `keyfile` | embedded | always | PEM/DER private keys, public keys, certificates and OpenSSH keys checked into the tree |
 | `astgrep` | external | `ast-grep` on `PATH` | AST pattern rules. The bundled rule packs cover Go, Java, JavaScript/TypeScript, Python, Rust, C#, C and C++ (OpenSSL). |
-| `semgrep` | external | `semgrep` on `PATH` **and** named with `--engine` | Pattern rules (key sizes, keygen calls). Not part of the default engine set. |
+| `semgrep` | external | `semgrep` on `PATH` **and** named with `--engine` | Taint rules for Go, Java, JavaScript/TypeScript and Python (key sizes, keygen calls); a `semgrep-rules/` pack in `--engines-dir` replaces them. Not part of the default engine set. |
 | `cipherscope`, `cryptoscan` | external | binary installed | Pattern scanners for many languages |
 | `cryptodeps`, `syft`, `cdxgen` | external | binary installed | Dependency/SBOM crypto inventory |
 | `cbomkit-theia` | external | binary installed | Certificates, private keys and `openssl.cnf` TLS settings in a directory tree |
