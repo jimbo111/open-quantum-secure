@@ -203,7 +203,7 @@ func InstallDir() (string, error) {
 
 // CheckEngine checks if a single engine is available and healthy.
 // It searches searchDirs first, then falls back to exec.LookPath.
-// For astgrep, it also checks for "sg" as an alternative binary name.
+// For astgrep, it also accepts an "sg" whose version banner names ast-grep.
 func CheckEngine(info EngineInfo, searchDirs []string) Status {
 	return checkEngineCtx(context.Background(), info, searchDirs)
 }
@@ -223,9 +223,18 @@ func checkEngineCtx(ctx context.Context, info EngineInfo, searchDirs []string) S
 
 	binaryPath := findBinary(info.BinaryName, searchDirs)
 
-	// For astgrep, also try the "sg" alias.
+	// For astgrep, also try the "sg" alias, but only when it says it is
+	// ast-grep: on Debian and Ubuntu "sg" is util-linux's sg(1). This is the
+	// check the engine's own findBinary makes, so list/doctor agree with scan.
 	if binaryPath == "" && info.BinaryName == "ast-grep" {
-		binaryPath = findBinary("sg", searchDirs)
+		if p := findBinary("sg", searchDirs); p != "" {
+			if v := probeVersionCtx(ctx, p); strings.Contains(strings.ToLower(v), "ast-grep") {
+				status.Available = true
+				status.Path = p
+				status.Version = v
+				return status
+			}
+		}
 	}
 
 	if binaryPath == "" {
