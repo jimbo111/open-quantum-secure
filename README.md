@@ -792,7 +792,8 @@ code checks today.
 
 ## Contributing
 
-PRs are welcome. Run `go test -race ./...` before submitting (Go 1.25+). To
+PRs are welcome. Run `go test -race ./...` before submitting (Go 1.25+).
+Report security issues privately, as described in [SECURITY.md](SECURITY.md). To
 regenerate the README art after a CLI output change, see
 [`docs/assets/README.md`](docs/assets/README.md).
 
