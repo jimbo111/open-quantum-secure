@@ -272,3 +272,17 @@ func TestQRSModel_DualCertEndpoint(t *testing.T) {
 		t.Errorf("ML-DSA certificate added %d points, more than the PQC bonus cap", dual.Score-classical.Score)
 	}
 }
+
+// MarkPartial withholds the letter grade: an "A+" over source files no
+// engine read would be read as a clean result. The number is kept.
+func TestQRS_MarkPartialWithholdsGrade(t *testing.T) {
+	q := CalculateQRS(nil)
+	if q.Grade == GradeNotGraded {
+		t.Fatalf("a complete score must carry a letter grade, got %q", q.Grade)
+	}
+	score := q.Score
+	q.MarkPartial("no source-code engine ran")
+	if !q.Partial || q.PartialReason != "no source-code engine ran" || q.Grade != GradeNotGraded || q.Score != score {
+		t.Errorf("after MarkPartial: %+v, want partial with reason, grade %q, score %d", q, GradeNotGraded, score)
+	}
+}
