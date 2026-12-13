@@ -11,12 +11,26 @@ import (
 // QRS holds the Quantum Readiness Score result.
 type QRS struct {
 	Score int    `json:"score"` // 0-100
-	Grade string `json:"grade"` // A+, A, B, C, D, F
+	Grade string `json:"grade"` // A+, A, B, C, D, F; GradeNotGraded when Partial
 	// Partial is true when the score was computed from an inventory known
 	// to be incomplete (for example no source-code engine ran), so it reads
 	// better than the code deserves. PartialReason says what was missing.
 	Partial       bool   `json:"partial,omitempty"`
 	PartialReason string `json:"partialReason,omitempty"`
+}
+
+// GradeNotGraded is the grade of a partial score: no letter is issued for an
+// inventory known to be incomplete.
+const GradeNotGraded = "N/A"
+
+// MarkPartial records that the score was computed from an incomplete
+// inventory, and why. The letter grade is withheld, since an "A+" over
+// source files no engine read would be taken for a clean result; the
+// number is kept for reference.
+func (q *QRS) MarkPartial(reason string) {
+	q.Partial = true
+	q.PartialReason = reason
+	q.Grade = GradeNotGraded
 }
 
 // protocolMultipliers maps lowercase protocol names to a penalty multiplier

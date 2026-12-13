@@ -186,6 +186,16 @@ func Evaluate(p Policy, ff []findings.UnifiedFinding, qrs *quantum.QRS, summary 
 				Message:  fmt.Sprintf("Quantum Readiness Score not available but minimum %d required", p.MinQRS),
 				Finding:  nil,
 			})
+		} else if qrs.Partial {
+			// A score over an incomplete inventory (no source code read)
+			// cannot show the threshold is met, however high it is.
+			violations = append(violations, Violation{
+				Rule:     "min-qrs",
+				Severity: "high",
+				Message: fmt.Sprintf("Quantum Readiness Score is partial (%s) and cannot satisfy minimum %d required",
+					qrs.PartialReason, p.MinQRS),
+				Finding: nil,
+			})
 		} else if qrs.Score < p.MinQRS {
 			violations = append(violations, Violation{
 				Rule:     "min-qrs",

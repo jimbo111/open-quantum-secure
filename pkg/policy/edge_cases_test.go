@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -150,6 +151,22 @@ func TestEvaluate_MinQRS100_Score99_Fails(t *testing.T) {
 	}
 	if len(result.Violations) == 0 || result.Violations[0].Rule != "min-qrs" {
 		t.Errorf("expected min-qrs violation; got: %v", result.Violations)
+	}
+}
+
+// TestEvaluate_MinQRS_PartialScoreFailsClosed: a score computed without
+// reading any source code cannot show the code meets the threshold, however
+// high it is, so the gate fails as it does when no score exists.
+func TestEvaluate_MinQRS_PartialScoreFailsClosed(t *testing.T) {
+	partial := qrs(100)
+	partial.MarkPartial("no source-code engine ran")
+	result := Evaluate(Policy{MinQRS: 50}, nil, partial, ScanSummary{})
+	if result.Pass {
+		t.Fatal("minQRS must not pass on a partial score")
+	}
+	if len(result.Violations) != 1 || result.Violations[0].Rule != "min-qrs" ||
+		!strings.Contains(result.Violations[0].Message, "no source-code engine ran") {
+		t.Errorf("want one min-qrs violation naming the reason; got %v", result.Violations)
 	}
 }
 

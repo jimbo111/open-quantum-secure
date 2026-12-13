@@ -291,6 +291,12 @@ func TestScan_NoSourceEngine_MarksQRSPartial(t *testing.T) {
 	if !strings.Contains(js, `"partial": true`) || !strings.Contains(js, `"partialReason": "no source-code engine ran"`) {
 		t.Errorf("json must mark the score partial")
 	}
+	if !strings.Contains(js, `"grade": "N/A"`) {
+		t.Errorf("a partial score must not carry a letter grade:\n%s", js)
+	}
+	if !strings.Contains(stdout, "grade N/A") || strings.Contains(stdout, "grade A") {
+		t.Errorf("table must withhold the letter grade:\n%s", stdout)
+	}
 
 	sr := output.BuildResult("0", dir, nil, []findings.UnifiedFinding{{Algorithm: &findings.Algorithm{Name: "RSA"}, QuantumRisk: findings.QRVulnerable, Severity: findings.SevHigh}})
 	markPartialQRS(&sr, false)

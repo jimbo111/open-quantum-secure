@@ -275,13 +275,13 @@ const cachePathFlagHelp = "Override the incremental cache file path (default: <c
 // was computed without reading any source code.
 const qrsPartialNoSourceEngine = "no source-code engine ran"
 
-// markPartialQRS flags the readiness score as partial when source files were
-// present but no engine read them: the score then reflects only config, key
-// files and dependencies and reads better than the code deserves.
+// markPartialQRS flags the readiness score as partial, without a letter
+// grade, when source files were present but no engine read them: the score
+// then reflects only config, key files and dependencies and reads better
+// than the code deserves.
 func markPartialQRS(sr *output.ScanResult, sourceNotAnalyzed bool) {
 	if sourceNotAnalyzed && sr.QRS != nil {
-		sr.QRS.Partial = true
-		sr.QRS.PartialReason = qrsPartialNoSourceEngine
+		sr.QRS.MarkPartial(qrsPartialNoSourceEngine)
 	}
 }
 
