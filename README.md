@@ -131,13 +131,23 @@ oqs-scanner scan --path .
 oqs-scanner engines doctor
 ```
 
+`install.sh` checks the binary against the release's `checksums.txt` and
+installs nothing on a mismatch. With [cosign](https://docs.sigstore.dev/)
+v2.4 or later on `PATH` it also verifies the keyless signature on
+`checksums.txt`, and `OQS_REQUIRE_SIGNATURE=1` makes that check mandatory.
+`OQS_VERSION=v2.2.1` installs a given release and `OQS_INSTALL_DIR` changes
+where it goes. Release binaries also carry SLSA build provenance:
+`gh attestation verify oqs-scanner-linux-amd64 --repo jimbo111/open-quantum-secure`.
+
 > [!IMPORTANT]
 > Out of the box, `scan --path .` runs only the embedded file engines:
 > **config-scanner** for config files and **keyfile** for keys and
 > certificates. To find crypto API calls in **source code**, install
 > [ast-grep](https://ast-grep.github.io/) (`cargo install ast-grep` or
 > `npm i -g @ast-grep/cli`). The scanner picks it up from `PATH`, along with
-> cipherscope and cryptoscan if you have them.
+> cipherscope and cryptoscan if you have them. The container image ships
+> ast-grep, so it covers source code with no other setup:
+> `docker run --rm -v "$PWD:/src:ro" --entrypoint oqs-scanner ghcr.io/jimbo111/open-quantum-secure:latest scan --path /src`
 > [semgrep](https://semgrep.dev/) is opt-in: it runs only when you name it
 > with `--engine`. Without any source engine the scan says so, and
 > `--require-source-engine` turns that into exit code 2.
@@ -593,7 +603,7 @@ jobs:
           fetch-depth: 0              # optional: in diff mode the action fetches the base branch tip itself
       - name: OQS Scanner
         id: scan
-        uses: jimbo111/open-quantum-secure@v2     # floating major tag; pin v2.2.0 or a commit SHA to freeze
+        uses: jimbo111/open-quantum-secure@v2     # floating major tag; pin a release (v2.2.1) or a commit SHA to freeze
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -638,9 +648,10 @@ oqs-scan:
     OQS_MR_NOTE: "true"     # post a merge-request note
 ```
 
-The template also takes `OQS_MODE`, `OQS_DIFF_BASE`, `OQS_FAIL_ON`,
-`OQS_EXCLUDE` and `OQS_BASELINE`, and writes GitLab SAST and Code Quality
-reports next to the SARIF file.
+The template also takes `OQS_SCAN_PATH`, `OQS_MODE`, `OQS_DIFF_BASE`,
+`OQS_FAIL_ON`, `OQS_CI_MODE`, `OQS_NO_CONFIG` (default `true`), `OQS_EXCLUDE`,
+`OQS_BASELINE`, `OQS_WEBHOOK_URL` and `OQS_DATA_LIFETIME_YEARS`, and writes
+GitLab SAST and Code Quality reports next to the SARIF file.
 
 **pre-commit**
 
@@ -697,9 +708,11 @@ implicitly.
 
 **Why did my scan find nothing in my source code?**
 Source analysis needs a source engine on `PATH`: ast-grep, cipherscope or
-cryptoscan (semgrep runs only when named with `--engine`). The scan prints a
-`Note:` line listing the missing engines and the coverage you lose. Run
-`oqs-scanner engines doctor`.
+cryptoscan (semgrep runs only when named with `--engine`), or the container
+image, which ships ast-grep. Without one the scan prints `WARNING: SOURCE
+CODE WILL NOT BE ANALYZED`, marks the readiness score partial, and lists the
+missing engines in a `Note:` line; `--require-source-engine` turns that into
+exit code 2. Run `oqs-scanner engines doctor`.
 
 **Does it send my code anywhere?**
 No. Scans run locally. Outbound connections happen only for the probes you
