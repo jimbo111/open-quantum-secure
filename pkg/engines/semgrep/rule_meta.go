@@ -3,10 +3,13 @@ package semgrep
 import (
 	"io/fs"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jimbo111/open-quantum-secure/pkg/engines"
 )
 
 // Rule metadata resolution.
@@ -21,20 +24,19 @@ import (
 // ruleFile is the subset of a semgrep rule file the engine needs.
 type ruleFile struct {
 	Rules []struct {
-		ID       string `yaml:"id"`
-		Metadata struct {
+		ID        string   `yaml:"id"`
+		Languages []string `yaml:"languages"`
+		Metadata  struct {
 			Algorithm string `yaml:"algorithm"`
 			Primitive string `yaml:"primitive"`
 		} `yaml:"metadata"`
 	} `yaml:"rules"`
 }
 
-// loadRuleMetaFromFS reads every .yaml/.yml rule file under root and returns
-// rule id -> declared metadata. Files that cannot be read or parsed are
-// skipped: semgrep reports those itself, and a finding whose rule has no
-// metadata still falls back to rule-id inference.
-func loadRuleMetaFromFS(fsys fs.FS, root string) map[string]ruleMetadata {
-	meta := make(map[string]ruleMetadata)
+// walkRuleFiles calls fn with every .yaml/.yml rule file under root that
+// parses. Files that cannot be read or parsed are skipped: semgrep reports
+// those itself.
+func walkRuleFiles(fsys fs.FS, root string, fn func(ruleFile)) {
 	_ = fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
@@ -50,6 +52,17 @@ func loadRuleMetaFromFS(fsys fs.FS, root string) map[string]ruleMetadata {
 		if err := yaml.Unmarshal(data, &rf); err != nil {
 			return nil
 		}
+		fn(rf)
+		return nil
+	})
+}
+
+// loadRuleMetaFromFS reads every rule file under root and returns rule id ->
+// declared metadata. A finding whose rule has no metadata still falls back
+// to rule-id inference.
+func loadRuleMetaFromFS(fsys fs.FS, root string) map[string]ruleMetadata {
+	meta := make(map[string]ruleMetadata)
+	walkRuleFiles(fsys, root, func(rf ruleFile) {
 		for _, r := range rf.Rules {
 			if r.ID == "" {
 				continue
@@ -59,14 +72,50 @@ func loadRuleMetaFromFS(fsys fs.FS, root string) map[string]ruleMetadata {
 				Primitive: strings.TrimSpace(r.Metadata.Primitive),
 			}
 		}
-		return nil
 	})
 	return meta
+}
+
+// semgrepLanguageAliases maps semgrep's alternative language names to the
+// names engines.LanguageExtensions uses.
+var semgrepLanguageAliases = map[string]string{
+	"js": "javascript", "ts": "typescript", "py": "python", "golang": "go",
+	"c++": "cpp", "c#": "csharp", "kt": "kotlin", "rb": "ruby",
+}
+
+// loadRuleLanguagesFromFS returns the sorted languages the rules under root
+// are written for, in engines.LanguageExtensions names. Languages the scanner
+// has no file extensions for (generic, regex, ...) are left out, so a set of
+// only such rules yields nil: no language filter.
+func loadRuleLanguagesFromFS(fsys fs.FS, root string) []string {
+	set := map[string]bool{}
+	walkRuleFiles(fsys, root, func(rf ruleFile) {
+		for _, r := range rf.Rules {
+			for _, l := range r.Languages {
+				l = strings.ToLower(strings.TrimSpace(l))
+				if alias, ok := semgrepLanguageAliases[l]; ok {
+					l = alias
+				}
+				if _, known := engines.LanguageExtensions[l]; known {
+					set[l] = true
+				}
+			}
+		}
+	})
+	var out []string
+	for l := range set {
+		out = append(out, l)
+	}
+	sort.Strings(out)
+	return out
 }
 
 var (
 	embeddedRuleMetaOnce sync.Once
 	embeddedRuleMetaMap  map[string]ruleMetadata
+
+	embeddedRuleLanguagesOnce sync.Once
+	embeddedRuleLanguagesList []string
 )
 
 // embeddedRuleMeta returns the metadata declared by the embedded rules,
@@ -76,6 +125,15 @@ func embeddedRuleMeta() map[string]ruleMetadata {
 		embeddedRuleMetaMap = loadRuleMetaFromFS(embeddedRules, "rules/crypto-taint")
 	})
 	return embeddedRuleMetaMap
+}
+
+// embeddedRuleLanguages returns the languages of the embedded rules, parsed
+// once. The returned slice must not be modified.
+func embeddedRuleLanguages() []string {
+	embeddedRuleLanguagesOnce.Do(func() {
+		embeddedRuleLanguagesList = loadRuleLanguagesFromFS(embeddedRules, "rules/crypto-taint")
+	})
+	return embeddedRuleLanguagesList
 }
 
 // lookupRuleMeta finds ruleID in m by exact match or, failing that, by the
