@@ -6,6 +6,16 @@
 # crypto-cpp.yml is this file with `language: cpp` and a "-cpp" id suffix
 # (ast-grep matches per language, and .cpp/.cc/.hpp files are C++). Keep the
 # two in sync: TestCppRulesMirrorOpenSSLRules fails when they drift.
+#
+# Rules for functions that return an owned pointer (SSL_CTX_new,
+# EVP_PKEY_CTX_new_id, EVP_MD_fetch, OQS_KEM_new, ...) also match the
+# declaration form `T x(FN($ARGS));`. In C++ that is how a smart pointer
+# takes ownership — `bssl::UniquePtr<SSL_CTX> ctx(SSL_CTX_new(m));` — and the
+# parser reads it as a function declaration (the "most vexing parse"): no
+# call_expression exists, FN is the type of a parameter_declaration and each
+# argument is a parameter of its own. The `T x(...)` context reproduces that
+# shape so the metavariables still bind to the arguments. C has no such
+# initializer, so in C the alternative never matches real code.
 rules:
   - id: crypto-openssl-evp-encrypt-init
     language: c
@@ -64,12 +74,16 @@ rules:
   - id: crypto-openssl-ssl-ctx-new
     language: c
     rule:
-      # A bare single-argument call pattern parses as a C declaration, not a
-      # call, and never matches — the context/selector form pins it to
-      # call_expression (verified against ast-grep 0.38.0).
-      pattern:
-        context: "SSL_CTX_new($METHOD);"
-        selector: call_expression
+      any:
+        # A bare single-argument call pattern parses as a C declaration, not
+        # a call, and never matches — the context/selector form pins it to
+        # call_expression (verified against ast-grep 0.38.0).
+        - pattern:
+            context: "SSL_CTX_new($METHOD);"
+            selector: call_expression
+        - pattern:
+            context: "T x(SSL_CTX_new($METHOD));"
+            selector: parameter_declaration
     message: "OpenSSL SSL_CTX_new usage: $METHOD"
     severity: warning
     metadata:
@@ -96,21 +110,25 @@ rules:
   - id: crypto-openssl-evp-pkey-ctx-new-id
     language: c
     rule:
-      pattern: EVP_PKEY_CTX_new_id($ALGO, $ENGINE)
-      any:
-        - all:
-            - has:
-                field: arguments
-                has:
-                  nthChild: 1
-                  regex: "RSA"
-            - inside:
-                stopBy: end
-                kind: function_definition
-                has:
-                  stopBy: end
-                  pattern: EVP_PKEY_CTX_set_rsa_keygen_bits($_CTX, $BITS)
-        - kind: call_expression
+      all:
+        - any:
+            - pattern: EVP_PKEY_CTX_new_id($ALGO, $ENGINE)
+            - pattern:
+                context: "T x(EVP_PKEY_CTX_new_id($ALGO, $ENGINE));"
+                selector: parameter_declaration
+        # Argument 1 names RSA: read from the matched text, since the
+        # declaration form has no `arguments` field.
+        - any:
+            - all:
+                - regex: '^EVP_PKEY_CTX_new_id\s*\(\s*\w*RSA'
+                - inside:
+                    stopBy: end
+                    kind: function_definition
+                    has:
+                      stopBy: end
+                      pattern: EVP_PKEY_CTX_set_rsa_keygen_bits($_CTX, $BITS)
+            - kind: call_expression
+            - kind: parameter_declaration
     message: "OpenSSL EVP_PKEY_CTX_new_id: $ALGO"
     severity: warning
     metadata:
@@ -119,7 +137,11 @@ rules:
   - id: crypto-openssl-evp-cipher-fetch
     language: c
     rule:
-      pattern: EVP_CIPHER_fetch($LIB, $ALGO, $PROPS)
+      any:
+        - pattern: EVP_CIPHER_fetch($LIB, $ALGO, $PROPS)
+        - pattern:
+            context: "T x(EVP_CIPHER_fetch($LIB, $ALGO, $PROPS));"
+            selector: parameter_declaration
     message: "OpenSSL EVP_CIPHER_fetch: $ALGO"
     severity: warning
     metadata:
@@ -128,7 +150,11 @@ rules:
   - id: crypto-openssl-evp-md-fetch
     language: c
     rule:
-      pattern: EVP_MD_fetch($LIB, $ALGO, $PROPS)
+      any:
+        - pattern: EVP_MD_fetch($LIB, $ALGO, $PROPS)
+        - pattern:
+            context: "T x(EVP_MD_fetch($LIB, $ALGO, $PROPS));"
+            selector: parameter_declaration
     message: "OpenSSL EVP_MD_fetch: $ALGO"
     severity: warning
     metadata:
@@ -150,21 +176,25 @@ rules:
   - id: crypto-openssl-evp-pkey-ctx-new-from-name
     language: c
     rule:
-      pattern: EVP_PKEY_CTX_new_from_name($LIB, $ALGO, $PROPS)
-      any:
-        - all:
-            - has:
-                field: arguments
-                has:
-                  nthChild: 2
-                  regex: "RSA"
-            - inside:
-                stopBy: end
-                kind: function_definition
-                has:
-                  stopBy: end
-                  pattern: EVP_PKEY_CTX_set_rsa_keygen_bits($_CTX, $BITS)
-        - kind: call_expression
+      all:
+        - any:
+            - pattern: EVP_PKEY_CTX_new_from_name($LIB, $ALGO, $PROPS)
+            - pattern:
+                context: "T x(EVP_PKEY_CTX_new_from_name($LIB, $ALGO, $PROPS));"
+                selector: parameter_declaration
+        # Argument 2 names RSA: read from the matched text, since the
+        # declaration form has no `arguments` field.
+        - any:
+            - all:
+                - regex: '^EVP_PKEY_CTX_new_from_name\s*\([^,]*,\s*"?\w*RSA'
+                - inside:
+                    stopBy: end
+                    kind: function_definition
+                    has:
+                      stopBy: end
+                      pattern: EVP_PKEY_CTX_set_rsa_keygen_bits($_CTX, $BITS)
+            - kind: call_expression
+            - kind: parameter_declaration
     message: "OpenSSL EVP_PKEY_CTX_new_from_name: $ALGO"
     severity: warning
     metadata:
@@ -197,6 +227,12 @@ rules:
       any:
         - pattern: EVP_PKEY_Q_keygen($_LIBCTX, $_PROPQ, $ALGO)
         - pattern: EVP_PKEY_Q_keygen($_LIBCTX, $_PROPQ, $ALGO, $$$PARAMS)
+        - pattern:
+            context: "T x(EVP_PKEY_Q_keygen($_LIBCTX, $_PROPQ, $ALGO));"
+            selector: parameter_declaration
+        - pattern:
+            context: "T x(EVP_PKEY_Q_keygen($_LIBCTX, $_PROPQ, $ALGO, $$$PARAMS));"
+            selector: parameter_declaration
     message: "OpenSSL EVP_PKEY_Q_keygen: $ALGO"
     severity: warning
     metadata:
@@ -207,9 +243,13 @@ rules:
   - id: crypto-openssl-oqs-kem-new
     language: c
     rule:
-      pattern:
-        context: "void f(void) { OQS_KEM_new($ALGO); }"
-        selector: call_expression
+      any:
+        - pattern:
+            context: "void f(void) { OQS_KEM_new($ALGO); }"
+            selector: call_expression
+        - pattern:
+            context: "T x(OQS_KEM_new($ALGO));"
+            selector: parameter_declaration
     message: "liboqs OQS_KEM_new: $ALGO"
     severity: info
     metadata:
@@ -219,9 +259,13 @@ rules:
   - id: crypto-openssl-oqs-sig-new
     language: c
     rule:
-      pattern:
-        context: "void f(void) { OQS_SIG_new($ALGO); }"
-        selector: call_expression
+      any:
+        - pattern:
+            context: "void f(void) { OQS_SIG_new($ALGO); }"
+            selector: call_expression
+        - pattern:
+            context: "T x(OQS_SIG_new($ALGO));"
+            selector: parameter_declaration
     message: "liboqs OQS_SIG_new: $ALGO"
     severity: info
     metadata:
