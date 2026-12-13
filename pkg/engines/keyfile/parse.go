@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
@@ -238,15 +239,20 @@ var now = time.Now
 // an ML-DSA certificate issued by an RSA CA is an ML-DSA key.
 func certificateFindings(path string, line int, der []byte) []findings.UnifiedFinding {
 	cert, err := x509.ParseCertificate(der)
+	strictErr := ""
 	if err != nil {
-		// Not parseable by crypto/x509 at all — fall back to the outer
-		// signature-algorithm OID, which is all that can be read.
-		if name := pqcSigAlgNameFromDER(der); name != "" {
-			f := newFinding(path, line, &findings.Algorithm{Name: name, Primitive: "signature"},
-				"certificate-signature (PQC signature algorithm)", findings.ConfidenceMediumHigh)
-			return []findings.UnifiedFinding{f}
+		relaxed, rerr := relaxedCertificate(der)
+		if rerr != nil {
+			// Not parseable by crypto/x509 at all — fall back to the outer
+			// signature-algorithm OID, which is all that can be read.
+			if name := pqcSigAlgNameFromDER(der); name != "" {
+				f := newFinding(path, line, &findings.Algorithm{Name: name, Primitive: "signature"},
+					"certificate-signature (PQC signature algorithm)", findings.ConfidenceMediumHigh)
+				return []findings.UnifiedFinding{f}
+			}
+			return nil
 		}
-		return nil
+		cert, strictErr = relaxed, strings.TrimPrefix(err.Error(), "x509: ")
 	}
 
 	// --- subject key ---
@@ -275,6 +281,9 @@ func certificateFindings(path string, line int, der []byte) []findings.UnifiedFi
 	note, recommendation := validityNote(cert.NotAfter, vulnerable)
 	if note != "" {
 		rawID += "; " + note
+	}
+	if strictErr != "" {
+		rawID += "; rejected by strict X.509 parsing (" + strictErr + ")"
 	}
 
 	var out []findings.UnifiedFinding
@@ -448,6 +457,72 @@ type certificateASN struct {
 	TBSCertificate     asn1.RawValue
 	SignatureAlgorithm pkix.AlgorithmIdentifier
 	SignatureValue     asn1.BitString
+}
+
+// relaxedCertificate parses a certificate crypto/x509 rejected, with the two
+// parts it is strict about removed before a second parse: the extensions
+// (one duplicate or malformed extension fails the whole certificate) and the
+// serial number (negative serials are rejected since Go 1.23). Findings are
+// built from the key, names, validity and signature algorithm, which are
+// kept byte for byte. The signature no longer verifies; it is never checked.
+func relaxedCertificate(der []byte) (*x509.Certificate, error) {
+	outer, err := sequenceElements(der)
+	if err != nil || len(outer) == 0 {
+		return nil, fmt.Errorf("not a certificate: %v", err)
+	}
+	tbs, err := sequenceElements(outer[0].FullBytes)
+	if err != nil {
+		return nil, err
+	}
+	kept := tbs[:0]
+	serialSeen := false
+	for _, v := range tbs {
+		switch {
+		case v.Class == asn1.ClassContextSpecific && v.Tag == 3: // [3] Extensions
+			continue
+		case !serialSeen && v.Class == asn1.ClassUniversal && v.Tag == asn1.TagInteger:
+			serialSeen = true
+			v = asn1.RawValue{FullBytes: []byte{asn1.TagInteger, 1, 1}} // serial 1
+		}
+		kept = append(kept, v)
+	}
+	if outer[0].FullBytes, err = encodeSequence(kept); err != nil {
+		return nil, err
+	}
+	reencoded, err := encodeSequence(outer)
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseCertificate(reencoded)
+}
+
+// sequenceElements returns the elements of a DER SEQUENCE.
+func sequenceElements(der []byte) ([]asn1.RawValue, error) {
+	var seq asn1.RawValue
+	if rest, err := asn1.Unmarshal(der, &seq); err != nil {
+		return nil, err
+	} else if len(rest) != 0 || seq.Class != asn1.ClassUniversal || seq.Tag != asn1.TagSequence {
+		return nil, fmt.Errorf("not a single DER SEQUENCE")
+	}
+	var out []asn1.RawValue
+	for rest := seq.Bytes; len(rest) > 0; {
+		var v asn1.RawValue
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// encodeSequence encodes elements, each kept as its original DER, as a SEQUENCE.
+func encodeSequence(elems []asn1.RawValue) ([]byte, error) {
+	var body []byte
+	for _, e := range elems {
+		body = append(body, e.FullBytes...)
+	}
+	return asn1.Marshal(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: body})
 }
 
 // sigAlgOIDFromDER returns the dotted outer signature-algorithm OID of a
