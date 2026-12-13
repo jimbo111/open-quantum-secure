@@ -37,11 +37,15 @@ func (e *Engine) Tier() engines.Tier { return engines.Tier2Flow }
 func (e *Engine) Available() bool    { return e.binaryPath != "" }
 func (e *Engine) Version() string    { return engines.ProbeVersion(e.binaryPath) }
 
+// SupportedLanguages returns the languages of the rules the engine runs: the
+// embedded crypto-taint rules, or the engines-dir semgrep-rules pack that
+// replaces them. semgrep itself parses many more languages, but listing a
+// language with no rules would present a scan of it as covered.
 func (e *Engine) SupportedLanguages() []string {
-	return []string{
-		"java", "python", "go", "javascript", "typescript",
-		"c", "cpp", "ruby", "rust", "php",
+	if e.rulesDir != "" {
+		return loadRuleLanguagesFromFS(os.DirFS(e.rulesDir), ".")
 	}
+	return embeddedRuleLanguages()
 }
 
 // Scan runs semgrep and normalizes SARIF output into UnifiedFindings. With

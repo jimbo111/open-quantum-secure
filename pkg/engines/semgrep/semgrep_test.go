@@ -1,6 +1,9 @@
 package semgrep
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jimbo111/open-quantum-secure/pkg/engines"
@@ -23,21 +26,35 @@ func TestTier(t *testing.T) {
 	}
 }
 
+// SupportedLanguages lists the languages the rules in use cover: the
+// embedded rules by default, the engines-dir pack when one replaces them.
+// Advertising a language with no rules would make a scan look covered.
 func TestSupportedLanguages(t *testing.T) {
-	e := New()
-	langs := e.SupportedLanguages()
-	want := []string{"java", "python", "go", "javascript", "typescript", "c", "cpp", "ruby", "rust", "php"}
-	if len(langs) != len(want) {
-		t.Fatalf("SupportedLanguages() len = %d, want %d", len(langs), len(want))
+	if got, want := strings.Join(New().SupportedLanguages(), ","), "go,java,javascript,python,typescript"; got != want {
+		t.Errorf("embedded rules: SupportedLanguages() = %s, want %s", got, want)
 	}
-	set := make(map[string]bool, len(want))
-	for _, l := range langs {
-		set[l] = true
+
+	engineDir := t.TempDir()
+	pack := filepath.Join(engineDir, "semgrep-rules")
+	if err := os.MkdirAll(pack, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	for _, l := range want {
-		if !set[l] {
-			t.Errorf("SupportedLanguages() missing %q", l)
-		}
+	rule := "rules:\n  - id: rb\n    languages: [ruby]\n    pattern: OpenSSL::PKey::RSA.new($N)\n    message: m\n    severity: WARNING\n" +
+		"  - id: cc\n    languages: [C++, c]\n    pattern: RSA_new()\n    message: m\n    severity: WARNING\n"
+	if err := os.WriteFile(filepath.Join(pack, "pack.yaml"), []byte(rule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(New(engineDir).SupportedLanguages(), ","), "c,cpp,ruby"; got != want {
+		t.Errorf("rule pack: SupportedLanguages() = %s, want %s", got, want)
+	}
+
+	// Only language-agnostic rules: no language filter, every file in scope.
+	generic := "rules:\n  - id: g\n    languages: [generic]\n    pattern: BEGIN RSA PRIVATE KEY\n    message: m\n    severity: WARNING\n"
+	if err := os.WriteFile(filepath.Join(pack, "pack.yaml"), []byte(generic), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := New(engineDir).SupportedLanguages(); len(got) != 0 {
+		t.Errorf("generic-only pack: SupportedLanguages() = %v, want none (all files)", got)
 	}
 }
 

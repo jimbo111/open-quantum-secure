@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/jimbo111/open-quantum-secure/pkg/cache"
 	"github.com/jimbo111/open-quantum-secure/pkg/config"
+	"github.com/jimbo111/open-quantum-secure/pkg/enginemgr"
 	"github.com/jimbo111/open-quantum-secure/pkg/findings"
 	"github.com/jimbo111/open-quantum-secure/pkg/gitutil"
 	"github.com/jimbo111/open-quantum-secure/pkg/orchestrator"
@@ -499,6 +501,34 @@ func TestHelpText(t *testing.T) {
 	f := scanCmd().Flags().Lookup("no-network")
 	if f == nil || f.Deprecated == "" || !f.Hidden {
 		t.Errorf("--no-network must remain as a hidden, deprecated alias")
+	}
+}
+
+// The registry's language list is what `engines list` falls back to when an
+// engine cannot be constructed; it must say what the engine itself says.
+func TestEngineRegistryLanguagesMatchEngines(t *testing.T) {
+	noExternalEngines(t)
+	orch, err := buildOrchestrator("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := map[string][]string{}
+	for _, e := range orch.Engines() {
+		live[e.Name()] = e.SupportedLanguages()
+	}
+	sorted := func(l []string) string {
+		c := append([]string(nil), l...)
+		sort.Strings(c)
+		return strings.Join(c, ",")
+	}
+	for _, info := range enginemgr.Registry() {
+		langs, ok := live[info.Name]
+		if !ok || len(langs) == 0 {
+			continue // not constructed here, or a network engine
+		}
+		if got, want := sorted(info.Languages), sorted(langs); got != want {
+			t.Errorf("registry %s languages = %s, engine reports %s", info.Name, got, want)
+		}
 	}
 }
 
