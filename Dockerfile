@@ -31,7 +31,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl ca-certificates jq unzip git && \
     rm -rf /var/lib/apt/lists/*
 
-# Install ast-grep from prebuilt binary (pinned version, not latest)
+# Install ast-grep from prebuilt binary (pinned version, not latest).
+# `ast-grep --version` fails the build if the download or unzip did not
+# produce a working binary.
 ARG AST_GREP_VERSION=0.38.0
 RUN DPKG_ARCH=$(dpkg --print-architecture) && \
     case "$DPKG_ARCH" in \
@@ -41,7 +43,8 @@ RUN DPKG_ARCH=$(dpkg --print-architecture) && \
     esac && \
     curl -fsSL "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-${AST_ARCH}-unknown-linux-gnu.zip" -o /tmp/ast-grep.zip && \
     unzip -o /tmp/ast-grep.zip -d /usr/local/bin/ && \
-    chmod +x /usr/local/bin/sg /usr/local/bin/ast-grep 2>/dev/null || true && \
+    (chmod +x /usr/local/bin/sg /usr/local/bin/ast-grep 2>/dev/null || true) && \
+    ast-grep --version && \
     rm -f /tmp/ast-grep.zip && \
     apt-get purge -y unzip && apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/*
