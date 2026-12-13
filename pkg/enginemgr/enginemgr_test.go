@@ -303,3 +303,44 @@ func TestRegistry_AllHaveLanguages(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckEngine_SgMustBeAstGrep pins that an "sg" on PATH counts as ast-grep
+// only when it says so. Debian and Ubuntu ship util-linux's sg(1), which runs
+// a command under another group; engines list/doctor used to report it as an
+// available astgrep while the scan itself (astgrep.looksLikeAstGrep) rejected it.
+func TestCheckEngine_SgMustBeAstGrep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("skipping on Windows")
+	}
+	info := EngineInfo{Name: "astgrep", BinaryName: "ast-grep", Tier: 1}
+
+	for _, tc := range []struct {
+		name      string
+		banner    string
+		available bool
+	}{
+		{"util-linux sg", "sg from util-linux 2.41.5", false},
+		{"ast-grep installed as sg", "ast-grep 0.38.0", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", t.TempDir()) // keep a real ast-grep or sg on the host out of it
+			dir := t.TempDir()
+			sg := filepath.Join(dir, "sg")
+			if err := os.WriteFile(sg, []byte("#!/bin/sh\necho '"+tc.banner+"'\n"), 0o755); err != nil {
+				t.Fatalf("create fake sg: %v", err)
+			}
+
+			status := CheckEngine(info, []string{dir})
+
+			if status.Available != tc.available {
+				t.Fatalf("Available = %v, want %v (version %q, error %q)", status.Available, tc.available, status.Version, status.Error)
+			}
+			if tc.available && (status.Path != sg || status.Version != tc.banner) {
+				t.Errorf("got path %q version %q, want %q %q", status.Path, status.Version, sg, tc.banner)
+			}
+			if !tc.available && status.Error == "" {
+				t.Error("unavailable astgrep should carry an error")
+			}
+		})
+	}
+}
