@@ -271,7 +271,10 @@ and C#, and for nginx, Apache and HAProxy configs.
 (A+ ≥ 95, A ≥ 85, B ≥ 70, C ≥ 50, D ≥ 30, otherwise F). It counts each
 (algorithm, file) once, so it scales with codebase size instead of collapsing
 to 0 on large repos. Any critical quantum-vulnerable finding caps the score at
-84 (B), and any vulnerable one at 94 (A); PQC-safe usage earns a small bonus. Set
+84 (B), and any vulnerable one at 94 (A); PQC-safe usage earns a small bonus.
+When source files are present but no source-code engine ran, the score covers
+only config, key files and dependencies: it is marked partial, gets no letter
+grade (`N/A`), and a `minQRS` policy fails rather than pass on it. Set
 `--data-lifetime-years N` or `--sector medical|finance|state|gov|infra|telecom|code|generic`
 to weigh harvest-now-decrypt-later risk for long-lived data. Findings in
 test, fixture, example and generated files are reported and marked
