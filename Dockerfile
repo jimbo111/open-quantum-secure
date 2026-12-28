@@ -1,5 +1,5 @@
 # Stage 1: Build Go binary
-FROM golang:1.25-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 # Release version stamped into the binary (`oqs-scanner version`).
 # Fed by the release workflow via --build-arg VERSION=vX.Y.Z; "dev" for local builds.
@@ -12,7 +12,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /oqs-scanner ./cmd/oqs-scanner/
 
 # Stage 2: Runtime with semgrep + ast-grep
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 # Install semgrep (pinned version). setuptools is pinned with it: semgrep's
 # OpenTelemetry instrumentation imports pkg_resources, which setuptools 81+
